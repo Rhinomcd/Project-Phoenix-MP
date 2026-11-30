@@ -53,7 +53,7 @@ class UxUnitsVolumeChartTest {
     }
 
     @Test
-    fun `points are dated, in the display unit, with max weight per cable`() {
+    fun `points are dated in the display unit with max weight per cable`() {
         val noonUtcNov3 = 1_793_707_200_000L
         val day = 86_400_000L
         val sessions = listOf(

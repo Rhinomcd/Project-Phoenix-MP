@@ -255,7 +255,7 @@ class AchievedLoadPresentationTest {
     // ===== History "Measured Peak" (UX-18) =====
 
     @Test
-    fun `history measured peak shows the achieved echo peak per cable, not Adaptive`() {
+    fun `history measured peak shows the achieved echo peak per cable instead of Adaptive`() {
         assertEquals("80 kg/cable", AchievedLoadPresentation.historyMeasuredPeakText(listOf(achievedEchoSession()), WeightUnit.KG))
         assertEquals("176.4 lbs/cable", AchievedLoadPresentation.historyMeasuredPeakText(listOf(achievedEchoSession()), WeightUnit.LB))
     }

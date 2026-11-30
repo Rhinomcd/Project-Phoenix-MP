@@ -288,6 +288,10 @@
     <string name="echo_level_hardest">Hardest</string>
     <string name="echo_level_epic">Epic</string>
     <string name="echo_highest_single_cable_peak">Highest single-cable peak: %1$s</string>
+    <string name="echo_level_hard_description">Fastest lifting speed, least resistance</string>
+    <string name="echo_level_harder_description">Slower lifting speed, more resistance</string>
+    <string name="echo_level_hardest_description">Even slower, even more resistance</string>
+    <string name="echo_level_epic_description">Slowest lifting speed, most resistance</string>
     <string name="eccentric_load">Eccentric Load</string>
     <string name="eccentric_load_helper">Load during eccentric (lowering) phase</string>
     <string name="rep_count_timing">Rep Count Timing</string>

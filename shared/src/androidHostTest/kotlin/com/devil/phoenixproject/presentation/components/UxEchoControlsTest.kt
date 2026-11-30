@@ -4,23 +4,33 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.devil.phoenixproject.domain.model.EccentricLoad
+import com.devil.phoenixproject.domain.model.EchoLevel
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +79,38 @@ class UxEchoControlsTest {
             emitted.toSet(),
         )
     }
+
+    @Test
+    fun echoLevelPillsAreGloveSizedRadioButtonsWithADescription() {
+        var selected by mutableStateOf(EchoLevel.HARDER)
+        rule.setContent {
+            MaterialTheme {
+                EchoLevelPillSelector(
+                    selectedLevel = selected,
+                    onLevelChange = { selected = it },
+                    modifier = Modifier.width(361.dp),
+                )
+            }
+        }
+
+        EchoLevel.entries.forEach { level ->
+            val pill = rule.onNode(hasText(level.displayName) and isRadioButton)
+            val bounds = pill.getUnclippedBoundsInRoot()
+            assertTrue("${level.displayName} pill is ${bounds.bottom - bounds.top} tall", bounds.bottom - bounds.top >= 48.dp)
+            if (level == EchoLevel.HARDER) pill.assertIsSelected() else pill.assertIsNotSelected()
+        }
+        rule.onNodeWithText("Slower lifting speed, more resistance").assertExists()
+
+        rule.onNode(hasText("Epic") and isRadioButton).performClick()
+        rule.waitForIdle()
+
+        assertEquals(EchoLevel.EPIC, selected)
+        rule.onNode(hasText("Epic") and isRadioButton).assertIsSelected()
+        rule.onNodeWithText("Slowest lifting speed, most resistance").assertExists()
+        saveScreenshot("echo-level-pills-epic.png")
+    }
+
+    private val isRadioButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
 
     private fun saveScreenshot(name: String) {
         val dir = File("build/reports/ux-fix").apply { mkdirs() }

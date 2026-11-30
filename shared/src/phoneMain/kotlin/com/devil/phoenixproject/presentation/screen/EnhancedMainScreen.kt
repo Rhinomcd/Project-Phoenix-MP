@@ -814,7 +814,6 @@ private fun PhoenixBottomNavigationItem(
                 modifier = Modifier.padding(horizontal = 4.dp),
                 style = labelStyle.copy(color = iconColor, textAlign = TextAlign.Center, lineHeight = TextUnit.Unspecified),
                 onTextLayout = onLabelLayout,
-                overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
                 autoSize = TextAutoSize.StepBased(minFontSize = with(LocalDensity.current) { 10.dp.toSp() }, maxFontSize = labelStyle.fontSize),
             )

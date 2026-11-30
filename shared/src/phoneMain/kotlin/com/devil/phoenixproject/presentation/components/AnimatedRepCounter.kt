@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -77,7 +78,7 @@ fun AnimatedRepCounter(
     modifier: Modifier = Modifier,
 ) {
     val digitStyle = style.copy(fontWeight = FontWeight.Black)
-    val strokeWidth = style.fontSize.value * 0.04f
+    val strokeWidth = with(LocalDensity.current) { style.fontSize.toDp().value } * 0.04f
     // Primary color for both outline stroke and fill
     val fillColor = MaterialTheme.colorScheme.primary
 

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -763,7 +765,7 @@ internal fun RoutineStopSetDialog(
         onDismissRequest = onContinueSet,
         title = { Text(stringResource(Res.string.stop_current_set_title)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(Res.string.stop_current_set_message))
                 Spacer(Modifier.height(16.dp))
                 Button(

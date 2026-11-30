@@ -2,12 +2,18 @@ package com.devil.phoenixproject.presentation.screen
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -60,6 +66,7 @@ import com.devil.phoenixproject.util.format
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -124,8 +131,50 @@ class UxWorkoutHudTest {
         assertTrue("The first tab did not return to the rep page", textNodes().any { it.text == "REP" })
     }
 
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun landscapeTimedSetFitsUnderTheHeartRateStrip() {
+        show(852, 393, Scenario.TIMED, 1.5f)
+        val withoutStrip = contentHeight()
+        rule.runOnIdle { reservedTop.value = withoutStrip - STRIP_CONTENT_HEIGHT }
+        rule.waitForIdle()
+        save("hud-timed-under-strip-852x393-fs1.5")
+
+        val v = mutableListOf<String>()
+        val content = DpRect(
+            0.dp,
+            rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot().bottom,
+            852.dp,
+            rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot().top,
+        )
+        if (content.h > STRIP_CONTENT_HEIGHT + 0.5.dp) v += "the HUD content is ${content.h} tall, not $STRIP_CONTENT_HEIGHT"
+        val texts = textNodes()
+        listOf("120s", "7 / 10", "Resume", "Reset").forEach { label ->
+            val t = texts.firstOrNull { it.text == label }
+            when {
+                t == null -> v += "'$label' is not shown"
+                !content.encloses(t.full) -> v += "'$label' ${t.full} leaves the content area $content"
+                !t.full.sameAs(t.visible) -> v += "'$label' is clipped to ${t.visible} of ${t.full}"
+            }
+        }
+        assertTrue(v.joinToString("\n"), v.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun oneMovingCableColorsTheGaugeAsLifting() {
+        show(393, 852, Scenario.OLD_SCHOOL, 1f)
+        rule.runOnIdle { velocities.value = 80.0 to 0.0 }
+        rule.waitForIdle()
+        val subLabel = textNodes().first { it.text == "lbs / cable" }
+        assertEquals("80 mm/s on one cable and 0 on the other is a lift", primaryColor, subLabel.color)
+    }
+
     private val scenario = mutableStateOf(Scenario.OLD_SCHOOL)
     private val fontScale = mutableFloatStateOf(1f)
+    private val reservedTop = mutableStateOf(0.dp)
+    private val velocities = mutableStateOf(10.0 to 10.0)
+    private var primaryColor = Color.Unspecified
 
     private fun show(width: Int, height: Int, initial: Scenario, scale: Float) {
         scenario.value = initial
@@ -136,12 +185,16 @@ class UxWorkoutHudTest {
                 LocalDensity provides Density(LocalDensity.current.density, fontScale.floatValue),
             ) {
                 PhoenixTheme(themeMode = ThemeMode.LIGHT) {
-                    WorkoutTab(
-                        state = uiState(scenario.value),
-                        actions = actions,
-                        exerciseRepository = FakeExerciseRepository(),
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    primaryColor = MaterialTheme.colorScheme.primary
+                    Column(Modifier.fillMaxSize()) {
+                        Spacer(Modifier.height(reservedTop.value))
+                        WorkoutTab(
+                            state = uiState(scenario.value),
+                            actions = actions,
+                            exerciseRepository = FakeExerciseRepository(),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        )
+                    }
                 }
             }
         }
@@ -202,6 +255,8 @@ class UxWorkoutHudTest {
 
         val tabs = rule.onAllNodes(isTab()).fetchSemanticsNodes()
         if (tabs.size != 3) v += "expected 3 page tabs, found ${tabs.size}"
+        if (tabs.count { it.config.getOrNull(SemanticsProperties.Selected) == true } != 1) v += "not exactly one page tab is selected"
+        if (tabs.any { it.parent?.config?.contains(SemanticsProperties.SelectableGroup) != true }) v += "the page tabs are not a selectable group"
         tabs.map { it.fullDp() }.forEach { tab ->
             if (tab.h < 48.dp || tab.w < 48.dp) v += "page tab $tab is smaller than 48 dp"
             if (!bottomRegion.encloses(tab)) v += "page tab $tab sits outside the bottom bar $bottomRegion"
@@ -280,6 +335,7 @@ class UxWorkoutHudTest {
         val full: DpRect,
         val truncated: Boolean,
         val lines: Int,
+        val color: Color,
     )
 
     private fun textNodes(): List<TextNode> = rule.onAllNodes(
@@ -296,8 +352,12 @@ class UxWorkoutHudTest {
             truncated = layout.multiParagraph.didExceedMaxLines ||
                 layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) < layout.layoutInput.text.text.trimEnd().length,
             lines = layout.lineCount,
+            color = layout.layoutInput.style.color,
         )
     }
+
+    private fun contentHeight(): Dp =
+        rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot().top - rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot().bottom
 
     private fun SemanticsNode.fullDp(): DpRect = Rect(positionInRoot, size.toSize()).toDp()
 
@@ -341,8 +401,8 @@ class UxWorkoutHudTest {
                 loadB = LOAD_KG - 1f,
                 positionA = 300f,
                 positionB = 280f,
-                velocityA = 10.0,
-                velocityB = 10.0,
+                velocityA = velocities.value.first,
+                velocityB = velocities.value.second,
             ),
             workoutParameters = oldSchool,
             repCount = RepCount(warmupReps = 3, workingReps = 7, isWarmupComplete = true),
@@ -364,7 +424,8 @@ class UxWorkoutHudTest {
             )
             Scenario.TIMED -> base.copy(
                 workoutParameters = oldSchool.copy(reps = 10),
-                timedExerciseRemainingSeconds = 45,
+                timedExerciseRemainingSeconds = 120,
+                isExerciseTimerPaused = true,
             )
             Scenario.JUST_LIFT_IDLE -> base.copy(
                 workoutParameters = oldSchool.copy(reps = 0, isJustLift = true, useAutoStart = true),
@@ -398,5 +459,6 @@ class UxWorkoutHudTest {
     private companion object {
         const val EXERCISE_NAME = "Single-Arm Standing Cable Row"
         const val LOAD_KG = 45.4f
+        val STRIP_CONTENT_HEIGHT = 155.dp
     }
 }

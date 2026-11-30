@@ -7,6 +7,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +46,7 @@ import com.devil.phoenixproject.presentation.components.ExerciseDemoImage
 import com.devil.phoenixproject.presentation.components.ExpandedForceCurve
 import com.devil.phoenixproject.presentation.components.ForceCurveMiniGraph
 import com.devil.phoenixproject.presentation.components.StableRepProgress
+import com.devil.phoenixproject.presentation.util.CapWorkoutFontScale
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.ResponsiveDimensions
 import com.devil.phoenixproject.presentation.util.SetTypeLabel
@@ -74,8 +75,7 @@ import projectphoenix.shared.generated.resources.*
  * - Bottom Bar: Selected per-cable weight (Echo: level and eccentric load), rack context, page tabs
  *
  * Pages change only through the tabs: a glove or towel brushing the screen mid-set must not
- * replace the reps and gauge. Text scale is capped at [HUD_MAX_FONT_SCALE] so the counters, the
- * gauge and both bars still fit a small phone at the largest accessibility sizes.
+ * replace the reps and gauge. Text scale is capped by [CapWorkoutFontScale].
  *
  * Exercise navigation is not offered here. Issue #125 keeps next-exercise
  * controls off while the machine is engaged, and WorkoutTab only composes this
@@ -84,7 +84,6 @@ import projectphoenix.shared.generated.resources.*
 internal const val HUD_TOP_BAR_TAG = "hud-top-bar"
 internal const val HUD_BOTTOM_BAR_TAG = "hud-bottom-bar"
 internal const val HUD_FORCE_GAUGE_TAG = "hud-force-gauge"
-private const val HUD_MAX_FONT_SCALE = 1.5f
 private val MIN_STACKED_GAUGE = 160.dp
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -121,10 +120,7 @@ fun WorkoutHud(
     autoStopState: AutoStopUiState = AutoStopUiState(),
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
-    CompositionLocalProvider(
-        LocalDensity provides if (density.fontScale > HUD_MAX_FONT_SCALE) Density(density.density, HUD_MAX_FONT_SCALE) else density,
-    ) {
+    CapWorkoutFontScale {
         val isEchoMode = workoutParameters.isEchoMode
         val pagerState = rememberPagerState(pageCount = { 3 })
         val scope = rememberCoroutineScope()
@@ -448,13 +444,13 @@ private fun HudBottomBar(
 
 @Composable
 private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
-    val labels = listOf(
-        stringResource(Res.string.hud_page_workout),
-        stringResource(Res.string.hud_page_demo),
-        stringResource(Res.string.hud_page_stats),
+    val tabs = listOf(
+        Icons.Default.FitnessCenter to stringResource(Res.string.hud_page_workout),
+        Icons.Default.PlayCircle to stringResource(Res.string.hud_page_demo),
+        Icons.Default.Analytics to stringResource(Res.string.hud_page_stats),
     )
-    Row {
-        labels.forEachIndexed { page, label ->
+    Row(Modifier.selectableGroup()) {
+        tabs.forEachIndexed { page, (icon, label) ->
             val selected = page == currentPage
             Box(
                 contentAlignment = Alignment.Center,
@@ -463,17 +459,15 @@ private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
                     .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(page) })
                     .semantics { contentDescription = label },
             ) {
-                Box(
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .size(if (selected) 12.dp else 8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                            },
-                        ),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .size(24.dp),
                 )
             }
         }
@@ -541,16 +535,15 @@ private fun ExecutionPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
         )
     }
-    val timerControls = @Composable { stacked: Boolean ->
+    val timerControls = @Composable {
         ExerciseTimerControls(
             isPaused = isExerciseTimerPaused,
             onPause = onPauseExerciseTimer,
             onResume = onResumeExerciseTimer,
             onReset = onResetExerciseTimer,
-            stacked = stacked,
         )
     }
-    val repSection = @Composable { counterStyle: TextStyle, controlsBesideTime: Boolean ->
+    val repSection = @Composable { counterStyle: TextStyle ->
         // Issue #192: Show countdown timer for timed exercises, rep counter for normal exercises
         val timedRemainingSeconds = timedExerciseRemainingSeconds
         if (isCurrentExerciseBodyweight) {
@@ -574,7 +567,7 @@ private fun ExecutionPage(
             // Issue #190: Timer control buttons for bodyweight timed exercises
             if (timedExerciseRemainingSeconds != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                timerControls(false)
+                timerControls()
             }
         } else if (timedRemainingSeconds != null) {
             // Timed cable sets still count reps, so the reps stay beside or under the time.
@@ -629,28 +622,16 @@ private fun ExecutionPage(
                 }
             }
 
-            // Issue #190: Timer control buttons for timed cable exercises
-            if (controlsBesideTime) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    time()
-                    timerControls(true)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                time()
                 reps()
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    time()
-                    reps()
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                timerControls(false)
             }
+            Spacer(modifier = Modifier.height(12.dp))
+            // Issue #190: Timer control buttons for timed cable exercises
+            timerControls()
         } else {
             // Issue #163: animated working-rep counter. Between reps it shows the confirmed
             // count; the stable "X / Y" line below it only appears for fixed-rep sets.
@@ -723,7 +704,7 @@ private fun ExecutionPage(
             CircularForceGauge(
                 currentForce = perCableKg,
                 maxForce = gaugeMax,
-                velocity = (metric.velocityA + metric.velocityB) / 2.0,
+                velocity = maxOf(metric.velocityA, metric.velocityB, compareBy<Double> { abs(it) }),
                 label = forceLabel,
                 subLabel = stringResource(Res.string.hud_gauge_unit_per_cable, unitLabel),
                 modifier = Modifier.size(gaugeSize).testTag(HUD_FORCE_GAUGE_TAG),
@@ -752,7 +733,7 @@ private fun ExecutionPage(
                     HudPane { header(headerName, MaterialTheme.typography.titleLarge, 3) }
                 }
                 HudPane {
-                    repSection(counterStyle, true)
+                    repSection(counterStyle)
                 }
                 HudPane { forceSection(gaugeSize) }
             }
@@ -760,7 +741,7 @@ private fun ExecutionPage(
             val counterStyle = workoutCounterStyle.ignoringFontScale()
             PortraitExecutionLayout(
                 header = headerName?.let { name -> @Composable { header(name, MaterialTheme.typography.headlineMedium, 2) } },
-                reps = { repSection(counterStyle, false) },
+                reps = { repSection(counterStyle) },
                 gauge = { forceSection(gaugeBaseSize) },
                 maxGaugeSize = gaugeBaseSize,
                 // Clear of the 24 dp cable bars on both edges.
@@ -1358,12 +1339,10 @@ private fun ExerciseTimerControls(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onReset: () -> Unit,
-    stacked: Boolean,
 ) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        maxItemsInEachRow = if (stacked) 1 else Int.MAX_VALUE,
     ) {
         // Pause/Resume toggle
         FilledTonalButton(

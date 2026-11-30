@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -136,42 +137,88 @@ class UxWorkoutHudTest {
     @Test
     @Config(qualifiers = "w852dp-h393dp-land")
     fun landscapeTimedSetFitsUnderTheHeartRateStrip() {
+        val content = showUnderHeartRateStrip()
+        val v = mutableListOf<String>()
+        for (reps in listOf(7, 10)) {
+            rule.runOnIdle { timedReps.intValue = reps }
+            rule.waitForIdle()
+            save("hud-timed-$reps-of-10-under-strip-852x393-fs1.5")
+            val repText = "$reps / 10"
+            val texts = textNodes()
+            listOf(EXERCISE_NAME, "Set 2 / 3", "Working Set", "120s", repText).forEach { label ->
+                val t = texts.firstOrNull { it.text == label }
+                when {
+                    t == null -> v += "'$label' is not shown"
+                    !content.encloses(t.full) -> v += "'$label' ${t.full} leaves the content area $content"
+                    !t.full.sameAs(t.visible) -> v += "'$label' is clipped to ${t.visible} of ${t.full}"
+                    label != EXERCISE_NAME && t.lines > 1 -> v += "'$label' wraps onto ${t.lines} lines"
+                }
+            }
+            val time = texts.firstOrNull { it.text == "120s" }?.full
+            val counted = texts.firstOrNull { it.text == repText }?.full
+            if (time != null && counted != null && (counted.top >= time.bottom || time.top >= counted.bottom)) {
+                v += "'120s' $time and '$repText' $counted are not on one row"
+            }
+            val controls = listOf("Resume Timer", "Reset Timer").associateWith { description ->
+                rule.onNode(hasContentDescription(description) and hasClickAction()).fetchSemanticsNode()
+            }
+            controls.forEach { (description, node) ->
+                val full = node.fullDp()
+                val visible = node.boundsInRoot.toDp()
+                if (full.h < 48.dp || full.w < 48.dp) v += "$description $full is smaller than 48 dp"
+                if (!content.encloses(full)) v += "$description $full leaves the content area $content"
+                if (!full.sameAs(visible)) v += "$description is clipped to $visible of $full"
+            }
+            val (resume, reset) = controls.values.map { it.fullDp() }
+            if (abs((resume.top - reset.top).value) >= 1f) v += "Resume $resume and Reset $reset are not on one row"
+        }
+        assertTrue(v.joinToString("\n"), v.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun landscapeNameTakesTheSetLineWhenThereIsNoSetCount() {
+        val content = showUnderHeartRateStrip()
+        rule.runOnIdle { setCount.intValue = 0 }
+        rule.waitForIdle()
+        save("hud-no-set-count-under-strip-852x393-fs1.5")
+        val name = textNodes().first { it.text == EXERCISE_NAME }
+        assertEquals("'$EXERCISE_NAME' lines with no 'Set X / Y' line above 'Working Set'", 3, name.lines)
+        assertTrue("'$EXERCISE_NAME' ${name.full} leaves the content area $content", content.encloses(name.full))
+    }
+
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun pausingTheTimerKeepsItsButtonLabels() {
+        show(852, 393, Scenario.TIMED, 1.5f)
+        val v = mutableListOf<String>()
+        for (side in 0..80 step 2) {
+            val (paused, running) = listOf(true, false).map { isPaused ->
+                rule.runOnIdle {
+                    inset.value = side.dp
+                    timerPaused.value = isPaused
+                }
+                rule.waitForIdle()
+                rule.onNode(hasContentDescription("Reset Timer") and hasClickAction()).fetchSemanticsNode().fullDp()
+            }
+            if (abs((paused.w - running.w).value) >= 1f) v += "with $side dp insets, Reset is ${running.w} wide running and ${paused.w} paused"
+        }
+        assertTrue(v.joinToString("\n"), v.isEmpty())
+    }
+
+    private fun showUnderHeartRateStrip(): DpRect {
         show(852, 393, Scenario.TIMED, 1.5f, sideInset = DYNAMIC_ISLAND_SIDE_INSET)
         val withoutStrip = contentHeight()
         rule.runOnIdle { reservedTop.value = withoutStrip - STRIP_CONTENT_HEIGHT }
         rule.waitForIdle()
-        save("hud-timed-under-strip-852x393-fs1.5")
-
-        val v = mutableListOf<String>()
         val content = DpRect(
             DYNAMIC_ISLAND_SIDE_INSET,
             rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot().bottom,
             852.dp - DYNAMIC_ISLAND_SIDE_INSET,
             rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot().top,
         )
-        if (abs((content.h - STRIP_CONTENT_HEIGHT).value) > 0.5f) v += "the HUD content is ${content.h} tall, not $STRIP_CONTENT_HEIGHT"
-        val texts = textNodes()
-        listOf(EXERCISE_NAME, "Set 2 / 3", "Working Set", "120s", "7 / 10").forEach { label ->
-            val t = texts.firstOrNull { it.text == label }
-            when {
-                t == null -> v += "'$label' is not shown"
-                !content.encloses(t.full) -> v += "'$label' ${t.full} leaves the content area $content"
-                !t.full.sameAs(t.visible) -> v += "'$label' is clipped to ${t.visible} of ${t.full}"
-            }
-        }
-        val controls = listOf("Resume Timer", "Reset Timer").associateWith { description ->
-            rule.onNode(hasContentDescription(description) and hasClickAction()).fetchSemanticsNode()
-        }
-        controls.forEach { (description, node) ->
-            val full = node.fullDp()
-            val visible = node.boundsInRoot.toDp()
-            if (full.h < 48.dp || full.w < 48.dp) v += "$description $full is smaller than 48 dp"
-            if (!content.encloses(full)) v += "$description $full leaves the content area $content"
-            if (!full.sameAs(visible)) v += "$description is clipped to $visible of $full"
-        }
-        val (resume, reset) = controls.values.map { it.fullDp() }
-        if (abs((resume.top - reset.top).value) >= 1f) v += "Resume $resume and Reset $reset are not on one row"
-        assertTrue(v.joinToString("\n"), v.isEmpty())
+        assertTrue("the HUD content is ${content.h} tall, not $STRIP_CONTENT_HEIGHT", abs((content.h - STRIP_CONTENT_HEIGHT).value) <= 0.5f)
+        return content
     }
 
     @Test
@@ -187,6 +234,10 @@ class UxWorkoutHudTest {
     private val scenario = mutableStateOf(Scenario.OLD_SCHOOL)
     private val fontScale = mutableFloatStateOf(1f)
     private val reservedTop = mutableStateOf(0.dp)
+    private val inset = mutableStateOf(0.dp)
+    private val timerPaused = mutableStateOf(true)
+    private val timedReps = mutableIntStateOf(7)
+    private val setCount = mutableIntStateOf(3)
     private val velocities = mutableStateOf(10.0 to 10.0)
     private var primaryColor = Color.Unspecified
 
@@ -199,6 +250,7 @@ class UxWorkoutHudTest {
     ) {
         scenario.value = initial
         fontScale.floatValue = scale
+        inset.value = sideInset
         rule.setContent {
             CompositionLocalProvider(
                 LocalWindowSizeClass provides calculateWindowSizeClass(width.dp, height.dp),
@@ -206,7 +258,7 @@ class UxWorkoutHudTest {
             ) {
                 PhoenixTheme(themeMode = ThemeMode.LIGHT) {
                     primaryColor = MaterialTheme.colorScheme.primary
-                    Column(Modifier.fillMaxSize().padding(horizontal = sideInset)) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = inset.value)) {
                         Spacer(Modifier.height(reservedTop.value))
                         WorkoutTab(
                             state = uiState(scenario.value),
@@ -410,7 +462,15 @@ class UxWorkoutHudTest {
         val routine = Routine(
             id = "ux-routine",
             name = "Back",
-            exercises = listOf(RoutineExercise(id = "ux-exercise", exercise = exercise, orderIndex = 0, weightPerCableKg = LOAD_KG)),
+            exercises = listOf(
+                RoutineExercise(
+                    id = "ux-exercise",
+                    exercise = exercise,
+                    orderIndex = 0,
+                    setReps = List(setCount.intValue) { 10 },
+                    weightPerCableKg = LOAD_KG,
+                ),
+            ),
         )
         val oldSchool = WorkoutParameters(programMode = ProgramMode.OldSchool, reps = 12, weightPerCableKg = LOAD_KG, warmupReps = 3)
         val base = WorkoutUiState(
@@ -444,8 +504,9 @@ class UxWorkoutHudTest {
             )
             Scenario.TIMED -> base.copy(
                 workoutParameters = oldSchool.copy(reps = 10),
+                repCount = RepCount(warmupReps = 3, workingReps = timedReps.intValue, isWarmupComplete = true),
                 timedExerciseRemainingSeconds = 120,
-                isExerciseTimerPaused = true,
+                isExerciseTimerPaused = timerPaused.value,
             )
             Scenario.JUST_LIFT_IDLE -> base.copy(
                 workoutParameters = oldSchool.copy(reps = 0, isJustLift = true, useAutoStart = true),

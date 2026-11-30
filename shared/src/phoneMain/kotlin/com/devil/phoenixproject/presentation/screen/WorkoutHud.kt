@@ -476,7 +476,6 @@ private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExecutionPage(
     metric: WorkoutMetric?,
@@ -572,64 +571,53 @@ private fun ExecutionPage(
                 timerControls()
             }
         } else if (timedRemainingSeconds != null) {
-            // Timed cable sets still count reps, so the reps stay beside or under the time.
-            val time = @Composable {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "TIME",
-                        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 2.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "${timedRemainingSeconds}s",
-                        style = counterStyle.copy(
-                            fontSize = counterStyle.fontSize * 0.6f,
-                            lineHeight = counterStyle.lineHeight * 0.6f,
-                        ),
+            // Timed cable sets still count reps, so the reps sit beside the time on one row.
+            val labelStyle = MaterialTheme.typography.labelLarge.copy(letterSpacing = 2.sp)
+            val timeText = "${timedRemainingSeconds}s"
+            val timeStyle = counterStyle.copy(
+                fontSize = counterStyle.fontSize * 0.6f,
+                lineHeight = counterStyle.lineHeight * 0.6f,
+            )
+            val repsLabel = if (repCount.isWarmupComplete) "REPS" else "WARMUP"
+            val repText = if (repCount.isWarmupComplete) {
+                if (!workoutParameters.isJustLift && !workoutParameters.isAMRAP && workoutParameters.reps > 0) {
+                    "${repCount.workingReps} / ${workoutParameters.reps}"
+                } else {
+                    "${repCount.workingReps}"
+                }
+            } else {
+                if (workoutParameters.warmupReps > 0) {
+                    "${repCount.warmupReps} / ${workoutParameters.warmupReps}"
+                } else {
+                    "${repCount.warmupReps}"
+                }
+            }
+            val repStyle = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold).ignoringFontScale()
+            val gap = 8.dp
+            val measurer = rememberTextMeasurer()
+            BoxWithConstraints {
+                fun columnWidth(label: String, value: String, style: TextStyle) =
+                    maxOf(measurer.measure(label, labelStyle).size.width, measurer.measure(value, style).size.width)
+                val density = LocalDensity.current
+                val scale = (10 downTo 5).map { it / 10f }.firstOrNull { s ->
+                    val rowWidth = columnWidth("TIME", timeText, timeStyle.scaledBy(s)) +
+                        columnWidth(repsLabel, repText, repStyle.scaledBy(s))
+                    with(density) { rowWidth.toDp() } + gap <= maxWidth
+                } ?: 0.5f
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    LabeledCounter(
+                        label = "TIME",
+                        labelStyle = labelStyle,
+                        value = timeText,
+                        valueStyle = timeStyle.scaledBy(scale),
                         color = if (timedRemainingSeconds <= 5) {
                             MaterialTheme.colorScheme.error // Highlight last 5 seconds
                         } else {
                             MaterialTheme.colorScheme.primary
                         },
                     )
+                    LabeledCounter(repsLabel, labelStyle, repText, repStyle.scaledBy(scale), MaterialTheme.colorScheme.onSurface)
                 }
-            }
-            val reps = @Composable {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        if (repCount.isWarmupComplete) "REPS" else "WARMUP",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 2.sp,
-                    )
-                    val repText = if (repCount.isWarmupComplete) {
-                        if (!workoutParameters.isJustLift && !workoutParameters.isAMRAP && workoutParameters.reps > 0) {
-                            "${repCount.workingReps} / ${workoutParameters.reps}"
-                        } else {
-                            "${repCount.workingReps}"
-                        }
-                    } else {
-                        if (workoutParameters.warmupReps > 0) {
-                            "${repCount.warmupReps} / ${workoutParameters.warmupReps}"
-                        } else {
-                            "${repCount.warmupReps}"
-                        }
-                    }
-                    Text(
-                        text = repText,
-                        style = MaterialTheme.typography.headlineLarge.ignoringFontScale(),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                time()
-                reps()
             }
             Spacer(modifier = Modifier.height(12.dp))
             // Issue #190: Timer control buttons for timed cable exercises
@@ -732,7 +720,8 @@ private fun ExecutionPage(
             val nameLines = with(LocalDensity.current) {
                 val nameLine = measurer.measure("A", nameStyle).size.height.toDp()
                 val setTypeLine = measurer.measure("A", MaterialTheme.typography.labelLarge).size.height.toDp()
-                ((maxHeight - 8.dp - nameLine - setTypeLine) / nameLine).toInt().coerceIn(1, 3)
+                val setLine = if (totalSets > 0) nameLine else 0.dp
+                ((maxHeight - 8.dp - setLine - setTypeLine) / nameLine).toInt().coerceIn(1, 3)
             }
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = sidePadding),
@@ -764,6 +753,16 @@ private fun ExecutionPage(
 @Composable
 private fun TextStyle.ignoringFontScale(): TextStyle = with(LocalDensity.current) {
     copy(fontSize = fontSize.value.dp.toSp(), lineHeight = lineHeight.value.dp.toSp())
+}
+
+private fun TextStyle.scaledBy(scale: Float): TextStyle = copy(fontSize = fontSize * scale, lineHeight = lineHeight * scale)
+
+@Composable
+private fun LabeledCounter(label: String, labelStyle: TextStyle, value: String, valueStyle: TextStyle, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = valueStyle, color = color)
+    }
 }
 
 /**
@@ -1358,7 +1357,7 @@ private fun ExerciseTimerControls(
     val measurer = rememberTextMeasurer()
     BoxWithConstraints {
         val labelsWidth = with(LocalDensity.current) {
-            (measurer.measure(toggleLabel, labelStyle).size.width + measurer.measure("Reset", labelStyle).size.width).toDp()
+            (listOf("Pause", "Resume").maxOf { measurer.measure(it, labelStyle).size.width } + measurer.measure("Reset", labelStyle).size.width).toDp()
         }
         val showLabels = labelsWidth + (padding * 2 + iconSize + iconGap) * 2 + buttonGap <= maxWidth
         val content = @Composable { icon: ImageVector, description: String, label: String ->

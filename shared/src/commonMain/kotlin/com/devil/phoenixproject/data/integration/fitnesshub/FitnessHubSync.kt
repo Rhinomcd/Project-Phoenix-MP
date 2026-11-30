@@ -10,6 +10,10 @@ import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.russhwolf.settings.Settings
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,19 +49,23 @@ class FitnessHubSync(
     private val nowMs: () -> Long = ::currentTimeMillis,
 ) {
     private val mutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<FitnessHubStatus> = _status.asStateFlow()
 
     /** Foreground/workout-complete trigger: full history until the first success, then the last 7 days. */
     suspend fun syncAutomatically() {
         val profileId = activeProfileId() ?: return
-        if (config == null || !mutex.tryLock()) return
-        try {
+        if (config == null) return
+        mutex.withLock {
             val window = if (settings.getBoolean(backfillKey(profileId), false)) FitnessHubWindow.RECENT else FitnessHubWindow.ALL
             push(config, profileId, window)
-        } finally {
-            mutex.unlock()
         }
+    }
+
+    /** Fire-and-forget for callers that must not wait on the hub. */
+    fun syncInBackground() {
+        scope.launch { syncAutomatically() }
     }
 
     suspend fun resend(window: FitnessHubWindow) {
@@ -69,12 +77,16 @@ class FitnessHubSync(
     private suspend fun push(config: FitnessHubConfig, profileId: String, window: FitnessHubWindow) {
         setStatus(_status.value.copy(sending = true))
         try {
+            val windowStartMs = recentWindowStartMs()
             val sessions = workoutRepository.getAllSessions(profileId).first()
-                .filter { window == FitnessHubWindow.ALL || it.timestamp >= recentWindowStartMs() }
+                .filter { it.workingReps > 0 || it.totalReps > 0 }
+                .filter { window == FitnessHubWindow.ALL || it.timestamp >= windowStartMs }
                 .sortedBy { it.timestamp }
-            if (sessions.isNotEmpty()) {
-                client.importWorkouts(config, CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE))
+            if (sessions.isEmpty()) {
+                setStatus(_status.value.copy(sending = false))
+                return
             }
+            client.importWorkouts(config, CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE))
             if (window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
             setStatus(FitnessHubStatus(configured = true, lastSuccessMs = nowMs(), consecutiveFailures = 0))
         } catch (e: CancellationException) {

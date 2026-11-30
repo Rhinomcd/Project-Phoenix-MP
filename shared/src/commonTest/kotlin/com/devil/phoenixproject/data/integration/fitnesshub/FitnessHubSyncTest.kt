@@ -105,6 +105,27 @@ class FitnessHubSyncTest {
     }
 
     @Test
+    fun emptyWindowSendsNothingAndDoesNotMarkBackfillDone() = runTest {
+        val fixture = Fixture()
+        val sync = fixture.sync()
+        sync.syncAutomatically()
+        assertTrue(fixture.requests.isEmpty())
+        assertNull(sync.status.value.lastSuccessMs)
+
+        fixture.add("restored", OLD_MS, "Squat")
+        sync.syncAutomatically()
+        assertEquals(1, fixture.bodies.size, "restored history still gets the full backfill")
+    }
+
+    @Test
+    fun sessionsWithNoRepsAreNotSent() = runTest {
+        val fixture = Fixture()
+        fixture.add("stalled", TODAY_MS, "Squat", reps = 0)
+        fixture.sync().syncAutomatically()
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test
     fun configNeedsHostAndTokenAndAddsHttpsScheme() {
         assertNull(FitnessHubConfig.from("", "t"))
         assertNull(FitnessHubConfig.from("host:8320", " "))
@@ -127,17 +148,17 @@ class FitnessHubSyncTest {
             },
         )
 
-        suspend fun add(id: String, timestamp: Long, exercise: String) = workouts.saveSession(
+        suspend fun add(id: String, timestamp: Long, exercise: String, reps: Int = 5) = workouts.saveSession(
             WorkoutSession(
                 id = id,
                 timestamp = timestamp,
                 mode = "OldSchool",
-                reps = 5,
+                reps = reps,
                 weightPerCableKg = 50f,
                 duration = 60_000L,
-                totalReps = 5,
+                totalReps = reps,
                 warmupReps = 0,
-                workingReps = 5,
+                workingReps = reps,
                 exerciseName = exercise,
             ),
         )

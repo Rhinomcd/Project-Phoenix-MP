@@ -10,8 +10,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 
 /**
  * Retry state exposed for UI to display backoff status.
@@ -110,10 +108,8 @@ class SyncTriggerManager(
      */
     suspend fun onWorkoutCompleted() {
         Logger.d { "SyncTrigger: Workout completed, attempting sync" }
-        supervisorScope {
-            launch { fitnessHubSync?.syncAutomatically() }
-            attemptSync(bypassThrottle = true)
-        }
+        fitnessHubSync?.syncInBackground()
+        attemptSync(bypassThrottle = true)
     }
 
     /**

@@ -5,7 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -117,6 +119,7 @@ fun SetSummaryCard(
     isTerminalSummary: Boolean = false,
     hrmBleManager: HrmBleManager? = null,
     workoutRepository: WorkoutRepository? = null,
+    scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     // State for RPE tracking
     var loggedRpe by remember { mutableStateOf<Int?>(null) }
@@ -197,8 +200,14 @@ fun SetSummaryCard(
     val avgConcentric = WeightDisplayFormatter.toDisplayWeight(maxOf(summary.avgForceConcentricA, summary.avgForceConcentricB), weightUnit)
     val avgEccentric = WeightDisplayFormatter.toDisplayWeight(maxOf(summary.avgForceEccentricA, summary.avgForceEccentricB), weightUnit)
 
+    // The live summary fills a bounded host: its metrics scroll under a pinned Next Set footer.
+    Column(modifier = if (isHistoryView) Modifier.fillMaxWidth() else Modifier.fillMaxSize()) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = if (isHistoryView) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+        },
         verticalArrangement = Arrangement.spacedBy(8.dp), // Reduced from 12dp to fit more content
     ) {
         // Gradient header with Total Reps and Total Volume
@@ -502,8 +511,12 @@ fun SetSummaryCard(
             )
         }
 
+        scrollContent()
+    }
+
         // Done/Continue button - only show in live view
         if (!isHistoryView) {
+            Spacer(modifier = Modifier.height(8.dp))
             // Issue #1018: secondary Add Exercise action above the primary button (terminal
             // routine summary only). Null onAddExercise keeps the card unchanged, including
             // history. Label is caller-supplied; blank falls back to the translated

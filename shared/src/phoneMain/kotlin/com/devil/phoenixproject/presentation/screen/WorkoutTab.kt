@@ -9,16 +9,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -264,23 +268,48 @@ fun WorkoutTab(
         return
     }
 
+    // Countdown, Rest and the set summary keep their primary action on screen, so they get a
+    // bounded height and scroll their own body; every other state scrolls this column.
+    val hostsPinnedFooterCard = workoutState is WorkoutState.Resting ||
+        workoutState is WorkoutState.SetSummary ||
+        (workoutState is WorkoutState.Countdown && !workoutParameters.isJustLift)
+    val exerciseNavigator: @Composable ColumnScope.() -> Unit = {
+        // Only during states where navigation makes sense (not during an active set)
+        if (loadedRoutine != null &&
+            loadedRoutine.exercises.size > 1 &&
+            workoutState !is WorkoutState.Active
+        ) {
+            Spacer(modifier = Modifier.height(Spacing.medium))
+            ExerciseNavigator(
+                currentIndex = currentExerciseIndex,
+                exerciseNames = loadedRoutine.exercises.map { it.exercise.name },
+                skippedIndices = skippedExercises,
+                completedIndices = completedExercises,
+                onNavigateToExercise = onJumpToExercise,
+                canGoBack = canGoBack,
+                canSkipForward = canSkipForward,
+            )
+        }
+    }
+    val scrollState = rememberScrollState()
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(backgroundGradient),
+            .background(backgroundGradient)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     ) {
         // Center content column
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .navigationBarsPadding() // Keep content above the soft navigation buttons
                 .padding(
                     start = 20.dp,
                     end = 20.dp,
                     top = 0.dp,
                     bottom = 8.dp, // Small additional padding for visual breathing room
                 )
-                .verticalScroll(rememberScrollState()),
+                .then(if (hostsPinnedFooterCard) Modifier else Modifier.verticalScroll(scrollState)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             WorkoutStartGateNotice(
@@ -327,10 +356,6 @@ fun WorkoutTab(
                 )
             }
 
-            // State cards. Despite the historical "overlay" name these do NOT
-            // float: they are children of the scrolling Column above and are
-            // measured with an unbounded max height. Nothing composed here may
-            // add its own unbounded vertical scrollable (issue #893).
             when (workoutState) {
                 is WorkoutState.Countdown -> {
                     if (!workoutParameters.isJustLift) {
@@ -341,14 +366,18 @@ fun WorkoutTab(
                             nextExerciseName = currentExercise?.exercise?.name ?: "Exercise",
                             nextExerciseWeight = nextWeightPerCable,
                             nextExerciseReps = workoutParameters.reps,
+                            isNextSetAmrap = workoutParameters.isAMRAP,
                             nextExerciseMode = workoutParameters.programMode.displayName,
                             currentExerciseIndex = if (loadedRoutine != null) currentExerciseIndex else null,
                             totalExercises = loadedRoutine?.exercises?.size,
                             formatWeight = { weight -> formatWeight(weight, weightUnit) },
-                            isEchoMode = workoutParameters.isEchoMode,
+                            echoLevel = workoutParameters.echoLevel.takeIf { workoutParameters.isEchoMode },
+                            eccentricLoadPercent = workoutParameters.eccentricLoad.percentage.takeIf { workoutParameters.isEchoMode },
                             onSkipCountdown = onSkipCountdown,
                             onEndWorkout = onStopWorkout,
+                            modifier = Modifier.weight(1f),
                             motionStartHoldProgress = motionStartHoldProgress,
+                            scrollContent = exerciseNavigator,
                         )
                     }
                 }
@@ -417,12 +446,11 @@ fun WorkoutTab(
                         }
                     }
 
-                    // Full-screen wrapper with proper system bar padding
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .background(screenBackgroundBrush())
-                            .systemBarsPadding()
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         SetSummaryCard(
@@ -475,6 +503,7 @@ fun WorkoutTab(
                             // Issue #1226: the terminal routine summary is held — the Compose
                             // auto-continue countdown (scheduler #3 of 3) must be inert there.
                             isTerminalSummary = state.isTerminalRoutineSummary,
+                            scrollContent = exerciseNavigator,
                         )
 
                         if (showExerciseTagPicker && summarySessionId != null) {
@@ -649,6 +678,7 @@ fun WorkoutTab(
                         totalSets = workoutState.totalSets,
                         nextExerciseWeight = workoutParameters.weightPerCableKg,
                         nextExerciseReps = workoutParameters.reps,
+                        isNextSetAmrap = workoutParameters.isAMRAP,
                         nextExerciseProgressionKg = if (showNextProgression) workoutParameters.progressionRegressionKg else null,
                         nextExerciseMode = workoutParameters.programMode.displayName,
                         rackItems = rackItems,
@@ -717,29 +747,15 @@ fun WorkoutTab(
                             onUpdateParameters(workoutParameters.copy(eccentricLoad = newLoad))
                         },
                         isNextExerciseBodyweight = isNextBodyweight,
+                        modifier = Modifier.weight(1f),
+                        scrollContent = exerciseNavigator,
                     )
                 }
 
                 else -> {}
             }
 
-            // Exercise Navigator - shows when routine is loaded with multiple exercises
-            // Only show during states where navigation makes sense (not during active workout)
-            if (loadedRoutine != null &&
-                loadedRoutine.exercises.size > 1 &&
-                workoutState !is WorkoutState.Active
-            ) {
-                Spacer(modifier = Modifier.height(Spacing.medium))
-                ExerciseNavigator(
-                    currentIndex = currentExerciseIndex,
-                    exerciseNames = loadedRoutine.exercises.map { it.exercise.name },
-                    skippedIndices = skippedExercises,
-                    completedIndices = completedExercises,
-                    onNavigateToExercise = onJumpToExercise,
-                    canGoBack = canGoBack,
-                    canSkipForward = canSkipForward,
-                )
-            }
+            if (!hostsPinnedFooterCard) exerciseNavigator()
         }
 
         // --- FLOATING OVERLAYS ---

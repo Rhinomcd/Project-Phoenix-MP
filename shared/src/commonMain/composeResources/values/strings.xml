@@ -50,6 +50,7 @@
     <string name="label_kg">kg</string>
     <string name="label_lbs">lbs</string>
     <string name="label_per_cable">Per Cable</string>
+    <string name="label_total_load">Total load</string>
     <string name="label_live">LIVE</string>
     <string name="label_charts">Charts</string>
     <string name="label_table">Table</string>

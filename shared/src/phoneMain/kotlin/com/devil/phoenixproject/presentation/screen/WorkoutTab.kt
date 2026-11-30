@@ -268,11 +268,29 @@ fun WorkoutTab(
         return
     }
 
-    // Countdown, Rest and the set summary keep their primary action on screen, so they get a
-    // bounded height and scroll their own body; every other state scrolls this column.
-    val hostsPinnedFooterCard = workoutState is WorkoutState.Resting ||
-        workoutState is WorkoutState.SetSummary ||
-        (workoutState is WorkoutState.Countdown && !workoutParameters.isJustLift)
+    val hostsPinnedFooterCard = state.hostsPinnedFooterCard
+    // Show "Workout Paused" card when connection is lost during an active workout (Issue #42)
+    // Note: SetSummary is excluded because the summary screen doesn't need connection
+    // and should remain fully visible to show workout results and save to history
+    val isWorkoutInProgress = workoutState is WorkoutState.Active ||
+        workoutState is WorkoutState.Countdown ||
+        workoutState is WorkoutState.Resting
+    val isDisconnected = connectionState is ConnectionState.Disconnected ||
+        connectionState is ConnectionState.Error
+    // A pinned-footer card puts these at the top of its scrolling body, so they never push its footer off screen.
+    val notices: @Composable ColumnScope.() -> Unit = {
+        WorkoutStartGateNotice(
+            state = machineTeardownState,
+            onRetry = onRetryWorkoutTeardown,
+            onReconnect = onReconnectWorkoutTeardown,
+        )
+        if (isWorkoutInProgress && isDisconnected) {
+            WorkoutPausedCard(
+                onScan = onScan,
+                repCount = repCount,
+            )
+        }
+    }
     val exerciseNavigator: @Composable ColumnScope.() -> Unit = {
         // Only during states where navigation makes sense (not during an active set)
         if (loadedRoutine != null &&
@@ -312,11 +330,7 @@ fun WorkoutTab(
                 .then(if (hostsPinnedFooterCard) Modifier else Modifier.verticalScroll(scrollState)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            WorkoutStartGateNotice(
-                state = machineTeardownState,
-                onRetry = onRetryWorkoutTeardown,
-                onReconnect = onReconnectWorkoutTeardown,
-            )
+            if (!hostsPinnedFooterCard) notices()
 
             if (connectionState is ConnectionState.Connected || workoutState is WorkoutState.Completed) {
                 when (workoutState) {
@@ -340,22 +354,6 @@ fun WorkoutTab(
                 }
             }
 
-            // Show "Workout Paused" card when connection is lost during an active workout (Issue #42)
-            // Note: SetSummary is excluded because the summary screen doesn't need connection
-            // and should remain fully visible to show workout results and save to history
-            val isWorkoutInProgress = workoutState is WorkoutState.Active ||
-                workoutState is WorkoutState.Countdown ||
-                workoutState is WorkoutState.Resting
-            val isDisconnected = connectionState is ConnectionState.Disconnected ||
-                connectionState is ConnectionState.Error
-
-            if (isWorkoutInProgress && isDisconnected) {
-                WorkoutPausedCard(
-                    onScan = onScan,
-                    repCount = repCount,
-                )
-            }
-
             when (workoutState) {
                 is WorkoutState.Countdown -> {
                     if (!workoutParameters.isJustLift) {
@@ -377,6 +375,7 @@ fun WorkoutTab(
                             onEndWorkout = onStopWorkout,
                             modifier = Modifier.weight(1f),
                             motionStartHoldProgress = motionStartHoldProgress,
+                            notices = notices,
                             scrollContent = exerciseNavigator,
                         )
                     }
@@ -503,6 +502,7 @@ fun WorkoutTab(
                             // Issue #1226: the terminal routine summary is held — the Compose
                             // auto-continue countdown (scheduler #3 of 3) must be inert there.
                             isTerminalSummary = state.isTerminalRoutineSummary,
+                            notices = notices,
                             scrollContent = exerciseNavigator,
                         )
 
@@ -748,6 +748,7 @@ fun WorkoutTab(
                         },
                         isNextExerciseBodyweight = isNextBodyweight,
                         modifier = Modifier.weight(1f),
+                        notices = notices,
                         scrollContent = exerciseNavigator,
                     )
                 }
@@ -875,6 +876,15 @@ private fun ErrorCard(message: String) {
         }
     }
 }
+
+/**
+ * Countdown, Rest and the set summary keep their primary action in a footer under a bounded,
+ * scrolling body; every other state scrolls the whole tab.
+ */
+internal val WorkoutUiState.hostsPinnedFooterCard: Boolean
+    get() = workoutState is WorkoutState.Resting ||
+        workoutState is WorkoutState.SetSummary ||
+        (workoutState is WorkoutState.Countdown && !workoutParameters.isJustLift)
 
 /**
  * Workout Paused Card - shown when connection is lost during an active workout (Issue #42)

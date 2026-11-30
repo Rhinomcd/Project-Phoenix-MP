@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -25,7 +27,9 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -54,6 +58,7 @@ import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
+import com.devil.phoenixproject.presentation.manager.MachineTeardownState
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
 import com.devil.phoenixproject.testutil.FakeExerciseRepository
@@ -83,7 +88,8 @@ class UxBetweenSetsLayoutTest {
 
     private enum class Screen { COUNTDOWN, REST, SUMMARY }
     private enum class Case { CABLE, ECHO, AMRAP_NEXT, BODYWEIGHT_NEXT }
-    private data class Frame(val screen: Screen, val case: Case, val fontScale: Float)
+    private enum class Banner { DISCONNECTED, RECOVERY }
+    private data class Frame(val screen: Screen, val case: Case, val fontScale: Float, val banner: Banner? = null)
 
     private val outDir = File("build/reports/ux-fix").apply { mkdirs() }
 
@@ -114,6 +120,47 @@ class UxBetweenSetsLayoutTest {
     @Test
     @Config(qualifiers = "w932dp-h430dp-land")
     fun landscape932x430() = assertMatrix(932.dp, 430.dp, fontScales = listOf(1f, 1.5f))
+
+    /** B2: a disconnect or trainer-reset banner scrolls with the card body, so the footer stays on screen. */
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun bannersKeepTheFooterOnScreen852x393() = assertBannerFrames(852.dp, 393.dp)
+
+    @Test
+    @Config(qualifiers = "w375dp-h667dp-port")
+    fun bannersKeepTheFooterOnScreen375x667() = assertBannerFrames(375.dp, 667.dp)
+
+    /** B3: a snackbar during Countdown takes its own row above the card instead of covering End Workout. */
+    @Test
+    @Config(qualifiers = "w375dp-h667dp-port")
+    fun snackbarStaysClearOfThePinnedFooter375x667() = assertSnackbarClearsFooter(375.dp, 667.dp)
+
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun snackbarStaysClearOfThePinnedFooter852x393() = assertSnackbarClearsFooter(852.dp, 393.dp)
+
+    /** B4: a ring squeezed below its minimum diameter is hidden, not drawn at a degenerate size. */
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun starvedCountdownRingIsHidden() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            Host(640.dp, 220.dp, 1f) {
+                CountdownCard(
+                    countdownSecondsRemaining = 3,
+                    nextExerciseName = squat.name,
+                    currentExerciseIndex = 0,
+                    totalExercises = 3,
+                    onSkipCountdown = {},
+                    onEndWorkout = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        settle()
+        saveScreenshot("countdown-starved-640x220.png")
+        assertTrue("A ring squeezed below its minimum diameter must be hidden", !exists("3"))
+    }
 
     /** UX-12: Resume is the longest timer label; it must fit beside the others or move down a row. */
     @Test
@@ -224,36 +271,9 @@ class UxBetweenSetsLayoutTest {
         val frames = fontScales.flatMap { scale ->
             Screen.entries.flatMap { screen -> Case.entries.map { Frame(screen, it, scale) } }
         }
-        var frame by mutableStateOf(frames.first())
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            val f = frame
-            Host(width, height, f.fontScale) {
-                key(f) {
-                    WorkoutTab(
-                        state = uiState(f.screen, f.case),
-                        actions = actions(),
-                        exerciseRepository = FakeExerciseRepository(),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-        }
-
         val failures = mutableListOf<String>()
-        val size = "${width.value.toInt()}x${height.value.toInt()}"
-        for (f in frames) {
-            frame = f
-            settle()
-            val name = "${f.screen.name.lowercase()}-${f.case.name.lowercase().replace('_', '-')}-$size-fs${f.fontScale}"
-            saveScreenshot("$name.png")
-            val inViewport = { label: String, r: DpRect? ->
-                if (r == null) {
-                    failures += "$name: $label is missing"
-                } else if (r.left < (-0.5).dp || r.top < (-0.5).dp || r.right > width + 0.5.dp || r.bottom > height + 0.5.dp || r.bottom - r.top < 1.dp) {
-                    failures += "$name: $label $r is not fully inside the ${size} viewport"
-                }
-            }
+        renderFrames(width, height, frames) { f, name ->
+            val inViewport = { label: String, r: DpRect? -> checkInWindow(name, label, r, width, height, failures) }
             when (f.screen) {
                 Screen.COUNTDOWN -> {
                     inViewport("Start Now", buttonBounds("Start Now"))
@@ -265,9 +285,11 @@ class UxBetweenSetsLayoutTest {
                     } + listOf("Reps", "Mode")
                     checkWhole(name, chipTexts + listOf("Start Now", "End Workout"), failures)
                     if (width > height && f.fontScale == 1f) {
-                        inViewport("SET CONFIGURATION", textBoundsOrNull("SET CONFIGURATION"))
                         chipTexts.forEach { inViewport("chip $it", textBoundsOrNull(it)) }
                         inViewport("countdown digit", textBoundsOrNull("3"))
+                    }
+                    if (height > width) {
+                        chipTexts.forEach { checkUnclipped(name, it, textNode(it), failures) }
                     }
                 }
 
@@ -306,7 +328,102 @@ class UxBetweenSetsLayoutTest {
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
-    private fun uiState(screen: Screen, case: Case): WorkoutUiState {
+    private fun assertBannerFrames(width: Dp, height: Dp) {
+        val frames = listOf(1f, 1.5f).flatMap { scale ->
+            listOf(
+                Frame(Screen.COUNTDOWN, Case.CABLE, scale, Banner.DISCONNECTED),
+                Frame(Screen.COUNTDOWN, Case.CABLE, scale, Banner.RECOVERY),
+                Frame(Screen.REST, Case.CABLE, scale, Banner.DISCONNECTED),
+                Frame(Screen.REST, Case.CABLE, scale, Banner.RECOVERY),
+                Frame(Screen.SUMMARY, Case.CABLE, scale, Banner.RECOVERY),
+            )
+        }
+        val failures = mutableListOf<String>()
+        renderFrames(width, height, frames) { f, name ->
+            val bannerText = if (f.banner == Banner.DISCONNECTED) "Workout Paused" else "Trainer reset didn't complete"
+            if (!exists(bannerText)) failures += "$name: \"$bannerText\" is not shown"
+            footerLabels(f.screen).forEach { label ->
+                checkInWindow(name, label, buttonBounds(label), width, height, failures)
+                checkUnclipped(name, label, buttonNode(label), failures)
+            }
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun assertSnackbarClearsFooter(width: Dp, height: Dp) {
+        val message = "Voice stop is unavailable: microphone permission is off"
+        renderInScaffold(width, height, Screen.COUNTDOWN, snackbar = message)
+        saveScreenshot("snackbar-countdown-${width.value.toInt()}x${height.value.toInt()}.png")
+
+        val failures = mutableListOf<String>()
+        val shown = requireNotNull(textBoundsOrNull(message)) { "the snackbar is not shown" }
+        footerLabels(Screen.COUNTDOWN).forEach { label ->
+            val button = buttonBounds(label)
+            checkInWindow("snackbar", label, button, width, height, failures)
+            checkUnclipped("snackbar", label, buttonNode(label), failures)
+            if (button != null && shown.left < button.right && button.left < shown.right && shown.top < button.bottom && button.top < shown.bottom) {
+                failures += "the snackbar $shown covers $label $button"
+            }
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun footerLabels(screen: Screen) = when (screen) {
+        Screen.COUNTDOWN -> listOf("Start Now", "End Workout")
+        Screen.REST -> listOf("Skip Rest", "End Workout")
+        Screen.SUMMARY -> listOf("Next Set (10)")
+    }
+
+    private fun renderFrames(width: Dp, height: Dp, frames: List<Frame>, check: (Frame, String) -> Unit) {
+        var frame by mutableStateOf(frames.first())
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val f = frame
+            Host(width, height, f.fontScale) {
+                key(f) {
+                    WorkoutTab(
+                        state = uiState(f.screen, f.case, f.banner),
+                        actions = actions(),
+                        exerciseRepository = FakeExerciseRepository(),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        val size = "${width.value.toInt()}x${height.value.toInt()}"
+        for (f in frames) {
+            frame = f
+            // Leaving the set summary takes a second batch of frames on the paused test clock.
+            repeat(2) { settle() }
+            val banner = f.banner?.let { "-${it.name.lowercase()}" }.orEmpty()
+            val name = "${f.screen.name.lowercase()}-${f.case.name.lowercase().replace('_', '-')}$banner-$size-fs${f.fontScale}"
+            saveScreenshot("$name.png")
+            check(f, name)
+        }
+    }
+
+    private fun checkInWindow(context: String, label: String, r: DpRect?, width: Dp, height: Dp, failures: MutableList<String>) {
+        if (r == null) {
+            failures += "$context: $label is missing"
+        } else if (r.left < (-0.5).dp || r.top < (-0.5).dp || r.right > width + 0.5.dp || r.bottom > height + 0.5.dp || r.bottom - r.top < 1.dp) {
+            failures += "$context: $label $r is not fully inside the ${width.value.toInt()}x${height.value.toInt()} viewport"
+        }
+    }
+
+    /** B1: the node is visible in full, not cut by the scrolling body that holds it. */
+    private fun checkUnclipped(context: String, label: String, node: SemanticsNodeInteraction?, failures: MutableList<String>) {
+        if (node == null) {
+            failures += "$context: $label is missing"
+            return
+        }
+        val shown = node.getBoundsInRoot()
+        val laidOut = node.getUnclippedBoundsInRoot()
+        if (shown.bottom - shown.top < laidOut.bottom - laidOut.top - 0.5.dp || shown.right - shown.left < laidOut.right - laidOut.left - 0.5.dp) {
+            failures += "$context: $label shows only $shown of $laidOut"
+        }
+    }
+
+    private fun uiState(screen: Screen, case: Case, banner: Banner? = null): WorkoutUiState {
         val next = if (case == Case.BODYWEIGHT_NEXT) pushUp else deadlift
         val routine = Routine(
             id = "r",
@@ -349,7 +466,12 @@ class UxBetweenSetsLayoutTest {
             )
         }
         return WorkoutUiState(
-            connectionState = ConnectionState.Connected("Vee_1", "AA", PhoenixModel.VFormTrainer),
+            connectionState = if (banner == Banner.DISCONNECTED) {
+                ConnectionState.Disconnected
+            } else {
+                ConnectionState.Connected("Vee_1", "AA", PhoenixModel.VFormTrainer)
+            },
+            machineTeardownState = if (banner == Banner.RECOVERY) MachineTeardownState.RecoveryRequired(1L) else MachineTeardownState.Ready,
             workoutState = workoutState,
             workoutParameters = WorkoutParameters(
                 programMode = if (case == Case.ECHO) ProgramMode.Echo else ProgramMode.OldSchool,
@@ -394,15 +516,20 @@ class UxBetweenSetsLayoutTest {
 
     private var composeView: View? = null
 
-    private fun renderInScaffold(width: Dp, height: Dp) {
+    private fun renderInScaffold(width: Dp, height: Dp, screen: Screen = Screen.REST, snackbar: String? = null) {
+        val hostState = SnackbarHostState()
+        val state = uiState(screen, Case.CABLE)
         rule.mainClock.autoAdvance = false
         rule.setContent {
             val view = LocalView.current
             SideEffect { composeView = view }
+            if (snackbar != null) {
+                LaunchedEffect(Unit) { hostState.showSnackbar(snackbar, duration = SnackbarDuration.Indefinite) }
+            }
             Host(width, height, 1f) {
-                ActiveWorkoutScaffold(SnackbarHostState()) {
+                ActiveWorkoutScaffold(hostState, snackbarAboveContent = state.hostsPinnedFooterCard) {
                     WorkoutTab(
-                        state = uiState(Screen.REST, Case.CABLE),
+                        state = state,
                         actions = actions(),
                         exerciseRepository = FakeExerciseRepository(),
                         modifier = Modifier.weight(1f).testTag(TAB_TAG),
@@ -436,17 +563,21 @@ class UxBetweenSetsLayoutTest {
     private fun exists(text: String) =
         rule.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    private fun textBoundsOrNull(text: String): DpRect? {
+    private fun textNode(text: String): SemanticsNodeInteraction? {
         val matcher = rule.onAllNodes(hasText(text) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
-        return if (matcher.fetchSemanticsNodes().isEmpty()) null else matcher[0].getUnclippedBoundsInRoot()
+        return if (matcher.fetchSemanticsNodes().isEmpty()) null else matcher[0]
     }
+
+    private fun textBoundsOrNull(text: String): DpRect? = textNode(text)?.getUnclippedBoundsInRoot()
 
     private fun textBounds(text: String): DpRect = requireNotNull(textBoundsOrNull(text)) { "\"$text\" is not rendered" }
 
-    private fun buttonBounds(label: String): DpRect? {
+    private fun buttonNode(label: String): SemanticsNodeInteraction? {
         val matcher = rule.onAllNodes(hasText(label, substring = true) and hasClickAction())
-        return if (matcher.fetchSemanticsNodes().isEmpty()) null else matcher[0].getUnclippedBoundsInRoot()
+        return if (matcher.fetchSemanticsNodes().isEmpty()) null else matcher[0]
     }
+
+    private fun buttonBounds(label: String): DpRect? = buttonNode(label)?.getUnclippedBoundsInRoot()
 
     /** UX-12: each timer button is at least 48 dp tall, its label is whole, and no two buttons overlap. */
     private fun checkTimerButtons(context: String, labels: List<String>, failures: MutableList<String>) {

@@ -10,7 +10,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -30,7 +32,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.echoLevelLabel
 import com.devil.phoenixproject.domain.model.percentLabel
@@ -47,7 +48,7 @@ import projectphoenix.shared.generated.resources.rest_weight_per_cable
 
 /**
  * Countdown before an autoplay set begins. The host bounds its height: the set details scroll
- * if they must, while Start Now and End Workout stay on screen.
+ * if they must, while Start Now and End Workout stay on screen. [notices] lead the scrolling body.
  */
 @Composable
 fun CountdownCard(
@@ -68,6 +69,7 @@ fun CountdownCard(
     modifier: Modifier = Modifier,
     // Issue #237: Motion-triggered set start progress (null = disabled, 0..1 = hold progress)
     motionStartHoldProgress: Float? = null,
+    notices: @Composable ColumnScope.() -> Unit = {},
     scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     val countdownSize = when (LocalWindowSizeClass.current.widthSizeClass) {
@@ -112,59 +114,48 @@ fun CountdownCard(
                 shape = MaterialTheme.shapes.medium,
                 tonalElevation = 2.dp,
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                // Chips size to their whole value; one that does not fit beside the others moves to the next row.
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = "SET CONFIGURATION",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        letterSpacing = 1.sp,
-                    )
-
-                    // Chips size to their whole value; one that does not fit beside the others moves to the next row.
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (echoLevel != null && eccentricLoadPercent != null) {
-                            CountdownParamChip(
-                                icon = Icons.Default.FitnessCenter,
-                                label = stringResource(Res.string.countdown_echo_level),
-                                value = stringResource(
-                                    Res.string.countdown_echo_value,
-                                    echoLevelLabel(echoLevel),
-                                    percentLabel(eccentricLoadPercent),
-                                ),
-                            )
-                        } else if (nextExerciseWeight != null && formatWeight != null) {
-                            CountdownParamChip(
-                                icon = Icons.Default.FitnessCenter,
-                                label = stringResource(Res.string.rest_weight_per_cable),
-                                value = formatWeight(nextExerciseWeight),
-                            )
-                        }
-                        if (isNextSetAmrap || nextExerciseReps != null) {
-                            CountdownParamChip(
-                                icon = Icons.Default.Repeat,
-                                label = "Reps",
-                                value = if (isNextSetAmrap) {
-                                    stringResource(Res.string.rest_target_reps_amrap)
-                                } else {
-                                    nextExerciseReps.toString()
-                                },
-                            )
-                        }
-                        if (nextExerciseMode != null) {
-                            CountdownParamChip(
-                                icon = Icons.Default.Speed,
-                                label = "Mode",
-                                value = nextExerciseMode,
-                            )
-                        }
+                    if (echoLevel != null && eccentricLoadPercent != null) {
+                        CountdownParamChip(
+                            icon = Icons.Default.FitnessCenter,
+                            label = stringResource(Res.string.countdown_echo_level),
+                            value = stringResource(
+                                Res.string.countdown_echo_value,
+                                echoLevelLabel(echoLevel),
+                                percentLabel(eccentricLoadPercent),
+                            ),
+                        )
+                    } else if (nextExerciseWeight != null && formatWeight != null) {
+                        CountdownParamChip(
+                            icon = Icons.Default.FitnessCenter,
+                            label = stringResource(Res.string.rest_weight_per_cable),
+                            value = formatWeight(nextExerciseWeight),
+                        )
+                    }
+                    if (isNextSetAmrap || nextExerciseReps != null) {
+                        CountdownParamChip(
+                            icon = Icons.Default.Repeat,
+                            label = "Reps",
+                            value = if (isNextSetAmrap) {
+                                stringResource(Res.string.rest_target_reps_amrap)
+                            } else {
+                                nextExerciseReps.toString()
+                            },
+                        )
+                    }
+                    if (nextExerciseMode != null) {
+                        CountdownParamChip(
+                            icon = Icons.Default.Speed,
+                            label = "Mode",
+                            value = nextExerciseMode,
+                        )
                     }
                 }
             }
@@ -252,6 +243,7 @@ fun CountdownCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     CenteredScrollColumn(modifier = Modifier.weight(1f)) {
+                        notices()
                         setConfiguration()
                         scrollContent()
                     }
@@ -259,18 +251,39 @@ fun CountdownCard(
                 }
             }
         } else {
-            val portraitDiameter = minOf(countdownSize, maxHeight * 0.45f)
             Column(modifier = Modifier.fillMaxSize()) {
-                CenteredScrollColumn(modifier = Modifier.weight(1f), verticalSpacing = 16.dp) {
-                    header()
-                    CountdownCircle(
-                        secondsRemaining = countdownSecondsRemaining,
-                        motionStartHoldProgress = motionStartHoldProgress,
-                        maxDiameter = portraitDiameter,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    setConfiguration()
-                    scrollContent()
+                BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                    val screenHeight = maxHeight
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        // The ring gets what the header and the set configuration leave of one
+                        // screen, so the configuration is visible without scrolling.
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = screenHeight),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            notices()
+                            header()
+                            CountdownCircle(
+                                secondsRemaining = countdownSecondsRemaining,
+                                motionStartHoldProgress = motionStartHoldProgress,
+                                maxDiameter = countdownSize,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            )
+                            setConfiguration()
+                        }
+                        scrollContent()
+                    }
                 }
                 actions()
             }
@@ -278,7 +291,7 @@ fun CountdownCard(
     }
 }
 
-/** The pulsing countdown ring, as large as [maxDiameter] and the space it is given allow. */
+/** The pulsing countdown ring, as large as [maxDiameter] and the space it is given allow; hidden when that is too small to read. */
 @Composable
 private fun CountdownCircle(
     secondsRemaining: Int,
@@ -306,6 +319,7 @@ private fun CountdownCircle(
 
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val diameter = minOf(maxDiameter, maxWidth, maxHeight)
+        if (diameter < MIN_RING_DIAMETER) return@BoxWithConstraints
         // The digits scale with the ring rather than the text size setting, so they always fit inside it.
         val digitSize = with(LocalDensity.current) { (diameter * 0.36f).toSp() }
 
@@ -375,24 +389,8 @@ private fun CountdownParamChip(icon: ImageVector, label: String, value: String, 
             .widthIn(min = 88.dp)
             .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Icon in a subtle circle
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-
         // Value - prominent
         Text(
             text = value,
@@ -403,11 +401,24 @@ private fun CountdownParamChip(icon: ImageVector, label: String, value: String, 
         )
 
         // Label - subtle
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
+
+private val MIN_RING_DIAMETER = 80.dp

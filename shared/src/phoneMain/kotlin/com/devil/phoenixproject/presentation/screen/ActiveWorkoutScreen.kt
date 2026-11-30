@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -554,7 +555,7 @@ fun ActiveWorkoutScreen(
         )
     }
 
-    ActiveWorkoutScaffold(snackbarHostState) {
+    ActiveWorkoutScaffold(snackbarHostState, snackbarAboveContent = workoutUiState.hostsPinnedFooterCard) {
         // F-039: the safe word is a safety affordance — say so when it is not armed.
         (safeWordState as? SafeWordState.Unavailable)?.let { unavailable ->
             VoiceStopUnavailableChip(
@@ -741,30 +742,34 @@ fun ActiveWorkoutScreen(
 }
 
 /**
- * F-039: persistent HUD chip telling the user the voice safe-word emergency
- * stop is not armed, so they fall back to the on-screen Stop button.
- */
-/**
  * Issue #172: Scaffold for Snackbar support. It applies the system-bar insets once and consumes
- * them, so the workout content below does not pad for them again.
+ * them, so the workout content below does not pad for them again. With [snackbarAboveContent]
+ * the snackbar takes its own row above the content instead of floating over a pinned footer.
  */
 @Composable
 internal fun ActiveWorkoutScaffold(
     snackbarHostState: SnackbarHostState,
+    snackbarAboveContent: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { if (!snackbarAboveContent) SnackbarHost(snackbarHostState) },
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .padding(paddingValues)
                 .consumeWindowInsets(paddingValues),
-            content = content,
-        )
+        ) {
+            if (snackbarAboveContent) SnackbarHost(snackbarHostState, Modifier.align(Alignment.CenterHorizontally))
+            content()
+        }
     }
 }
 
+/**
+ * F-039: persistent HUD chip telling the user the voice safe-word emergency
+ * stop is not armed, so they fall back to the on-screen Stop button.
+ */
 @Composable
 private fun VoiceStopUnavailableChip(reason: SafeWordUnavailableReason, modifier: Modifier = Modifier) {
     Surface(

@@ -119,6 +119,7 @@ fun SetSummaryCard(
     isTerminalSummary: Boolean = false,
     hrmBleManager: HrmBleManager? = null,
     workoutRepository: WorkoutRepository? = null,
+    notices: @Composable ColumnScope.() -> Unit = {},
     scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     // State for RPE tracking
@@ -210,6 +211,8 @@ fun SetSummaryCard(
         },
         verticalArrangement = Arrangement.spacedBy(8.dp), // Reduced from 12dp to fit more content
     ) {
+        notices()
+
         // Gradient header with Total Reps and Total Volume
         Card(
             modifier = Modifier.fillMaxWidth(),

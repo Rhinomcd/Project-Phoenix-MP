@@ -188,6 +188,7 @@ fun RestTimerCard(
     onAcceptDropSet: (RestActionIdentity, DropPercentage) -> Unit = { _, _ -> },
     onDeclineDropSet: (RestActionIdentity) -> Unit = {},
     modifier: Modifier = Modifier,
+    notices: @Composable ColumnScope.() -> Unit = {},
     scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     // Local state for editing parameters
@@ -767,13 +768,17 @@ fun RestTimerCard(
             ) {
                 CenteredScrollColumn(modifier = Modifier.weight(1f), content = timerSection)
                 Column(modifier = Modifier.weight(1f)) {
-                    CenteredScrollColumn(modifier = Modifier.weight(1f), content = detailsSection)
+                    CenteredScrollColumn(modifier = Modifier.weight(1f)) {
+                        notices()
+                        detailsSection()
+                    }
                     actions()
                 }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 CenteredScrollColumn(modifier = Modifier.weight(1f)) {
+                    notices()
                     timerSection()
                     detailsSection()
                 }

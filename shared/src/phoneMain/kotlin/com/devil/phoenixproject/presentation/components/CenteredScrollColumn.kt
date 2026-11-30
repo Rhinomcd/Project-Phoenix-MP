@@ -11,7 +11,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -22,7 +21,6 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun CenteredScrollColumn(
     modifier: Modifier = Modifier,
-    verticalSpacing: Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier) {
@@ -31,7 +29,7 @@ fun CenteredScrollColumn(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .heightIn(min = maxHeight),
-            verticalArrangement = Arrangement.spacedBy(verticalSpacing, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
             content = content,
         )

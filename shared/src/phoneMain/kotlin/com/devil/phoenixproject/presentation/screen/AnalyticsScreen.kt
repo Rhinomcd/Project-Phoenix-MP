@@ -16,7 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.PersonalRecordRepository
@@ -232,11 +234,14 @@ private fun ProgressTab(
                             }
 
                             Column(horizontalAlignment = Alignment.End) {
+                                val unitStyle = MaterialTheme.typography.labelMedium.toSpanStyle()
                                 Text(
-                                    text = WeightDisplayFormatter.formatDisplayWeight(
-                                        pr.weightPerCableKg,
-                                        weightUnit,
-                                    ),
+                                    text = buildAnnotatedString {
+                                        append(WeightDisplayFormatter.formatDisplayWeight(pr.weightPerCableKg, weightUnit))
+                                        withStyle(unitStyle) {
+                                            append(" ${WeightDisplayFormatter.perCableUnitLabel(weightUnit)}")
+                                        }
+                                    },
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,

@@ -115,4 +115,8 @@ object AchievedLoadPresentation {
         .maxOrNull()
         ?.let { WeightDisplayFormatter.formatPerCableLoad(it, weightUnit) }
         ?: LOAD_UNAVAILABLE
+
+    /** PR celebration headline: `100 kg/cable × 8 reps`. */
+    fun prCelebrationText(weightPerCableKg: Float, reps: Int, weightUnit: WeightUnit): String =
+        "${WeightDisplayFormatter.formatPerCableLoad(weightPerCableKg, weightUnit)} × $reps reps"
 }

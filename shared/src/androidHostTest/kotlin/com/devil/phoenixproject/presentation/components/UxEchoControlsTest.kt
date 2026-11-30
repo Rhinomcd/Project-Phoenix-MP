@@ -114,6 +114,37 @@ class UxEchoControlsTest {
     }
 
     @Test
+    fun configModalApplySnapsAnUntouchedLegacyEchoLoad() {
+        assertEquals(75, applyUntouched(ExerciseConfig(exerciseName = "Bench Press", mode = ProgramMode.Echo, eccentricLoadPercent = 85)))
+    }
+
+    @Test
+    fun configModalEccentricOnlyKeepsItsOverloadRangeAfterAnEchoLoad() {
+        assertEquals(100, applyUntouched(ExerciseConfig(exerciseName = "Bench Press", mode = ProgramMode.EccentricOnly, eccentricLoadPercent = 50)))
+        rule.onNodeWithText("50%").assertDoesNotExist()
+    }
+
+    private fun applyUntouched(initial: ExerciseConfig): Int {
+        var stored: Int? = null
+        rule.setContent {
+            MaterialTheme {
+                ExerciseConfigModal(
+                    exerciseName = initial.exerciseName,
+                    templateSets = 3,
+                    templateReps = 10,
+                    oneRepMaxKg = null,
+                    initialConfig = initial,
+                    onConfirm = { stored = it.eccentricLoadPercent },
+                    onDismiss = {},
+                    planningMaxWeightPerCableKg = 100f,
+                )
+            }
+        }
+        rule.onNodeWithText("Apply").performClick()
+        return checkNotNull(stored)
+    }
+
+    @Test
     fun echoLevelPillsAreGloveSizedRadioButtonsWithADescription() {
         var selected by mutableStateOf(EchoLevel.HARDER)
         rule.setContent {

@@ -180,10 +180,10 @@ fun ExerciseConfigModal(
                     Button(
                         onClick = {
                             onConfirm(
-                                if (config.mode is ProgramMode.Echo) {
-                                    config.copy(eccentricLoadPercent = EccentricLoad.nearest(config.eccentricLoadPercent).percentage)
-                                } else {
-                                    config
+                                when (config.mode) {
+                                    ProgramMode.Echo -> config.copy(eccentricLoadPercent = EccentricLoad.nearest(config.eccentricLoadPercent).percentage)
+                                    ProgramMode.EccentricOnly -> config.copy(eccentricLoadPercent = config.eccentricLoadPercent.coerceIn(100, 150))
+                                    else -> config
                                 },
                             )
                         },
@@ -384,7 +384,7 @@ private fun EccentricConfigPanel(
         maxWeight = planningMaxWeightPerCableKg,
     )
     EccentricSlider(
-        percent = eccentricPercent,
+        percent = eccentricPercent.coerceIn(100, 150),
         onPercentChange = onEccentricPercentChange,
         label = stringResource(Res.string.eccentric_overload),
     )

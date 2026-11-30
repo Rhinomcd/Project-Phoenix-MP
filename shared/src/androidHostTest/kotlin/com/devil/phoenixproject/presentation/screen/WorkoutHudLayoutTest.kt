@@ -51,17 +51,33 @@ class WorkoutHudLayoutTest {
 
     @Test
     @Config(qualifiers = "w932dp-h430dp-land")
-    fun landscapePhoneEchoWarmupKeepsContentSeparateAndAboveBottomBar() {
-        assertHudLayout(width = 932.dp, height = 430.dp, widthClass = WindowWidthSizeClass.Expanded, heightClass = WindowHeightSizeClass.Compact)
-    }
+    fun largeLandscapePhoneWarmup() = assertHudLayout(932.dp, 430.dp, WindowWidthSizeClass.Expanded, WindowHeightSizeClass.Compact)
+
+    @Test
+    @Config(qualifiers = "w667dp-h375dp-land")
+    fun smallLandscapePhoneWarmup() = assertHudLayout(667.dp, 375.dp, WindowWidthSizeClass.Medium, WindowHeightSizeClass.Compact)
+
+    @Test
+    @Config(qualifiers = "w667dp-h375dp-land")
+    fun smallLandscapePhoneTimedSet() =
+        assertHudLayout(667.dp, 375.dp, WindowWidthSizeClass.Medium, WindowHeightSizeClass.Compact, timedSeconds = 30)
 
     @Test
     @Config(qualifiers = "w430dp-h932dp-port")
-    fun portraitPhoneEchoWarmupKeepsContentSeparateAndAboveBottomBar() {
-        assertHudLayout(width = 430.dp, height = 932.dp, widthClass = WindowWidthSizeClass.Compact, heightClass = WindowHeightSizeClass.Expanded)
-    }
+    fun portraitPhoneWarmup() = assertHudLayout(430.dp, 932.dp, WindowWidthSizeClass.Compact, WindowHeightSizeClass.Expanded)
 
-    private fun assertHudLayout(width: Dp, height: Dp, widthClass: WindowWidthSizeClass, heightClass: WindowHeightSizeClass) {
+    @Test
+    @Config(qualifiers = "w430dp-h932dp-port")
+    fun portraitPhoneTimedSet() =
+        assertHudLayout(430.dp, 932.dp, WindowWidthSizeClass.Compact, WindowHeightSizeClass.Expanded, timedSeconds = 30)
+
+    private fun assertHudLayout(
+        width: Dp,
+        height: Dp,
+        widthClass: WindowWidthSizeClass,
+        heightClass: WindowHeightSizeClass,
+        timedSeconds: Int? = null,
+    ) {
         val exercise = Exercise(name = "Barbell Squat", muscleGroup = "Legs")
         val routine = Routine(
             id = "r",
@@ -87,17 +103,27 @@ class WorkoutHudLayoutTest {
                             onStopWorkout = {},
                             formatWeight = { kg, _ -> "$kg lb" },
                             currentHeuristicKgMax = 2.5f,
+                            timedExerciseRemainingSeconds = timedSeconds,
                         )
                     }
                 }
             }
         }
         rule.waitForIdle()
-        saveScreenshot("workout-hud-${width.value.toInt()}x${height.value.toInt()}.png")
+        saveScreenshot("workout-hud-${width.value.toInt()}x${height.value.toInt()}${if (timedSeconds != null) "-timed" else ""}.png")
 
-        val stack = listOf("Barbell Squat", "Set 1 / 3", "WARMUP", "0 / 3", "2.5 lb", "PER CABLE").map { it to bounds(it) }
+        val counter = if (timedSeconds != null) "${timedSeconds}s" else "0 / 3"
+        val timedTexts = if (timedSeconds != null) listOf("TIME", "Pause", "Reset") else emptyList()
+        val stack = (listOf("Barbell Squat", "Set 1 / 3", "WARMUP", "0 / 3", counter, "2.5 lb", "PER CABLE") + timedTexts)
+            .distinct()
+            .map { it to bounds(it) }
+        val topBarBottom = bounds("Echo").bottom
         val bottomBarTop = bounds("Weight/cable").top
+        val counterBounds = bounds(counter)
+        val singleLineMax = if (width > height) 110.dp else 150.dp
+        assertTrue("$counter wraps ($counterBounds)", counterBounds.bottom - counterBounds.top < singleLineMax)
         stack.forEach { (text, rect) ->
+            assertTrue("$text ($rect) overlaps the top bar at $topBarBottom", rect.top >= topBarBottom)
             assertTrue("$text ($rect) overlaps the bottom bar at $bottomBarTop", rect.bottom <= bottomBarTop)
             assertTrue("$text ($rect) has collapsed height", rect.bottom - rect.top > 1.dp)
         }

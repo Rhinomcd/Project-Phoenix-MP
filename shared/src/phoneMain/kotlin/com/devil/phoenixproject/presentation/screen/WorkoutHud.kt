@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -474,7 +475,15 @@ private fun ExecutionPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
         )
     }
-    val repSection = @Composable {
+    val timerControls = @Composable {
+        ExerciseTimerControls(
+            isPaused = isExerciseTimerPaused,
+            onPause = onPauseExerciseTimer,
+            onResume = onResumeExerciseTimer,
+            onReset = onResetExerciseTimer,
+        )
+    }
+    val repSection = @Composable { counterStyle: TextStyle, showTimerControls: Boolean ->
         // Issue #192: Show countdown timer for timed exercises, rep counter for normal exercises
         val timedRemainingSeconds = timedExerciseRemainingSeconds
         if (isCurrentExerciseBodyweight) {
@@ -487,7 +496,7 @@ private fun ExecutionPage(
             val remainingSeconds = timedExerciseRemainingSeconds
             Text(
                 text = remainingSeconds?.let { "${it}s" } ?: "—",
-                style = workoutCounterStyle,
+                style = counterStyle,
                 color = if ((remainingSeconds ?: Int.MAX_VALUE) <= 5) {
                     MaterialTheme.colorScheme.error
                 } else {
@@ -496,14 +505,9 @@ private fun ExecutionPage(
             )
 
             // Issue #190: Timer control buttons for bodyweight timed exercises
-            if (timedExerciseRemainingSeconds != null) {
+            if (showTimerControls && timedExerciseRemainingSeconds != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                ExerciseTimerControls(
-                    isPaused = isExerciseTimerPaused,
-                    onPause = onPauseExerciseTimer,
-                    onResume = onResumeExerciseTimer,
-                    onReset = onResetExerciseTimer,
-                )
+                timerControls()
             }
         } else if (timedRemainingSeconds != null) {
             Text(
@@ -515,7 +519,7 @@ private fun ExecutionPage(
             // Large countdown display
             Text(
                 text = "${timedRemainingSeconds}s",
-                style = workoutCounterStyle,
+                style = counterStyle,
                 color = if (timedRemainingSeconds <= 5) {
                     MaterialTheme.colorScheme.error // Highlight last 5 seconds
                 } else {
@@ -524,13 +528,10 @@ private fun ExecutionPage(
             )
 
             // Issue #190: Timer control buttons for timed cable exercises
-            Spacer(modifier = Modifier.height(12.dp))
-            ExerciseTimerControls(
-                isPaused = isExerciseTimerPaused,
-                onPause = onPauseExerciseTimer,
-                onResume = onResumeExerciseTimer,
-                onReset = onResetExerciseTimer,
-            )
+            if (showTimerControls) {
+                Spacer(modifier = Modifier.height(12.dp))
+                timerControls()
+            }
 
             // Timed cable exercises still count reps; show a secondary rep counter.
             Spacer(modifier = Modifier.height(12.dp))
@@ -603,7 +604,7 @@ private fun ExecutionPage(
                 // Warmup counter (non-animated)
                 Text(
                     text = "${repCount.warmupReps} / ${workoutParameters.warmupReps}",
-                    style = workoutCounterStyle,
+                    style = counterStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -663,8 +664,18 @@ private fun ExecutionPage(
                 modifier = Modifier.fillMaxSize().padding(horizontal = sidePadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (headerName != null) HudPane { header(headerName) }
-                HudPane { repSection() }
+                if (headerName != null) {
+                    HudPane {
+                        header(headerName)
+                        if (timedExerciseRemainingSeconds != null) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            timerControls()
+                        }
+                    }
+                }
+                HudPane {
+                    repSection(workoutCounterStyle.copy(fontSize = 88.sp, lineHeight = 94.sp), headerName == null)
+                }
                 HudPane { forceSection(gaugeSize) }
             }
         } else {
@@ -677,7 +688,7 @@ private fun ExecutionPage(
                     header(headerName)
                     Spacer(modifier = Modifier.height(24.dp))
                 }
-                repSection()
+                repSection(workoutCounterStyle, true)
                 Spacer(modifier = Modifier.height(32.dp))
                 forceSection(gaugeBaseSize)
             }
@@ -1201,6 +1212,7 @@ private fun StatColumn(label: String, value: String, color: Color, modifier: Mod
  * Issue #190: Pause/Resume/Reset controls for timed exercise countdown.
  * Styled to match RestTimerCard button pattern. Pure UI — no BLE side effects.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExerciseTimerControls(
     isPaused: Boolean,
@@ -1208,9 +1220,9 @@ private fun ExerciseTimerControls(
     onResume: () -> Unit,
     onReset: () -> Unit,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Pause/Resume toggle
         FilledTonalButton(

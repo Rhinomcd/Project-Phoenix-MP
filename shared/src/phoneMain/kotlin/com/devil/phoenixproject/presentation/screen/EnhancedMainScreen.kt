@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -70,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -83,8 +83,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
@@ -677,7 +677,7 @@ internal fun PhoenixBottomNavigationBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(barHeight)
+                .heightIn(min = barHeight)
                 .padding(horizontal = 8.dp)
                 .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -812,10 +812,11 @@ private fun PhoenixBottomNavigationItem(
             BasicText(
                 text = contentDescription,
                 modifier = Modifier.padding(horizontal = 4.dp),
-                style = labelStyle.copy(color = iconColor, textAlign = TextAlign.Center),
+                style = labelStyle.copy(color = iconColor, textAlign = TextAlign.Center, lineHeight = TextUnit.Unspecified),
                 onTextLayout = onLabelLayout,
+                overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
-                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = labelStyle.fontSize),
+                autoSize = TextAutoSize.StepBased(minFontSize = with(LocalDensity.current) { 10.dp.toSp() }, maxFontSize = labelStyle.fontSize),
             )
         }
     }

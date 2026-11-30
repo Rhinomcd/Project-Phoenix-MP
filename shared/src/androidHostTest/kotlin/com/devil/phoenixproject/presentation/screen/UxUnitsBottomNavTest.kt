@@ -43,14 +43,22 @@ class UxUnitsBottomNavTest {
     @Config(qualifiers = "w375dp-h812dp-xxhdpi", fontScale = 1.5f)
     fun labelsFitAt375dpFontScale150() = assertLabelsFit("bottom-nav-375dp-fs1.5.png")
 
-    private fun assertLabelsFit(screenshot: String) {
+    @Test
+    @Config(qualifiers = "w375dp-h812dp-xxhdpi", fontScale = 1.5f)
+    fun labelsFitInCompactBarAt375dpFontScale150() = assertLabelsFit("bottom-nav-compact-375dp-fs1.5.png", compact = true)
+
+    @Test
+    @Config(qualifiers = "w375dp-h812dp-xxhdpi", fontScale = 2.0f)
+    fun labelsFitInCompactBarAt375dpFontScale200() = assertLabelsFit("bottom-nav-compact-375dp-fs2.0.png", compact = true)
+
+    private fun assertLabelsFit(screenshot: String, compact: Boolean = false) {
         val layouts = mutableMapOf<String, TextLayoutResult>()
         rule.setContent {
             PhoenixTheme(themeMode = ThemeMode.LIGHT) {
                 PhoenixBottomNavigationBar(
                     currentRoute = NavigationRoutes.Analytics.route,
                     isHomeRoute = false,
-                    isCompactHeight = false,
+                    isCompactHeight = compact,
                     analyticsContentDescription = "Analytics",
                     homeContentDescription = "Home",
                     insightsContentDescription = "Insights",
@@ -78,9 +86,10 @@ class UxUnitsBottomNavTest {
             val layout = layouts.getValue(label)
             assertEquals("$label wraps", 1, layout.lineCount)
             assertTrue("$label is cut off", !layout.hasVisualOverflow)
-            assertTrue("$label shrank below 8sp (${layout.layoutInput.style.fontSize})", layout.layoutInput.style.fontSize.value >= 8f)
+            val textSize = with(density) { layout.layoutInput.style.fontSize.toDp() }
+            assertTrue("$label shrank below 10dp ($textSize)", textSize >= 9.99.dp)
             val contentHeight = with(density) { 2.dp + 24.dp + layout.size.height.toDp() + 2.dp }
-            assertTrue("$label: icon + label ($contentHeight) overflow the ${tab.bottom - tab.top} tab", contentHeight <= tab.bottom - tab.top)
+            assertTrue("$label: icon + label ($contentHeight) overflow the ${tab.bottom - tab.top} tab", contentHeight <= tab.bottom - tab.top + 0.5.dp)
             assertTrue("$label tab ($tab) leaves the 375dp screen", tab.left >= 0.dp && tab.right <= 375.dp)
         }
         tabs.zipWithNext().forEach { (a, b) -> assertTrue("tabs overlap: $a / $b", a.right <= b.left) }

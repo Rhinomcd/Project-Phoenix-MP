@@ -147,6 +147,7 @@ fun ComboChart(
             val plotTop = columnTickLayouts.first().size.height / 2f
             val plotBottom = size.height - dateLayouts.maxOf { it.size.height } - gap
             val plotHeight = plotBottom - plotTop
+            if (plotRight <= plotLeft || plotHeight <= 0f) return@Canvas
             val slotWidth = (plotRight - plotLeft) / points.size
             fun yOf(value: Float, ticks: List<Float>) =
                 plotBottom - (value - ticks.first()) / (ticks.last() - ticks.first()) * plotHeight
@@ -200,7 +201,8 @@ fun ComboChart(
             dateLayouts.forEachIndexed { index, layout ->
                 if ((points.lastIndex - index) % labelStride == 0) {
                     val centerX = plotLeft + slotWidth * (index + 0.5f)
-                    val left = (centerX - layout.size.width / 2f).coerceIn(0f, size.width - layout.size.width)
+                    val left = (centerX - layout.size.width / 2f)
+                        .coerceIn(plotLeft, (plotRight - layout.size.width).coerceAtLeast(plotLeft))
                     drawText(layout, topLeft = Offset(left, plotBottom + gap))
                 }
             }
@@ -210,10 +212,12 @@ fun ComboChart(
 
 /**
  * Five evenly spaced ticks on 1/2/2.5/5 x 10^n steps that cover [min]..[max]. The first tick
- * is [min] rounded down to a step, so a zero-based axis starts at 0.
+ * is [min] rounded down to a step, so a zero-based axis starts at 0. Steps are at least 1 so
+ * one-decimal tick labels never repeat.
  */
 internal fun niceAxisTicks(min: Float, max: Float, intervals: Int = 4): List<Float> {
-    var step = niceStep((max - min) / intervals)
+    if (!min.isFinite() || !max.isFinite()) return List(intervals + 1) { it.toFloat() }
+    var step = niceStep((max - min) / intervals).coerceAtLeast(1f)
     var start = floor(min / step) * step
     while (start + step * intervals < max) {
         step = niceStep(step * 1.5f)

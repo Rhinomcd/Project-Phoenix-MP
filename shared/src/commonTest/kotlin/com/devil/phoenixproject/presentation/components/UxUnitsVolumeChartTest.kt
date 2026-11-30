@@ -5,6 +5,7 @@ import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.presentation.components.charts.ComboChartPoint
 import com.devil.phoenixproject.presentation.components.charts.formatAxisTick
 import com.devil.phoenixproject.presentation.components.charts.niceAxisTicks
+import com.devil.phoenixproject.util.KmpUtils
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -35,6 +36,14 @@ class UxUnitsVolumeChartTest {
     }
 
     @Test
+    fun `tick labels on a near-flat weight range are distinct`() {
+        listOf(12.3f to 12.4f, 88.2f to 88.4f, 99.9f to 100.1f).forEach { (min, max) ->
+            val labels = niceAxisTicks(min, max).map(::formatAxisTick)
+            assertEquals(labels.size, labels.toSet().size, "$min..$max -> $labels")
+        }
+    }
+
+    @Test
     fun `tick text is short and shows thousands as k`() {
         assertEquals("0", formatAxisTick(0f))
         assertEquals("2.5", formatAxisTick(2.5f))
@@ -53,12 +62,14 @@ class UxUnitsVolumeChartTest {
             WorkoutSession(id = "echo-unmeasured", timestamp = noonUtcNov3 + 2 * day, mode = "Echo", weightPerCableKg = 5f, heaviestLiftKg = 0f),
         )
 
+        val nov3 = KmpUtils.formatTimestamp(noonUtcNov3, "MMM d")
+        val nov4 = KmpUtils.formatTimestamp(noonUtcNov3 + day, "MMM d")
         assertEquals(
-            listOf(ComboChartPoint("Nov 3", 800f, 40f), ComboChartPoint("Nov 4", 1_000f, 50f)),
+            listOf(ComboChartPoint(nov3, 800f, 40f), ComboChartPoint(nov4, 1_000f, 50f)),
             volumeVsIntensityPoints(sessions, WeightUnit.KG),
         )
         val pounds = volumeVsIntensityPoints(sessions, WeightUnit.LB)
-        assertEquals(listOf("Nov 3", "Nov 4"), pounds.map { it.label })
+        assertEquals(listOf(nov3, nov4), pounds.map { it.label })
         assertEquals(88.18f, pounds.first().line, 0.01f)
         assertEquals(1_763.7f, pounds.first().column, 0.1f)
     }

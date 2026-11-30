@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,7 +51,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.devil.phoenixproject.data.ble.HrmBleManager
 import com.devil.phoenixproject.data.ble.HrmCapabilityState
 import com.devil.phoenixproject.domain.model.ConnectionState
@@ -155,7 +155,7 @@ private fun HrmWorkoutStripContent(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.medium,
         tonalElevation = 4.dp,
@@ -164,7 +164,7 @@ private fun HrmWorkoutStripContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -191,7 +191,6 @@ private fun HrmWorkoutStripContent(
                     Text(
                         text = "BPM",
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -208,13 +207,11 @@ private fun HrmWorkoutStripContent(
                         Text(
                             text = "RR: ",
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
                             text = HrmTelemetryUtils.formatMs(latestRrMs),
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -224,13 +221,11 @@ private fun HrmWorkoutStripContent(
                         Text(
                             text = "RMSSD: ",
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
                             text = HrmTelemetryUtils.formatMs(rollingRmssd),
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             color = Color(0xFF00E676),
@@ -241,7 +236,6 @@ private fun HrmWorkoutStripContent(
                 Text(
                     text = "HRV unavailable",
                     style = MaterialTheme.typography.labelSmall,
-                    fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
@@ -283,13 +277,11 @@ private fun HrmWorkoutStripContent(
                             Text(
                                 text = "Hinge: ",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 text = torsoPitchDeg?.let { "${(it * 10).roundToInt() / 10.0}°" } ?: "—",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (torsoPitchDeg != null) Color(0xFFFF9800) else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -299,13 +291,11 @@ private fun HrmWorkoutStripContent(
                             Text(
                                 text = "Tilt: ",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 text = torsoRollDeg?.let { "${(it * 10).roundToInt() / 10.0}°" } ?: "—",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (torsoRollDeg != null) Color(0xFF00BCD4) else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -317,7 +307,6 @@ private fun HrmWorkoutStripContent(
                                 "${(magnitudeG * 100).roundToInt() / 100.0} G"
                             } ?: "—"),
                             style = MaterialTheme.typography.labelSmall,
-                            fontSize = 8.sp,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -325,18 +314,18 @@ private fun HrmWorkoutStripContent(
 
                     Surface(
                         onClick = { hrmBleManager.tareCurrentPosture() },
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "0° Tare",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )

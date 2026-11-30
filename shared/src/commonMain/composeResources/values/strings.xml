@@ -505,6 +505,8 @@
 
     <!-- ==================== Issue 5: Chart empty states ==================== -->
     <string name="chart_no_data">No data available</string>
+    <string name="chart_volume_axis">Volume (%1$s)</string>
+    <string name="chart_max_weight_axis">Max weight (%1$s)</string>
     <string name="chart_invalid_target">Invalid target value</string>
     <string name="chart_invalid_gauge">Invalid gauge data</string>
 

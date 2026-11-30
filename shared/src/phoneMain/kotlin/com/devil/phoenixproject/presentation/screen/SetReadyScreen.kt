@@ -299,17 +299,21 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                         // START SET button - primary action, takes most space
                         Button(
                             onClick = {
-                                if (!startGate.startEnabled) return@Button
-                                viewModel.ensureConnection(
-                                    onConnected = { viewModel.startSetFromReady() },
-                                    onFailed = {},
+                                startSet(
+                                    requiresMachine = !isBodyweight,
+                                    ensureConnection = { viewModel.ensureConnection(onConnected = it) },
+                                    start = viewModel::startSetFromReady,
                                 )
                             },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
-                            enabled = connectionState is ConnectionState.Connected && !bodyweightPromptPending &&
-                                startGate.startEnabled,
+                            enabled = setReadyStartEnabled(
+                                startGateEnabled = startGate.startEnabled,
+                                requiresMachine = !isBodyweight,
+                                connectionState = connectionState,
+                                bodyweightPromptPending = bodyweightPromptPending,
+                            ),
                             shape = MaterialTheme.shapes.small,
                         ) {
                             Icon(

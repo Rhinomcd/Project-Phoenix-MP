@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -134,7 +136,7 @@ class UxWorkoutHudTest {
     @Test
     @Config(qualifiers = "w852dp-h393dp-land")
     fun landscapeTimedSetFitsUnderTheHeartRateStrip() {
-        show(852, 393, Scenario.TIMED, 1.5f)
+        show(852, 393, Scenario.TIMED, 1.5f, sideInset = DYNAMIC_ISLAND_SIDE_INSET)
         val withoutStrip = contentHeight()
         rule.runOnIdle { reservedTop.value = withoutStrip - STRIP_CONTENT_HEIGHT }
         rule.waitForIdle()
@@ -142,14 +144,14 @@ class UxWorkoutHudTest {
 
         val v = mutableListOf<String>()
         val content = DpRect(
-            0.dp,
+            DYNAMIC_ISLAND_SIDE_INSET,
             rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot().bottom,
-            852.dp,
+            852.dp - DYNAMIC_ISLAND_SIDE_INSET,
             rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot().top,
         )
-        if (content.h > STRIP_CONTENT_HEIGHT + 0.5.dp) v += "the HUD content is ${content.h} tall, not $STRIP_CONTENT_HEIGHT"
+        if (abs((content.h - STRIP_CONTENT_HEIGHT).value) > 0.5f) v += "the HUD content is ${content.h} tall, not $STRIP_CONTENT_HEIGHT"
         val texts = textNodes()
-        listOf("120s", "7 / 10", "Resume", "Reset").forEach { label ->
+        listOf(EXERCISE_NAME, "Set 2 / 3", "Working Set", "120s", "7 / 10").forEach { label ->
             val t = texts.firstOrNull { it.text == label }
             when {
                 t == null -> v += "'$label' is not shown"
@@ -157,6 +159,18 @@ class UxWorkoutHudTest {
                 !t.full.sameAs(t.visible) -> v += "'$label' is clipped to ${t.visible} of ${t.full}"
             }
         }
+        val controls = listOf("Resume Timer", "Reset Timer").associateWith { description ->
+            rule.onNode(hasContentDescription(description) and hasClickAction()).fetchSemanticsNode()
+        }
+        controls.forEach { (description, node) ->
+            val full = node.fullDp()
+            val visible = node.boundsInRoot.toDp()
+            if (full.h < 48.dp || full.w < 48.dp) v += "$description $full is smaller than 48 dp"
+            if (!content.encloses(full)) v += "$description $full leaves the content area $content"
+            if (!full.sameAs(visible)) v += "$description is clipped to $visible of $full"
+        }
+        val (resume, reset) = controls.values.map { it.fullDp() }
+        if (abs((resume.top - reset.top).value) >= 1f) v += "Resume $resume and Reset $reset are not on one row"
         assertTrue(v.joinToString("\n"), v.isEmpty())
     }
 
@@ -176,7 +190,13 @@ class UxWorkoutHudTest {
     private val velocities = mutableStateOf(10.0 to 10.0)
     private var primaryColor = Color.Unspecified
 
-    private fun show(width: Int, height: Int, initial: Scenario, scale: Float) {
+    private fun show(
+        width: Int,
+        height: Int,
+        initial: Scenario,
+        scale: Float,
+        sideInset: Dp = 0.dp,
+    ) {
         scenario.value = initial
         fontScale.floatValue = scale
         rule.setContent {
@@ -186,7 +206,7 @@ class UxWorkoutHudTest {
             ) {
                 PhoenixTheme(themeMode = ThemeMode.LIGHT) {
                     primaryColor = MaterialTheme.colorScheme.primary
-                    Column(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = sideInset)) {
                         Spacer(Modifier.height(reservedTop.value))
                         WorkoutTab(
                             state = uiState(scenario.value),
@@ -460,5 +480,7 @@ class UxWorkoutHudTest {
         const val EXERCISE_NAME = "Single-Arm Standing Cable Row"
         const val LOAD_KG = 45.4f
         val STRIP_CONTENT_HEIGHT = 155.dp
+        /** The HUD root pads the landscape safe area; a Dynamic Island iPhone insets about 59 dp per side. */
+        val DYNAMIC_ISLAND_SIDE_INSET = 59.dp
     }
 }

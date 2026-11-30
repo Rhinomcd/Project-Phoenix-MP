@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -615,7 +617,7 @@ private fun ExecutionPage(
                     }
                     Text(
                         text = repText,
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineLarge.ignoringFontScale(),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -623,7 +625,7 @@ private fun ExecutionPage(
             }
 
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 time()
@@ -725,12 +727,19 @@ private fun ExecutionPage(
             val sidePadding = 32.dp
             val gaugeSize = minOf(gaugeBaseSize, maxHeight - 16.dp, (maxWidth - sidePadding * 2) / 3)
             val counterStyle = workoutCounterStyle.copy(fontSize = 88.sp, lineHeight = 94.sp).ignoringFontScale()
+            val nameStyle = MaterialTheme.typography.titleLarge
+            val measurer = rememberTextMeasurer()
+            val nameLines = with(LocalDensity.current) {
+                val nameLine = measurer.measure("A", nameStyle).size.height.toDp()
+                val setTypeLine = measurer.measure("A", MaterialTheme.typography.labelLarge).size.height.toDp()
+                ((maxHeight - 8.dp - nameLine - setTypeLine) / nameLine).toInt().coerceIn(1, 3)
+            }
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = sidePadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (headerName != null) {
-                    HudPane { header(headerName, MaterialTheme.typography.titleLarge, 3) }
+                    HudPane { header(headerName, nameStyle, nameLines) }
                 }
                 HudPane {
                     repSection(counterStyle)
@@ -1340,55 +1349,56 @@ private fun ExerciseTimerControls(
     onResume: () -> Unit,
     onReset: () -> Unit,
 ) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Pause/Resume toggle
-        FilledTonalButton(
-            onClick = if (isPaused) onResume else onPause,
-            modifier = Modifier.heightIn(min = 48.dp),
-            shape = MaterialTheme.shapes.medium,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            colors = if (isPaused) {
-                ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                )
-            } else {
-                ButtonDefaults.filledTonalButtonColors()
-            },
-        ) {
-            Icon(
-                if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                contentDescription = if (isPaused) "Resume Timer" else "Pause Timer",
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                if (isPaused) "Resume" else "Pause",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-            )
+    val toggleLabel = if (isPaused) "Resume" else "Pause"
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+    val padding = 12.dp
+    val iconSize = 20.dp
+    val iconGap = 4.dp
+    val buttonGap = 12.dp
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints {
+        val labelsWidth = with(LocalDensity.current) {
+            (measurer.measure(toggleLabel, labelStyle).size.width + measurer.measure("Reset", labelStyle).size.width).toDp()
         }
-
-        // Reset button
-        OutlinedButton(
-            onClick = onReset,
-            modifier = Modifier.heightIn(min = 48.dp),
-            shape = MaterialTheme.shapes.medium,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        val showLabels = labelsWidth + (padding * 2 + iconSize + iconGap) * 2 + buttonGap <= maxWidth
+        val content = @Composable { icon: ImageVector, description: String, label: String ->
+            Icon(icon, contentDescription = description, modifier = Modifier.size(iconSize))
+            if (showLabels) {
+                Spacer(modifier = Modifier.width(iconGap))
+                Text(label, style = labelStyle)
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(buttonGap, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                Icons.Default.Replay,
-                contentDescription = "Reset Timer",
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                "Reset",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-            )
+            FilledTonalButton(
+                onClick = if (isPaused) onResume else onPause,
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = padding, vertical = 8.dp),
+                colors = if (isPaused) {
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    )
+                } else {
+                    ButtonDefaults.filledTonalButtonColors()
+                },
+            ) {
+                content(
+                    if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    if (isPaused) "Resume Timer" else "Pause Timer",
+                    toggleLabel,
+                )
+            }
+            OutlinedButton(
+                onClick = onReset,
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = padding, vertical = 8.dp),
+            ) {
+                content(Icons.Default.Replay, "Reset Timer", "Reset")
+            }
         }
     }
 }

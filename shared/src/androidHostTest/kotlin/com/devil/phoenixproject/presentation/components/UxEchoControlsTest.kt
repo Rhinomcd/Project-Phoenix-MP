@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
+import com.devil.phoenixproject.domain.model.ExerciseConfig
+import com.devil.phoenixproject.domain.model.ProgramMode
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -81,6 +83,37 @@ class UxEchoControlsTest {
     }
 
     @Test
+    fun configModalEchoSliderOnlyStoresLoadsTheMachineAccepts() {
+        val stored = mutableSetOf<Int>()
+        rule.setContent {
+            MaterialTheme {
+                ExerciseConfigModal(
+                    exerciseName = "Bench Press",
+                    templateSets = 3,
+                    templateReps = 10,
+                    oneRepMaxKg = null,
+                    initialConfig = ExerciseConfig(exerciseName = "Bench Press", mode = ProgramMode.Echo),
+                    onConfirm = { stored += it.eccentricLoadPercent },
+                    onDismiss = {},
+                    planningMaxWeightPerCableKg = 100f,
+                )
+            }
+        }
+        val slider = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        val rangeInfo = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        val positions = rangeInfo.steps + 2
+        val start = rangeInfo.range.start
+        val span = rangeInfo.range.endInclusive - start
+
+        repeat(positions) { i ->
+            slider.performSemanticsAction(SemanticsActions.SetProgress) { it(start + span * i / (positions - 1)) }
+            rule.onNodeWithText("Apply").performClick()
+        }
+
+        assertEquals(EccentricLoad.entries.map { it.percentage }.toSet(), stored)
+    }
+
+    @Test
     fun echoLevelPillsAreGloveSizedRadioButtonsWithADescription() {
         var selected by mutableStateOf(EchoLevel.HARDER)
         rule.setContent {
@@ -99,14 +132,14 @@ class UxEchoControlsTest {
             assertTrue("${level.displayName} pill is ${bounds.bottom - bounds.top} tall", bounds.bottom - bounds.top >= 48.dp)
             if (level == EchoLevel.HARDER) pill.assertIsSelected() else pill.assertIsNotSelected()
         }
-        rule.onNodeWithText("Slower lifting speed, more resistance").assertExists()
+        rule.onNodeWithText("Slower lifting speed").assertExists()
 
         rule.onNode(hasText("Epic") and isRadioButton).performClick()
         rule.waitForIdle()
 
         assertEquals(EchoLevel.EPIC, selected)
         rule.onNode(hasText("Epic") and isRadioButton).assertIsSelected()
-        rule.onNodeWithText("Slowest lifting speed, most resistance").assertExists()
+        rule.onNodeWithText("Slowest lifting speed").assertExists()
         saveScreenshot("echo-level-pills-epic.png")
     }
 

@@ -441,7 +441,7 @@ private fun defaultOverviewAdjustments(exercise: RoutineExercise): ExerciseOverv
     return ExerciseOverviewAdjustments(
         weight = initialWeight,
         reps = initialReps,
-        echoLevel = exercise.echoLevel,
+        echoLevel = exercise.getEchoLevelForSet(0),
         eccentricLoad = exercise.eccentricLoad,
     )
 }
@@ -598,7 +598,7 @@ internal fun ExerciseOverviewCard(
                 },
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = if (sizing.isTwoPane) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -622,8 +622,9 @@ internal fun ExerciseOverviewCard(
     // Mode indicator (read-only) - Issue #222: Hide for bodyweight exercises
     val modeLine: @Composable () -> Unit = {
         if (!isBodyweight) {
+            val mode = exercise.programMode.displayName
             Text(
-                exercise.programMode.displayName,
+                if (sizing.isTwoPane) "$mode · ${exercise.setReps.size} sets" else mode,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -668,6 +669,61 @@ internal fun ExerciseOverviewCard(
         }
     }
 
+    val configControls: @Composable () -> Unit = {
+        if (isEchoMode) {
+            EchoLevelPillSelector(
+                selectedLevel = echoLevel,
+                onLevelChange = onEchoLevelChange,
+                compact = sizing.isTwoPane,
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(sizing.configSpacing),
+            verticalArrangement = Arrangement.spacedBy(sizing.configSpacing),
+            maxItemsInEachRow = if (sizing.isTwoPane) 2 else 1,
+        ) {
+            val control = Modifier.weight(1f)
+            if (isEchoMode) {
+                EccentricLoadSlider(
+                    percent = eccentricLoadPercent,
+                    onPercentChange = onEccentricLoadChange,
+                    modifier = control,
+                )
+                repsControl(control)
+            } else {
+                // Standard modes: Reps first, then Weight (Issue #767).
+                // Matches RestTimerCard NEXT SET CONFIGURATION so users
+                // don't swap reps/weight when hopping between screens.
+                val baselineWeightKg = exercise.setWeightsPerCableKg.firstOrNull()
+                    ?: exercise.weightPerCableKg
+                val deltaKg = adjustedWeight - baselineWeightKg
+                val deltaText = if (kotlin.math.abs(deltaKg) > 0.01f) {
+                    val sign = if (deltaKg > 0) "+" else "-"
+                    val absDeltaFormatted = formatWeight(kotlin.math.abs(deltaKg), weightUnit)
+                    "${sign}$absDeltaFormatted"
+                } else {
+                    null
+                }
+
+                repsControl(control)
+                SliderWithButtons(
+                    value = adjustedWeight,
+                    onValueChange = { newWeight ->
+                        onWeightChange(newWeight.coerceIn(0f, maxWeightKg))
+                    },
+                    valueRange = 0f..maxWeightKg,
+                    step = weightStepKg,
+                    label = "Weight per cable",
+                    formatValue = { formatWeight(it, weightUnit) },
+                    modifier = control,
+                    deltaText = deltaText,
+                    isDeltaPositive = deltaKg >= 0f,
+                )
+            }
+        }
+    }
+
     // Adjustment controls - matching RestTimerCard style
     // Issue #222: Only show for cable exercises, not bodyweight
     val configCard: @Composable () -> Unit = {
@@ -702,56 +758,7 @@ internal fun ExerciseOverviewCard(
                     )
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(sizing.configSpacing),
-                    verticalArrangement = Arrangement.spacedBy(sizing.configSpacing),
-                    maxItemsInEachRow = if (sizing.isTwoPane) 2 else 1,
-                ) {
-                    val control = Modifier.weight(1f)
-                    if (isEchoMode) {
-                        EchoLevelPillSelector(
-                            selectedLevel = echoLevel,
-                            onLevelChange = onEchoLevelChange,
-                            modifier = control,
-                        )
-                        EccentricLoadSlider(
-                            percent = eccentricLoadPercent,
-                            onPercentChange = onEccentricLoadChange,
-                            modifier = control,
-                        )
-                        repsControl(control)
-                    } else {
-                        // Standard modes: Reps first, then Weight (Issue #767).
-                        // Matches RestTimerCard NEXT SET CONFIGURATION so users
-                        // don't swap reps/weight when hopping between screens.
-                        val baselineWeightKg = exercise.setWeightsPerCableKg.firstOrNull()
-                            ?: exercise.weightPerCableKg
-                        val deltaKg = adjustedWeight - baselineWeightKg
-                        val deltaText = if (kotlin.math.abs(deltaKg) > 0.01f) {
-                            val sign = if (deltaKg > 0) "+" else "-"
-                            val absDeltaFormatted = formatWeight(kotlin.math.abs(deltaKg), weightUnit)
-                            "${sign}$absDeltaFormatted"
-                        } else {
-                            null
-                        }
-
-                        repsControl(control)
-                        SliderWithButtons(
-                            value = adjustedWeight,
-                            onValueChange = { newWeight ->
-                                onWeightChange(newWeight.coerceIn(0f, maxWeightKg))
-                            },
-                            valueRange = 0f..maxWeightKg,
-                            step = weightStepKg,
-                            label = "Weight per cable",
-                            formatValue = { formatWeight(it, weightUnit) },
-                            modifier = control,
-                            deltaText = deltaText,
-                            isDeltaPositive = deltaKg >= 0f,
-                        )
-                    }
-                }
+                configControls()
             }
         }
     }
@@ -786,8 +793,9 @@ internal fun ExerciseOverviewCard(
                                 .weight(0.62f)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(sizing.configSpacing),
                         ) {
-                            configCard()
+                            configControls()
                         }
                     }
                 }

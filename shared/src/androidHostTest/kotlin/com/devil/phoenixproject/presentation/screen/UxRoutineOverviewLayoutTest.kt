@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -18,6 +19,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.devil.phoenixproject.domain.model.EccentricLoad
@@ -70,10 +74,29 @@ class UxRoutineOverviewLayoutTest {
     }
 
     @Test
-    fun landscapeEchoOverviewShowsLevelAndEccentricWithoutScrolling() {
+    fun landscapeEchoOverviewShowsLevelEccentricAndRepsWithoutScrolling() {
         renderCard(ProgramMode.Echo)
         saveScreenshot("routine-overview-land-852x393-echo.png")
 
+        assertEchoControlsInsidePage()
+    }
+
+    @Test
+    fun landscapeEchoOverviewAtLargeTextKeepsTheModeLineAndWholePillLabels() {
+        renderCard(ProgramMode.Echo, name = "Single Arm Cable Romanian Deadlift", fontScale = 1.5f)
+        saveScreenshot("routine-overview-land-852x393-echo-font150.png")
+
+        assertEchoControlsInsidePage()
+        assertInsidePage(rule.onNode(hasText("Echo", substring = true), useUnmergedTree = true), "mode line")
+        EchoLevel.entries.forEach { level ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNode(hasText(level.displayName), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("${level.displayName} pill label lines", 1, layouts.single().lineCount)
+        }
+    }
+
+    private fun assertEchoControlsInsidePage() {
         EchoLevel.entries.forEach { level ->
             assertInsidePage(rule.onNode(hasText(level.displayName)), "${level.displayName} pill")
         }
@@ -82,12 +105,16 @@ class UxRoutineOverviewLayoutTest {
             rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))[0],
             "eccentric slider",
         )
+        assertInsidePage(rule.onNode(hasText("Target Reps"), useUnmergedTree = true), "Target Reps")
+        val steppers = rule.onAllNodes(hasContentDescription("Decrease") or hasContentDescription("Increase"))
+        assertEquals(2, steppers.fetchSemanticsNodes().size)
+        repeat(2) { assertInsidePage(steppers[it], "reps stepper $it") }
     }
 
-    private fun renderCard(mode: ProgramMode) {
+    private fun renderCard(mode: ProgramMode, name: String = "Bench Press", fontScale: Float = 1f) {
         val exercise = RoutineExercise(
             id = "re",
-            exercise = Exercise(name = "Bench Press", muscleGroup = "Chest", equipment = "BAR"),
+            exercise = Exercise(name = name, muscleGroup = "Chest", equipment = "BAR"),
             orderIndex = 0,
             setReps = listOf(10, 10, 10),
             weightPerCableKg = 20f,
@@ -103,6 +130,7 @@ class UxRoutineOverviewLayoutTest {
                     852.dp,
                     393.dp,
                 ),
+                LocalDensity provides Density(LocalDensity.current.density, fontScale),
             ) {
                 MaterialTheme {
                     Box(Modifier.size(PAGE_WIDTH, PAGE_HEIGHT)) {

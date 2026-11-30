@@ -62,6 +62,26 @@ class UxEchoConfigFlowTest {
     }
 
     @Test
+    fun setReadyWithoutAnEchoEditKeepsThePerSetLevel() = runTest {
+        val routine = echoRoutine.copy(
+            exercises = echoRoutine.exercises.map { it.copy(setEchoLevels = listOf(EchoLevel.EPIC, EchoLevel.HARD)) },
+        )
+        val harness = DWSMTestHarness(this)
+        routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+        advanceUntilIdle()
+        harness.dwsm.loadRoutine(routine)
+        advanceUntilIdle()
+
+        harness.dwsm.enterSetReadyWithAdjustments(exerciseIndex = 0, setIndex = 1, adjustedWeight = 0f, adjustedReps = 10)
+
+        val state = harness.dwsm.coordinator.routineFlowState.value
+        assertIs<RoutineFlowState.SetReady>(state)
+        assertEquals(EchoLevel.HARD, state.echoLevel)
+        assertEquals(EchoLevel.HARD, harness.dwsm.coordinator.workoutParameters.value.echoLevel)
+        harness.cleanup()
+    }
+
+    @Test
     fun overviewEchoEditsReachSetReadyAndTheSet() = runTest {
         val harness = DWSMTestHarness(this)
         echoRoutine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }

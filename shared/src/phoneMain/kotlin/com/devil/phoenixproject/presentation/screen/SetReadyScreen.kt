@@ -57,6 +57,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -111,6 +116,8 @@ import projectphoenix.shared.generated.resources.equipment_rack_save_override_ti
 import projectphoenix.shared.generated.resources.exit_routine_message
 import projectphoenix.shared.generated.resources.exit_routine_title
 import projectphoenix.shared.generated.resources.rest_set_of
+import projectphoenix.shared.generated.resources.set_ready_set_picker_description
+import projectphoenix.shared.generated.resources.set_ready_set_picker_hint
 import projectphoenix.shared.generated.resources.set_type_warmup
 import projectphoenix.shared.generated.resources.set_type_working
 import projectphoenix.shared.generated.resources.target_reps
@@ -1045,10 +1052,18 @@ internal fun SetPicker(setIndex: Int, setCount: Int, onPickSet: (Int) -> Unit) {
         return
     }
     var expanded by remember { mutableStateOf(false) }
+    val pickerDescription = stringResource(Res.string.set_ready_set_picker_description, setIndex + 1, setCount)
+    val pickerHint = stringResource(Res.string.set_ready_set_picker_hint)
     Box {
         TextButton(
             onClick = { expanded = true },
-            modifier = Modifier.heightIn(min = 48.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .semantics {
+                    role = Role.DropdownList
+                    contentDescription = pickerDescription
+                    stateDescription = pickerHint
+                },
             colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
         ) {
             Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)

@@ -17,7 +17,6 @@ import androidx.compose.ui.window.Dialog
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ExerciseConfig
 import com.devil.phoenixproject.domain.model.ProgramMode
-import com.devil.phoenixproject.domain.model.percentLabel
 import com.devil.phoenixproject.ui.theme.Spacing
 import org.jetbrains.compose.resources.stringResource
 import projectphoenix.shared.generated.resources.*
@@ -374,10 +373,9 @@ private fun EccentricConfigPanel(
         step = stepKg,
         maxWeight = planningMaxWeightPerCableKg,
     )
-    EccentricSlider(
+    EccentricLoadSlider(
         percent = eccentricPercent,
         onPercentChange = onEccentricPercentChange,
-        label = stringResource(Res.string.eccentric_overload),
     )
 }
 
@@ -393,54 +391,10 @@ private fun EchoConfigPanel(
         onLevelChange = onEchoLevelChange,
     )
 
-    EccentricSlider(
+    EccentricLoadSlider(
         percent = eccentricPercent,
         onPercentChange = onEccentricPercentChange,
-        label = stringResource(Res.string.eccentric_load),
     )
-}
-
-@Composable
-private fun EccentricSlider(percent: Int, onPercentChange: (Int) -> Unit, label: String) {
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp,
-            )
-            Text(
-                text = percentLabel(percent),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(Spacing.small))
-
-        ExpressiveSlider(
-            value = percent.toFloat(),
-            onValueChange = { onPercentChange(it.toInt()) },
-            valueRange = 100f..150f,
-            steps = 9,
-            remoteStep = 1f,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(text = percentLabel(100), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = percentLabel(150), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 }
 
 @Composable

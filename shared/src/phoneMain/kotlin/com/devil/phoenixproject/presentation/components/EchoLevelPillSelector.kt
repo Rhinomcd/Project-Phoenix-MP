@@ -38,21 +38,25 @@ import projectphoenix.shared.generated.resources.rest_echo_level
 /**
  * Shared pill selector for Echo level (Hard / Harder / Hardest / Epic) used by Set Ready,
  * Rest, Routine Overview and the exercise config modal, with a line describing the selected level.
+ * [compact] drops the title and that line, for the landscape overview where height is short.
  */
 @Composable
 fun EchoLevelPillSelector(
     selectedLevel: EchoLevel,
     onLevelChange: (EchoLevel) -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     Column(modifier = modifier) {
-        Text(
-            text = stringResource(Res.string.rest_echo_level),
-            style = labelSmallAllCaps,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!compact) {
+            Text(
+                text = stringResource(Res.string.rest_echo_level),
+                style = labelSmallAllCaps,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-        Spacer(modifier = Modifier.height(Spacing.small))
+            Spacer(modifier = Modifier.height(Spacing.small))
+        }
 
         Row(
             modifier = Modifier
@@ -104,13 +108,15 @@ fun EchoLevelPillSelector(
             }
         }
 
-        Spacer(modifier = Modifier.height(Spacing.extraSmall))
+        if (!compact) {
+            Spacer(modifier = Modifier.height(Spacing.extraSmall))
 
-        Text(
-            text = echoLevelDescription(selectedLevel),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            Text(
+                text = echoLevelDescription(selectedLevel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

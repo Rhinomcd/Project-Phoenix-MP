@@ -1295,7 +1295,7 @@ class RoutineFlowManager(
         } else {
             exercise.progressionKg
         }
-        val echoLevel = adjustedEchoLevel ?: exercise.echoLevel
+        val echoLevel = adjustedEchoLevel ?: exercise.getEchoLevelForSet(setIndex)
         val eccentricLoad = adjustedEccentricLoad ?: exercise.eccentricLoad
         val readyState = RoutineFlowState.SetReady(
             exerciseIndex = exerciseIndex,

@@ -332,7 +332,6 @@
     <string name="stop_before_editing">Veuillez arrêter l'entraînement en cours avant de modifier les routines.</string>
 
     <string name="starting_weight">Poids de départ</string>
-    <string name="eccentric_overload">Surcharge excentrique</string>
 
     <string name="nav_analytics">Analyse</string>
     <string name="nav_insights">Analyses</string>

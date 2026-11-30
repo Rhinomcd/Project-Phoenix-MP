@@ -4,6 +4,11 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -45,6 +50,9 @@ class UxSetReadySetPickerTest {
 
         assertTrue("picker is ${bounds.bottom - bounds.top} tall", bounds.bottom - bounds.top >= 48.dp)
         assertTrue("picker is ${bounds.right - bounds.left} wide", bounds.right - bounds.left >= 48.dp)
+        picker.assertContentDescriptionEquals("Set selector, currently set 2 of 4")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.DropdownList))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Tap to choose a different set"))
         picker.assertHasClickAction().performClick()
         rule.onNodeWithText("Set 1").performClick()
 

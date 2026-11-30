@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -77,9 +79,12 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
@@ -642,7 +647,7 @@ fun EnhancedMainScreen(
 }
 
 @Composable
-private fun PhoenixBottomNavigationBar(
+internal fun PhoenixBottomNavigationBar(
     currentRoute: String,
     isHomeRoute: Boolean,
     isCompactHeight: Boolean,
@@ -658,6 +663,7 @@ private fun PhoenixBottomNavigationBar(
     onProfileClick: () -> Unit,
     onProfileLongClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onLabelLayout: (TextLayoutResult) -> Unit = {},
 ) {
     val containerColor = phoenixBottomNavigationContainerColor(MaterialTheme.colorScheme)
     val barHeight = remember(isCompactHeight) { if (isCompactHeight) 56.dp else 60.dp }
@@ -732,6 +738,7 @@ private fun PhoenixBottomNavigationBar(
                     longClickLabel = openProfileSwitcherDescription.takeIf {
                         item == BottomNavItem.PROFILE
                     },
+                    onLabelLayout = onLabelLayout,
                 )
             }
         }
@@ -746,6 +753,7 @@ private fun PhoenixBottomNavigationItem(
     selected: Boolean,
     testTag: String,
     onClick: () -> Unit,
+    onLabelLayout: (TextLayoutResult) -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     longClickLabel: String? = null,
@@ -765,7 +773,7 @@ private fun PhoenixBottomNavigationItem(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clip(MaterialTheme.shapes.large)
+            .clip(MaterialTheme.shapes.small)
             .background(selectedContainerColor)
             .combinedClickable(
                 role = Role.Tab,
@@ -790,12 +798,26 @@ private fun PhoenixBottomNavigationItem(
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(26.dp),
-            tint = iconColor,
-        )
+        Column(
+            modifier = Modifier.padding(vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                tint = iconColor,
+            )
+            val labelStyle = MaterialTheme.typography.labelSmall
+            BasicText(
+                text = contentDescription,
+                modifier = Modifier.padding(horizontal = 4.dp),
+                style = labelStyle.copy(color = iconColor, textAlign = TextAlign.Center),
+                onTextLayout = onLabelLayout,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = labelStyle.fontSize),
+            )
+        }
     }
 }
 

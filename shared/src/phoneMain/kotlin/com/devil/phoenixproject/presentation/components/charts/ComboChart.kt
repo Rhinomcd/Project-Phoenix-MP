@@ -198,12 +198,15 @@ fun ComboChart(
             }
 
             val labelStride = ceil((dateLayouts.maxOf { it.size.width } + 2 * gap) / slotWidth).toInt().coerceAtLeast(1)
-            dateLayouts.forEachIndexed { index, layout ->
-                if ((points.lastIndex - index) % labelStride == 0) {
-                    val centerX = plotLeft + slotWidth * (index + 0.5f)
-                    val left = (centerX - layout.size.width / 2f)
-                        .coerceIn(plotLeft, (plotRight - layout.size.width).coerceAtLeast(plotLeft))
+            var nextLabelRight = Float.POSITIVE_INFINITY
+            for (index in points.lastIndex downTo 0 step labelStride) {
+                val layout = dateLayouts[index]
+                val centerX = plotLeft + slotWidth * (index + 0.5f)
+                val left = (centerX - layout.size.width / 2f)
+                    .coerceIn(plotLeft, (plotRight - layout.size.width).coerceAtLeast(plotLeft))
+                if (left + layout.size.width + gap <= nextLabelRight) {
                     drawText(layout, topLeft = Offset(left, plotBottom + gap))
+                    nextLabelRight = left
                 }
             }
         }

@@ -413,6 +413,7 @@
 
     <!-- ==================== Exercise Config Modal ==================== -->
     <string name="starting_weight">Starting Weight</string>
+    <string name="eccentric_overload">Eccentric Overload</string>
 
     <!-- ==================== Navigation ==================== -->
     <string name="nav_analytics">Analytics</string>

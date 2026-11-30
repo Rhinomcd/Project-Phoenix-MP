@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.devil.phoenixproject.domain.model.EccentricLoad
@@ -96,6 +97,18 @@ class UxRoutineOverviewLayoutTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w667dp-h375dp-land")
+    fun smallLandscapeEchoOverviewAtLargeTextKeepsTheEccentricValueOnOneLine() {
+        renderCard(ProgramMode.Echo, fontScale = 1.5f, pageWidth = 635.dp, pageHeight = 170.dp)
+        saveScreenshot("routine-overview-land-667x375-echo-font150.png")
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNode(hasText("100%"), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals("eccentric value lines", 1, layouts.single().lineCount)
+    }
+
     private fun assertEchoControlsInsidePage() {
         EchoLevel.entries.forEach { level ->
             assertInsidePage(rule.onNode(hasText(level.displayName)), "${level.displayName} pill")
@@ -111,7 +124,13 @@ class UxRoutineOverviewLayoutTest {
         repeat(2) { assertInsidePage(steppers[it], "reps stepper $it") }
     }
 
-    private fun renderCard(mode: ProgramMode, name: String = "Bench Press", fontScale: Float = 1f) {
+    private fun renderCard(
+        mode: ProgramMode,
+        name: String = "Bench Press",
+        fontScale: Float = 1f,
+        pageWidth: Dp = PAGE_WIDTH,
+        pageHeight: Dp = PAGE_HEIGHT,
+    ) {
         val exercise = RoutineExercise(
             id = "re",
             exercise = Exercise(name = name, muscleGroup = "Chest", equipment = "BAR"),
@@ -133,7 +152,7 @@ class UxRoutineOverviewLayoutTest {
                 LocalDensity provides Density(LocalDensity.current.density, fontScale),
             ) {
                 MaterialTheme {
-                    Box(Modifier.size(PAGE_WIDTH, PAGE_HEIGHT)) {
+                    Box(Modifier.size(pageWidth, pageHeight)) {
                         ExerciseOverviewCard(
                             exercise = exercise,
                             exerciseIndex = 0,

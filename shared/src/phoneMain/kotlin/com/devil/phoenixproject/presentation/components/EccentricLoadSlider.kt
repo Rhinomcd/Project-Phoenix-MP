@@ -49,12 +49,15 @@ fun EccentricLoadSlider(
                 text = stringResource(Res.string.rest_eccentric_load),
                 style = labelSmallAllCaps,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
             Text(
                 text = valueLabel,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
             )
         }
 

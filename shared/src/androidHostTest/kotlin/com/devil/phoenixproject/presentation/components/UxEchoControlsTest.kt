@@ -1,0 +1,79 @@
+package com.devil.phoenixproject.presentation.components
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import com.devil.phoenixproject.domain.model.EccentricLoad
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-port")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class UxEchoControlsTest {
+
+    @get:Rule
+    val rule: AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity> =
+        createAndroidComposeRule()
+
+    @Test
+    fun eccentricSliderShowsTheLoadTheMachineRunsForALegacyValue() {
+        rule.setContent {
+            MaterialTheme { EccentricLoadSlider(percent = 85, onPercentChange = {}, modifier = Modifier.width(361.dp)) }
+        }
+
+        rule.onNodeWithText("75%").assertExists()
+        rule.onNode(hasText("85%")).assertDoesNotExist()
+        saveScreenshot("eccentric-slider-legacy-85.png")
+    }
+
+    @Test
+    fun eccentricSliderOnlyEmitsLoadsTheMachineAccepts() {
+        val emitted = mutableListOf<Int>()
+        rule.setContent {
+            MaterialTheme { EccentricLoadSlider(percent = 100, onPercentChange = { emitted += it }) }
+        }
+        val slider = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        val rangeInfo = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        val positions = rangeInfo.steps + 2
+        val start = rangeInfo.range.start
+        val span = rangeInfo.range.endInclusive - start
+
+        repeat(positions) { i ->
+            slider.performSemanticsAction(SemanticsActions.SetProgress) { it(start + span * i / (positions - 1)) }
+        }
+
+        assertEquals(
+            EccentricLoad.entries.map { it.percentage }.toSet() - 100,
+            emitted.toSet(),
+        )
+    }
+
+    private fun saveScreenshot(name: String) {
+        val dir = File("build/reports/ux-fix").apply { mkdirs() }
+        File(dir, name).outputStream().use {
+            rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+}

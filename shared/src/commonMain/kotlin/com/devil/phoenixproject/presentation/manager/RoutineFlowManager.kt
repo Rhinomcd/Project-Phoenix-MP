@@ -1406,14 +1406,11 @@ class RoutineFlowManager(
      */
     fun updateSetReadyEccentricLoad(percent: Int) {
         supersedeConfigurationInputIntent()
-        // Defensive clamping: Machine hardware limit is 150% eccentric load
-        val safePercent = percent.coerceIn(0, 150)
         val state = coordinator._routineFlowState.value
         if (state is RoutineFlowState.SetReady) {
-            val load = EccentricLoad.entries.minByOrNull { kotlin.math.abs(it.percentage - safePercent) }
-                ?: EccentricLoad.LOAD_100
+            val load = EccentricLoad.nearest(percent)
             lifecycleDelegate.mutateConfigurationInputs {
-                coordinator._routineFlowState.value = state.copy(eccentricLoadPercent = safePercent)
+                coordinator._routineFlowState.value = state.copy(eccentricLoadPercent = load.percentage)
                 coordinator._workoutParameters.value = coordinator._workoutParameters.value.copy(eccentricLoad = load)
             }
         }

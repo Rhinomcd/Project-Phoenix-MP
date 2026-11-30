@@ -17,7 +17,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +81,7 @@ fun CountdownCard(
         WindowWidthSizeClass.Medium -> 240.dp
         WindowWidthSizeClass.Compact -> 200.dp
     }
+    var ringHidden by remember { mutableStateOf(false) }
 
     val header: @Composable ColumnScope.() -> Unit = {
         if (currentExerciseIndex != null && totalExercises != null && totalExercises > 1) {
@@ -186,7 +191,7 @@ fun CountdownCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Start Now",
+                    text = if (ringHidden && countdownSecondsRemaining > 0) "Start Now ($countdownSecondsRemaining)" else "Start Now",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -236,6 +241,7 @@ fun CountdownCard(
                         secondsRemaining = countdownSecondsRemaining,
                         motionStartHoldProgress = motionStartHoldProgress,
                         maxDiameter = countdownSize,
+                        onHiddenChange = { ringHidden = it },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -276,6 +282,7 @@ fun CountdownCard(
                                 secondsRemaining = countdownSecondsRemaining,
                                 motionStartHoldProgress = motionStartHoldProgress,
                                 maxDiameter = countdownSize,
+                                onHiddenChange = { ringHidden = it },
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth(),
@@ -291,12 +298,16 @@ fun CountdownCard(
     }
 }
 
-/** The pulsing countdown ring, as large as [maxDiameter] and the space it is given allow; hidden when that is too small to read. */
+/**
+ * The pulsing countdown ring, as large as [maxDiameter] and the space it is given allow; hidden when that is too
+ * small to read, which it reports through [onHiddenChange] so the count can show elsewhere.
+ */
 @Composable
 private fun CountdownCircle(
     secondsRemaining: Int,
     motionStartHoldProgress: Float?,
     maxDiameter: Dp,
+    onHiddenChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val infinite = rememberInfiniteTransition(label = "countdown-pulse")
@@ -319,7 +330,9 @@ private fun CountdownCircle(
 
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val diameter = minOf(maxDiameter, maxWidth, maxHeight)
-        if (diameter < MIN_RING_DIAMETER) return@BoxWithConstraints
+        val hidden = diameter < MIN_RING_DIAMETER
+        SideEffect { onHiddenChange(hidden) }
+        if (hidden) return@BoxWithConstraints
         // The digits scale with the ring rather than the text size setting, so they always fit inside it.
         val digitSize = with(LocalDensity.current) { (diameter * 0.36f).toSp() }
 

@@ -121,7 +121,7 @@ class UxBetweenSetsLayoutTest {
     @Config(qualifiers = "w932dp-h430dp-land")
     fun landscape932x430() = assertMatrix(932.dp, 430.dp, fontScales = listOf(1f, 1.5f))
 
-    /** B2: a disconnect or trainer-reset banner scrolls with the card body, so the footer stays on screen. */
+    /** B2: a disconnect or trainer-reset banner scrolls with the card body, so the footer stays on screen; Reconnect shows beside it. */
     @Test
     @Config(qualifiers = "w852dp-h393dp-land")
     fun bannersKeepTheFooterOnScreen852x393() = assertBannerFrames(852.dp, 393.dp)
@@ -160,6 +160,10 @@ class UxBetweenSetsLayoutTest {
         settle()
         saveScreenshot("countdown-starved-640x220.png")
         assertTrue("A ring squeezed below its minimum diameter must be hidden", !exists("3"))
+        val failures = mutableListOf<String>()
+        checkWhole("starved", listOf("Start Now (3)"), failures)
+        checkInWindow("starved", "Start Now (3)", buttonBounds("Start Now (3)"), 640.dp, 220.dp, failures)
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
     /** UX-12: Resume is the longest timer label; it must fit beside the others or move down a row. */
@@ -276,17 +280,18 @@ class UxBetweenSetsLayoutTest {
             val inViewport = { label: String, r: DpRect? -> checkInWindow(name, label, r, width, height, failures) }
             when (f.screen) {
                 Screen.COUNTDOWN -> {
-                    inViewport("Start Now", buttonBounds("Start Now"))
+                    val startNow = checkCountShown(name, width, height, failures)
+                    inViewport(startNow, buttonBounds(startNow))
                     inViewport("End Workout", buttonBounds("End Workout"))
                     val chipTexts = when (f.case) {
                         Case.ECHO -> listOf("Harder · 120% ecc", "Echo level", "10", "Echo")
                         Case.AMRAP_NEXT -> listOf("100.09 lb", "Weight per cable", "AMRAP", "Old School")
                         else -> listOf("100.09 lb", "Weight per cable", "10", "Old School")
                     } + listOf("Reps", "Mode")
-                    checkWhole(name, chipTexts + listOf("Start Now", "End Workout"), failures)
+                    checkWhole(name, chipTexts + listOf("End Workout"), failures)
                     if (width > height && f.fontScale == 1f) {
                         chipTexts.forEach { inViewport("chip $it", textBoundsOrNull(it)) }
-                        inViewport("countdown digit", textBoundsOrNull("3"))
+                        if (!exists("3")) failures += "$name: the countdown ring is hidden"
                     }
                     if (height > width) {
                         chipTexts.forEach { checkUnclipped(name, it, textNode(it), failures) }
@@ -342,6 +347,11 @@ class UxBetweenSetsLayoutTest {
         renderFrames(width, height, frames) { f, name ->
             val bannerText = if (f.banner == Banner.DISCONNECTED) "Workout Paused" else "Trainer reset didn't complete"
             if (!exists(bannerText)) failures += "$name: \"$bannerText\" is not shown"
+            if (f.screen == Screen.COUNTDOWN) checkCountShown(name, width, height, failures)
+            if (f.banner == Banner.DISCONNECTED) {
+                checkInWindow(name, "Reconnect", buttonBounds("Reconnect"), width, height, failures)
+                checkUnclipped(name, "Reconnect", buttonNode("Reconnect"), failures)
+            }
             footerLabels(f.screen).forEach { label ->
                 checkInWindow(name, label, buttonBounds(label), width, height, failures)
                 checkUnclipped(name, label, buttonNode(label), failures)
@@ -366,6 +376,15 @@ class UxBetweenSetsLayoutTest {
             }
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    /** The countdown value is on screen: in the ring, or in Start Now while the ring is hidden. Returns the Start Now label. */
+    private fun checkCountShown(context: String, width: Dp, height: Dp, failures: MutableList<String>): String {
+        val digit = textNode("3") ?: return "Start Now (3)".also { checkWhole(context, listOf(it), failures) }
+        checkInWindow(context, "countdown digit", digit.getUnclippedBoundsInRoot(), width, height, failures)
+        checkUnclipped(context, "countdown digit", digit, failures)
+        checkWhole(context, listOf("Start Now"), failures)
+        return "Start Now"
     }
 
     private fun footerLabels(screen: Screen) = when (screen) {

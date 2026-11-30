@@ -924,28 +924,6 @@ private fun WorkoutPausedCard(onScan: () -> Unit, repCount: RepCount) {
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(Spacing.small))
-
-            // Show workout progress info
-            val progressText = when {
-                repCount.workingReps > 0 -> "Progress: ${repCount.workingReps} reps completed"
-                repCount.warmupReps > 0 -> "Progress: ${repCount.warmupReps} warmup reps"
-                else -> "Workout was in progress"
-            }
-            Text(
-                progressText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                "Reconnect to continue your session",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(Spacing.medium))
-
             Button(
                 onClick = onScan,
                 colors = ButtonDefaults.buttonColors(
@@ -961,6 +939,16 @@ private fun WorkoutPausedCard(onScan: () -> Unit, repCount: RepCount) {
                 Spacer(modifier = Modifier.width(Spacing.small))
                 Text(stringResource(Res.string.reconnect), fontWeight = FontWeight.Bold)
             }
+            Text(
+                when {
+                    repCount.workingReps > 0 -> "Progress: ${repCount.workingReps} reps completed"
+                    repCount.warmupReps > 0 -> "Progress: ${repCount.warmupReps} warmup reps"
+                    else -> "Workout was in progress"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

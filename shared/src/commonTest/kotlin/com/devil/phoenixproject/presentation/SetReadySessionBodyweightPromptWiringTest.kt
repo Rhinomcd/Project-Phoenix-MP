@@ -74,8 +74,7 @@ class SetReadySessionBodyweightPromptWiringTest {
             "SetReadyScreen.kt must gate the prompt on routineHasBodyweight, not only current exercise bodyweight.",
         )
         assertTrue(
-            src.contains("enabled = setReadyStartEnabled(") &&
-                src.contains("bodyweightPromptPending = bodyweightPromptPending,"),
+            src.contains("enabled = connectionState is ConnectionState.Connected && !bodyweightPromptPending"),
             "START must stay disabled until the current-bodyweight prompt is confirmed, edited, or skipped.",
         )
     }

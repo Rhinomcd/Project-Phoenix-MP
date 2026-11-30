@@ -233,20 +233,22 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
         val exercise = routine.exercises.getOrNull(exerciseIndex) ?: return
         val adjustments = adjustmentStates[exercise.id]?.value ?: defaultOverviewAdjustments(exercise)
 
-        startSet(
-            requiresMachine = !exercise.exercise.isBodyweight,
-            ensureConnection = { viewModel.ensureConnection(onConnected = it) },
-        ) {
-            viewModel.enterSetReadyWithAdjustments(
-                exerciseIndex = exerciseIndex,
-                setIndex = 0,
-                adjustedWeight = adjustments.weight,
-                adjustedReps = adjustments.reps,
-                adjustedEchoLevel = adjustments.echoLevel,
-                adjustedEccentricLoad = adjustments.eccentricLoad,
-            )
-            navController.navigate(NavigationRoutes.SetReady.route)
-        }
+        // Use ensureConnection to auto-connect if needed (matches other start buttons)
+        viewModel.ensureConnection(
+            onConnected = {
+                // Pass adjusted values to SetReady
+                viewModel.enterSetReadyWithAdjustments(
+                    exerciseIndex = exerciseIndex,
+                    setIndex = 0,
+                    adjustedWeight = adjustments.weight,
+                    adjustedReps = adjustments.reps,
+                    adjustedEchoLevel = adjustments.echoLevel,
+                    adjustedEccentricLoad = adjustments.eccentricLoad,
+                )
+                navController.navigate(NavigationRoutes.SetReady.route)
+            },
+            onFailed = {}, // Toast/error handled by ensureConnection
+        )
     }
 
     Scaffold(

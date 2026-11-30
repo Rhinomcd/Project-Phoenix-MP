@@ -234,7 +234,12 @@ class IntegrationsViewModel(
             _uiState.value = _uiState.value.copy(isExporting = true, errorMessage = null)
             try {
                 val sessions = workoutRepository.getAllSessions(activeProfileId.value).first()
-                val csv = com.devil.phoenixproject.data.integration.CsvExporter.generateStrongCsv(sessions, weightUnit)
+                    .filter { it.workingReps > 0 || it.totalReps > 0 }
+                val csv = com.devil.phoenixproject.data.integration.CsvExporter.generateStrongCsv(
+                    sessions,
+                    weightUnit,
+                    FitnessHubSync.HUB_TIME_ZONE,
+                )
                 _uiState.value = _uiState.value.copy(
                     csvContent = csv,
                     successMessage = "Exported ${sessions.size} session(s) to CSV",

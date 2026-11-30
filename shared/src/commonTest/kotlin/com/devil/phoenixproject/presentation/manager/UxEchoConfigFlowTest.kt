@@ -60,4 +60,37 @@ class UxEchoConfigFlowTest {
         assertEquals(EccentricLoad.LOAD_75, harness.dwsm.coordinator.workoutParameters.value.eccentricLoad)
         harness.cleanup()
     }
+
+    @Test
+    fun overviewEchoEditsReachSetReadyAndTheSet() = runTest {
+        val harness = DWSMTestHarness(this)
+        echoRoutine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        advanceUntilIdle()
+        harness.dwsm.loadRoutine(echoRoutine)
+        advanceUntilIdle()
+
+        harness.dwsm.enterSetReadyWithAdjustments(
+            exerciseIndex = 0,
+            setIndex = 0,
+            adjustedWeight = 0f,
+            adjustedReps = 8,
+            adjustedEchoLevel = EchoLevel.EPIC,
+            adjustedEccentricLoad = EccentricLoad.LOAD_120,
+        )
+
+        val state = harness.dwsm.coordinator.routineFlowState.value
+        assertIs<RoutineFlowState.SetReady>(state)
+        assertEquals(EchoLevel.EPIC, state.echoLevel)
+        assertEquals(120, state.eccentricLoadPercent)
+
+        harness.dwsm.startSetFromReady()
+        advanceUntilIdle()
+
+        val params = harness.dwsm.coordinator.workoutParameters.value
+        assertEquals(EchoLevel.EPIC, params.echoLevel)
+        assertEquals(EccentricLoad.LOAD_120, params.eccentricLoad)
+        assertEquals(120, harness.fakeBleRepo.echoCommands.last().eccentricOverload)
+        harness.cleanup()
+    }
 }

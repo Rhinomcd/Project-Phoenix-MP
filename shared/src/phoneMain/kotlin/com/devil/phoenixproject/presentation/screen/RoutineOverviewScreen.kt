@@ -70,6 +70,7 @@ import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.data.repository.ExerciseImageEntity
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.domain.model.ConnectionState
+import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RoutineExercise
@@ -238,6 +239,8 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
                     setIndex = 0,
                     adjustedWeight = adjustments.weight,
                     adjustedReps = adjustments.reps,
+                    adjustedEchoLevel = adjustments.echoLevel,
+                    adjustedEccentricLoad = adjustments.eccentricLoad,
                 )
                 navController.navigate(NavigationRoutes.SetReady.route)
             },
@@ -331,7 +334,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
                     isAMRAP = exercise.isAMRAP,
                     isEchoMode = exercise.programMode is ProgramMode.Echo,
                     echoLevel = adjustments.echoLevel,
-                    eccentricLoadPercent = adjustments.eccentricLoadPercent,
+                    eccentricLoadPercent = adjustments.eccentricLoad.percentage,
                     sizing = overviewSizing,
                     weightStepKg = userPreferences.effectiveWeightIncrementKg, // Issue #266/#410
                     maxWeightPerCableKg = CommandLimits.planningMaxWeightPerCableKg(
@@ -351,7 +354,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
                         adjustmentState.value = adjustmentState.value.copy(echoLevel = it)
                     },
                     onEccentricLoadChange = {
-                        adjustmentState.value = adjustmentState.value.copy(eccentricLoadPercent = it)
+                        adjustmentState.value = adjustmentState.value.copy(eccentricLoad = EccentricLoad.nearest(it))
                     },
                 )
             }
@@ -412,7 +415,7 @@ private data class ExerciseOverviewAdjustments(
     val weight: Float,
     val reps: Int,
     val echoLevel: EchoLevel,
-    val eccentricLoadPercent: Int,
+    val eccentricLoad: EccentricLoad,
 )
 
 private data class RoutineOverviewSizing(
@@ -434,7 +437,7 @@ private fun defaultOverviewAdjustments(exercise: RoutineExercise): ExerciseOverv
         weight = initialWeight,
         reps = initialReps,
         echoLevel = exercise.echoLevel,
-        eccentricLoadPercent = exercise.eccentricLoad.percentage,
+        eccentricLoad = exercise.eccentricLoad,
     )
 }
 

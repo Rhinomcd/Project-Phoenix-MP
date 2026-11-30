@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -86,7 +87,10 @@ class FitnessHubSync(
                 setStatus(_status.value.copy(sending = false))
                 return
             }
-            client.importWorkouts(config, CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE))
+            val csv = withContext(Dispatchers.Default) {
+                CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE)
+            }
+            client.importWorkouts(config, csv)
             if (window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
             setStatus(FitnessHubStatus(configured = true, lastSuccessMs = nowMs(), consecutiveFailures = 0))
         } catch (e: CancellationException) {

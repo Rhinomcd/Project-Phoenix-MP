@@ -451,6 +451,9 @@ fun RestTimerCard(
                 )
             }
 
+            // The next set is not configurable while a drop set is offered or retried.
+            val showNextSetSetup = !isLastExercise && !isNextExerciseBodyweight && dropSetOffer == null
+
             // UP NEXT section with exercise info
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -478,8 +481,7 @@ fun RestTimerCard(
                 )
 
                 // Mode display (moved from parameters card)
-                // Issue #222: Hide for bodyweight exercises
-                if (!isLastExercise && nextExerciseMode != null && !isNextExerciseBodyweight) {
+                if (showNextSetSetup && nextExerciseMode != null) {
                     Text(
                         text = stringResource(Res.string.rest_mode, nextExerciseMode),
                         style = MaterialTheme.typography.bodyMedium,
@@ -501,12 +503,12 @@ fun RestTimerCard(
             // Editable workout parameters (if available and not last exercise)
             // Show for: non-Echo modes with weight/reps, OR Echo mode with echo settings
             // Issue #222: Never show for bodyweight exercises
-            val showConfigCard = !isLastExercise && !isNextExerciseBodyweight && (
+            val showConfigCard = showNextSetSetup && (
                 (isEchoMode && (echoLevel != null || nextExerciseReps != null)) ||
                     (!isEchoMode && (nextExerciseWeight != null || nextExerciseReps != null || nextExerciseProgressionKg != null))
                 )
 
-            if (!isLastExercise && !isNextExerciseBodyweight) {
+            if (showNextSetSetup) {
                 EquipmentRackSelectionCard(
                     rackItems = rackItems,
                     activeRackItemIds = activeRackItemIds,

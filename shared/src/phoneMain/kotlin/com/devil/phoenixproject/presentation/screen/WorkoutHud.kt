@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -17,20 +18,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.devil.phoenixproject.data.repository.AutoStopUiState
 import com.devil.phoenixproject.data.repository.ExerciseImageEntity
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.domain.model.*
 import com.devil.phoenixproject.domain.model.BiomechanicsRepResult
 import com.devil.phoenixproject.presentation.components.AnimatedRepCounter
+import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.CircularForceGauge
 import com.devil.phoenixproject.presentation.components.EnhancedCablePositionBar
 import com.devil.phoenixproject.presentation.components.ExerciseDemoImage
@@ -48,8 +57,10 @@ import com.devil.phoenixproject.ui.theme.AccessibilityTheme
 import com.devil.phoenixproject.ui.theme.velocityZoneColor
 import com.devil.phoenixproject.ui.theme.velocityZoneLabel
 import com.devil.phoenixproject.ui.theme.workoutCounterStyle
+import com.devil.phoenixproject.util.CommandLimits
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import projectphoenix.shared.generated.resources.*
 
@@ -59,8 +70,12 @@ import projectphoenix.shared.generated.resources.*
  *
  * Slots:
  * - Top Bar: Connection Status (Left), Phase/Mode (Center), Stop Button (Right)
- * - Center: Horizontal Pager (Metrics | Demo | Stats)
- * - Bottom Bar: Selected per-cable weight and rack context
+ * - Center: Pager (Metrics | Demo | Stats) and the auto-stop warning
+ * - Bottom Bar: Selected per-cable weight (Echo: level and eccentric load), rack context, page tabs
+ *
+ * Pages change only through the tabs: a glove or towel brushing the screen mid-set must not
+ * replace the reps and gauge. Text scale is capped at [HUD_MAX_FONT_SCALE] so the counters, the
+ * gauge and both bars still fit a small phone at the largest accessibility sizes.
  *
  * Exercise navigation is not offered here. Issue #125 keeps next-exercise
  * controls off while the machine is engaged, and WorkoutTab only composes this
@@ -68,6 +83,9 @@ import projectphoenix.shared.generated.resources.*
  */
 internal const val HUD_TOP_BAR_TAG = "hud-top-bar"
 internal const val HUD_BOTTOM_BAR_TAG = "hud-bottom-bar"
+internal const val HUD_FORCE_GAUGE_TAG = "hud-force-gauge"
+private const val HUD_MAX_FONT_SCALE = 1.5f
+private val MIN_STACKED_GAUGE = 160.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,6 +103,7 @@ fun WorkoutHud(
     enableVideoPlayback: Boolean,
     onStopWorkout: () -> Unit,
     formatWeight: (Float, WeightUnit) -> String,
+    kgToDisplay: (Float, WeightUnit) -> Float,
     currentHeuristicKgMax: Float = 0f, // Echo mode: actual measured force per cable (kg)
     loadBaselineA: Float = 0f, // Load baseline for cable A (base tension to subtract)
     loadBaselineB: Float = 0f, // Load baseline for cable B (base tension to subtract)
@@ -99,201 +118,193 @@ fun WorkoutHud(
     velocityLossThresholdPercent: Int = 20,
     rackLoadAdjustment: RackLoadAdjustment = RackLoadAdjustment(),
     currentWarmupSetIndex: Int = -1, // Issue #646: -1 = no warm-up phase
+    autoStopState: AutoStopUiState = AutoStopUiState(),
     modifier: Modifier = Modifier,
 ) {
-    // Determine if we're in Echo mode
-    val isEchoMode = workoutParameters.isEchoMode
-    val pagerState = rememberPagerState(pageCount = { 3 })
-    val topBarModeLabel = if (isCurrentExerciseBodyweight) "Bodyweight" else workoutParameters.programMode.displayName
-    val currentRoutineExercise = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides if (density.fontScale > HUD_MAX_FONT_SCALE) Density(density.density, HUD_MAX_FONT_SCALE) else density,
+    ) {
+        val isEchoMode = workoutParameters.isEchoMode
+        val pagerState = rememberPagerState(pageCount = { 3 })
+        val scope = rememberCoroutineScope()
+        val topBarModeLabel = if (isCurrentExerciseBodyweight) "Bodyweight" else workoutParameters.programMode.displayName
+        val currentRoutineExercise = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)
+        val echoGaugeMaxKg = CommandLimits.maxWeightPerCableKg((connectionState as? ConnectionState.Connected)?.hardwareModel)
 
-    // Determine gradient for background based on phase?
-    // For now, keep it simple dark/light surface
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            HudTopBar(
-                connectionState = connectionState,
-                workoutMode = topBarModeLabel,
-                onStopWorkout = onStopWorkout,
+        Scaffold(
+            modifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            topBar = {
+                HudTopBar(
+                    connectionState = connectionState,
+                    workoutMode = topBarModeLabel,
+                    onStopWorkout = onStopWorkout,
 
-            )
-        },
-        bottomBar = {
-            HudBottomBar(
-                workoutParameters = workoutParameters,
-                formatWeight = formatWeight,
-                weightUnit = weightUnit,
-                isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
-                rackLoadAdjustment = rackLoadAdjustment,
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-        ) {
-            // Background Pager
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                when (page) {
-                    0 -> {
-                        // Derive exercise info for display
-                        val exerciseName = currentRoutineExercise?.exercise?.name
-                        val totalSets = currentRoutineExercise?.setReps?.size ?: 0
+                )
+            },
+            bottomBar = {
+                HudBottomBar(
+                    workoutParameters = workoutParameters,
+                    formatWeight = formatWeight,
+                    weightUnit = weightUnit,
+                    isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
+                    rackLoadAdjustment = rackLoadAdjustment,
+                    currentPage = pagerState.currentPage,
+                    onSelectPage = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
+                )
+            },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) { paddingValues ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+            ) {
+                // Background Pager
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = false,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    when (page) {
+                        0 -> {
+                            // Derive exercise info for display
+                            val exerciseName = currentRoutineExercise?.exercise?.name
+                            val totalSets = currentRoutineExercise?.setReps?.size ?: 0
 
-                        ExecutionPage(
+                            ExecutionPage(
+                                metric = metric,
+                                repCount = repCount,
+                                weightUnit = weightUnit,
+                                kgToDisplay = kgToDisplay,
+                                workoutParameters = workoutParameters,
+                                isEchoMode = isEchoMode,
+                                echoForceKgMax = currentHeuristicKgMax,
+                                echoGaugeMaxKg = echoGaugeMaxKg,
+                                exerciseName = exerciseName,
+                                currentSetIndex = currentSetIndex,
+                                totalSets = totalSets,
+                                timedExerciseRemainingSeconds = timedExerciseRemainingSeconds,
+                                isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
+                                isExerciseTimerPaused = isExerciseTimerPaused,
+                                onPauseExerciseTimer = onPauseExerciseTimer,
+                                onResumeExerciseTimer = onResumeExerciseTimer,
+                                onResetExerciseTimer = onResetExerciseTimer,
+                                currentWarmupSetIndex = currentWarmupSetIndex,
+                            )
+                        }
+
+                        1 -> InstructionPage(
+                            loadedRoutine = loadedRoutine,
+                            currentExerciseIndex = currentExerciseIndex,
+                            selectedExerciseId = workoutParameters.selectedExerciseId,
+                            exerciseRepository = exerciseRepository,
+                            enableVideoPlayback = enableVideoPlayback,
+                        )
+
+                        2 -> StatsPage(
                             metric = metric,
-                            repCount = repCount,
                             weightUnit = weightUnit,
                             formatWeight = formatWeight,
-                            workoutParameters = workoutParameters,
-                            isEchoMode = isEchoMode,
-                            echoForceKgMax = currentHeuristicKgMax,
-                            exerciseName = exerciseName,
-                            currentSetIndex = currentSetIndex,
-                            totalSets = totalSets,
-                            timedExerciseRemainingSeconds = timedExerciseRemainingSeconds,
                             isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
-                            isExerciseTimerPaused = isExerciseTimerPaused,
-                            onPauseExerciseTimer = onPauseExerciseTimer,
-                            onResumeExerciseTimer = onResumeExerciseTimer,
-                            onResetExerciseTimer = onResetExerciseTimer,
-                            currentWarmupSetIndex = currentWarmupSetIndex,
+                            latestBiomechanicsResult = latestBiomechanicsResult,
+                            vbtEnabled = vbtEnabled,
+                            velocityLossThresholdPercent = velocityLossThresholdPercent,
                         )
                     }
-
-                    1 -> InstructionPage(
-                        loadedRoutine = loadedRoutine,
-                        currentExerciseIndex = currentExerciseIndex,
-                        selectedExerciseId = workoutParameters.selectedExerciseId,
-                        exerciseRepository = exerciseRepository,
-                        enableVideoPlayback = enableVideoPlayback,
-                    )
-
-                    2 -> StatsPage(
-                        metric = metric,
-                        weightUnit = weightUnit,
-                        formatWeight = formatWeight,
-                        isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
-                        latestBiomechanicsResult = latestBiomechanicsResult,
-                        vbtEnabled = vbtEnabled,
-                        velocityLossThresholdPercent = velocityLossThresholdPercent,
-                    )
                 }
-            }
 
-            // Pager Indicator
-            Row(
-                Modifier
-                    .wrapContentHeight()
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                repeat(pagerState.pageCount) { iteration ->
-                    val color = if (pagerState.currentPage == iteration) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                    }
-                    Box(
+                // PERIPHERAL VISION BARS (Pinned to edges, overlaying the pager)
+                // Detect activity quickly (movement/load), then latch per-cable for the set to avoid flicker.
+                val activePositionThresholdMm = 50f // Match handle detection threshold
+                val activeVelocityThresholdMms = 20.0 // Match auto-start velocity threshold
+                val activeRangeThresholdMm = 20f // Lower than ROM threshold for early visibility
+                val activeLoadDeltaKg = 1.0f // Above baseline to treat as engaged
+
+                val cableAHasRange = repRanges?.isCableAActive(activeRangeThresholdMm) == true
+                val cableBHasRange = repRanges?.isCableBActive(activeRangeThresholdMm) == true
+
+                val isCableACurrentlyActive = metric?.let { metric ->
+                    !isCurrentExerciseBodyweight && (
+                        abs(metric.positionA) > activePositionThresholdMm ||
+                            abs(metric.velocityA) > activeVelocityThresholdMms ||
+                            cableAHasRange ||
+                            (loadBaselineA > 0f && metric.loadA > loadBaselineA + activeLoadDeltaKg)
+                        )
+                } ?: false
+
+                val isCableBCurrentlyActive = metric?.let { metric ->
+                    !isCurrentExerciseBodyweight && (
+                        abs(metric.positionB) > activePositionThresholdMm ||
+                            abs(metric.velocityB) > activeVelocityThresholdMms ||
+                            cableBHasRange ||
+                            (loadBaselineB > 0f && metric.loadB > loadBaselineB + activeLoadDeltaKg)
+                        )
+                } ?: false
+
+                // Track if cable has ever been active (latching - once true, stays true for this set)
+                // Use guarded composition-time update instead of SideEffect to avoid
+                // redundant recomposition triggers (SideEffect + mutableState is an anti-pattern).
+                var cableAEverActive by remember { mutableStateOf(false) }
+                var cableBEverActive by remember { mutableStateOf(false) }
+                if (isCableACurrentlyActive && !cableAEverActive) cableAEverActive = true
+                if (isCableBCurrentlyActive && !cableBEverActive) cableBEverActive = true
+
+                val showCableA = cableAEverActive || isCableACurrentlyActive
+                val showCableB = cableBEverActive || isCableBCurrentlyActive
+
+                // Left Bar - show only when cable A is active/latched and metric data is available
+                if (showCableA && metric != null && !isCurrentExerciseBodyweight) {
+                    // Color this bar from cable A's own range. A low other cable must not paint it red.
+                    val isDangerA = repRanges?.isCableAInDangerZone(metric.positionA) ?: false
+
+                    EnhancedCablePositionBar(
+                        label = "L",
+                        currentPosition = metric.positionA,
+                        velocity = metric.velocityA,
+                        minPosition = repRanges?.minPosA,
+                        maxPosition = repRanges?.maxPosA,
+                        // Ghost indicators: use last rep's rolling average positions
+                        ghostMin = repRanges?.lastRepBottomA,
+                        ghostMax = repRanges?.lastRepTopA,
+                        isDanger = isDangerA,
                         modifier = Modifier
-                            .padding(2.dp)
-                            .clip(CircleShape)
-                            .background(color)
-                            .size(8.dp),
+                            .align(Alignment.CenterStart)
+                            .width(24.dp) // Thinner for HUD
+                            .fillMaxHeight(0.6f)
+                            .padding(start = 4.dp),
                     )
                 }
-            }
 
-            // PERIPHERAL VISION BARS (Pinned to edges, overlaying the pager)
-            // Detect activity quickly (movement/load), then latch per-cable for the set to avoid flicker.
-            val activePositionThresholdMm = 50f // Match handle detection threshold
-            val activeVelocityThresholdMms = 20.0 // Match auto-start velocity threshold
-            val activeRangeThresholdMm = 20f // Lower than ROM threshold for early visibility
-            val activeLoadDeltaKg = 1.0f // Above baseline to treat as engaged
+                // Right Bar - show only when cable B is active/latched and metric data is available
+                if (showCableB && metric != null && !isCurrentExerciseBodyweight) {
+                    // Color this bar from cable B's own range. A low other cable must not paint it red.
+                    val isDangerB = repRanges?.isCableBInDangerZone(metric.positionB) ?: false
 
-            val cableAHasRange = repRanges?.isCableAActive(activeRangeThresholdMm) == true
-            val cableBHasRange = repRanges?.isCableBActive(activeRangeThresholdMm) == true
-
-            val isCableACurrentlyActive = metric?.let { metric ->
-                !isCurrentExerciseBodyweight && (
-                    abs(metric.positionA) > activePositionThresholdMm ||
-                        abs(metric.velocityA) > activeVelocityThresholdMms ||
-                        cableAHasRange ||
-                        (loadBaselineA > 0f && metric.loadA > loadBaselineA + activeLoadDeltaKg)
+                    EnhancedCablePositionBar(
+                        label = "R",
+                        currentPosition = metric.positionB,
+                        velocity = metric.velocityB,
+                        minPosition = repRanges?.minPosB,
+                        maxPosition = repRanges?.maxPosB,
+                        // Ghost indicators: use last rep's rolling average positions
+                        ghostMin = repRanges?.lastRepBottomB,
+                        ghostMax = repRanges?.lastRepTopB,
+                        isDanger = isDangerB,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(24.dp) // Thinner for HUD
+                            .fillMaxHeight(0.6f)
+                            .padding(end = 4.dp),
                     )
-            } ?: false
+                }
 
-            val isCableBCurrentlyActive = metric?.let { metric ->
-                !isCurrentExerciseBodyweight && (
-                    abs(metric.positionB) > activePositionThresholdMm ||
-                        abs(metric.velocityB) > activeVelocityThresholdMms ||
-                        cableBHasRange ||
-                        (loadBaselineB > 0f && metric.loadB > loadBaselineB + activeLoadDeltaKg)
-                    )
-            } ?: false
-
-            // Track if cable has ever been active (latching - once true, stays true for this set)
-            // Use guarded composition-time update instead of SideEffect to avoid
-            // redundant recomposition triggers (SideEffect + mutableState is an anti-pattern).
-            var cableAEverActive by remember { mutableStateOf(false) }
-            var cableBEverActive by remember { mutableStateOf(false) }
-            if (isCableACurrentlyActive && !cableAEverActive) cableAEverActive = true
-            if (isCableBCurrentlyActive && !cableBEverActive) cableBEverActive = true
-
-            val showCableA = cableAEverActive || isCableACurrentlyActive
-            val showCableB = cableBEverActive || isCableBCurrentlyActive
-
-            // Left Bar - show only when cable A is active/latched and metric data is available
-            if (showCableA && metric != null && !isCurrentExerciseBodyweight) {
-                // Color this bar from cable A's own range. A low other cable must not paint it red.
-                val isDangerA = repRanges?.isCableAInDangerZone(metric.positionA) ?: false
-
-                EnhancedCablePositionBar(
-                    label = "L",
-                    currentPosition = metric.positionA,
-                    velocity = metric.velocityA,
-                    minPosition = repRanges?.minPosA,
-                    maxPosition = repRanges?.maxPosA,
-                    // Ghost indicators: use last rep's rolling average positions
-                    ghostMin = repRanges?.lastRepBottomA,
-                    ghostMax = repRanges?.lastRepTopA,
-                    isDanger = isDangerA,
+                AutoStopOverlay(
+                    autoStopState = autoStopState,
+                    isJustLift = workoutParameters.isJustLift,
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .width(24.dp) // Thinner for HUD
-                        .fillMaxHeight(0.6f)
-                        .padding(start = 4.dp),
-                )
-            }
-
-            // Right Bar - show only when cable B is active/latched and metric data is available
-            if (showCableB && metric != null && !isCurrentExerciseBodyweight) {
-                // Color this bar from cable B's own range. A low other cable must not paint it red.
-                val isDangerB = repRanges?.isCableBInDangerZone(metric.positionB) ?: false
-
-                EnhancedCablePositionBar(
-                    label = "R",
-                    currentPosition = metric.positionB,
-                    velocity = metric.velocityB,
-                    minPosition = repRanges?.minPosB,
-                    maxPosition = repRanges?.maxPosB,
-                    // Ghost indicators: use last rep's rolling average positions
-                    ghostMin = repRanges?.lastRepBottomB,
-                    ghostMax = repRanges?.lastRepTopB,
-                    isDanger = isDangerB,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(24.dp) // Thinner for HUD
-                        .fillMaxHeight(0.6f)
-                        .padding(end = 4.dp),
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp),
                 )
             }
         }
@@ -342,7 +353,9 @@ private fun HudTopBar(connectionState: ConnectionState, workoutMode: String, onS
             // STOP Button (Prominent)
             Button(
                 onClick = onStopWorkout,
-                modifier = Modifier.semantics { contentDescription = stopWorkoutLabel },
+                modifier = Modifier
+                    .heightIn(min = 56.dp)
+                    .semantics { contentDescription = stopWorkoutLabel },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 shape = MaterialTheme.shapes.medium,
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
@@ -362,6 +375,8 @@ private fun HudBottomBar(
     weightUnit: WeightUnit,
     isCurrentExerciseBodyweight: Boolean,
     rackLoadAdjustment: RackLoadAdjustment,
+    currentPage: Int,
+    onSelectPage: (Int) -> Unit,
 ) {
     Surface(
         modifier = Modifier.testTag(HUD_BOTTOM_BAR_TAG),
@@ -373,18 +388,17 @@ private fun HudBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Weight Controls - Echo mode shows "Adaptive" since weight is dynamic
             val selectedDisplayKg = workoutParameters.weightPerCableKg
             val rackContext = formatRackItemLine(
                 items = rackLoadAdjustment.selectedItems,
                 weightUnit = weightUnit,
                 formatWeight = formatWeight,
             )
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 if (isCurrentExerciseBodyweight) {
                     Text(
                         "Bodyweight",
@@ -396,6 +410,17 @@ private fun HudBottomBar(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
+                } else if (workoutParameters.isEchoMode) {
+                    Text(
+                        stringResource(Res.string.hud_echo_eccentric, eccentricLoadLabel(workoutParameters.eccentricLoad)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        echoLevelLabel(workoutParameters.echoLevel),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
                 } else {
                     Text(
                         "Weight/cable",
@@ -403,11 +428,7 @@ private fun HudBottomBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        if (workoutParameters.isEchoMode) {
-                            "Adaptive"
-                        } else {
-                            formatWeight(selectedDisplayKg, weightUnit)
-                        },
+                        formatWeight(selectedDisplayKg, weightUnit),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -420,19 +441,56 @@ private fun HudBottomBar(
                     )
                 }
             }
+            HudPageTabs(currentPage = currentPage, onSelect = onSelectPage)
         }
     }
 }
 
 @Composable
+private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
+    val labels = listOf(
+        stringResource(Res.string.hud_page_workout),
+        stringResource(Res.string.hud_page_demo),
+        stringResource(Res.string.hud_page_stats),
+    )
+    Row {
+        labels.forEachIndexed { page, label ->
+            val selected = page == currentPage
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(page) })
+                    .semantics { contentDescription = label },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (selected) 12.dp else 8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                            },
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun ExecutionPage(
     metric: WorkoutMetric?,
     repCount: RepCount,
     weightUnit: WeightUnit,
-    formatWeight: (Float, WeightUnit) -> String,
+    kgToDisplay: (Float, WeightUnit) -> Float,
     workoutParameters: WorkoutParameters,
     isEchoMode: Boolean = false,
     echoForceKgMax: Float = 0f, // Echo mode: actual measured force per cable (kg)
+    echoGaugeMaxKg: Float,
     exerciseName: String? = null, // Current exercise name (null for Just Lift)
     currentSetIndex: Int = 0, // Current set (0-based)
     totalSets: Int = 0, // Total number of sets for current exercise
@@ -445,13 +503,15 @@ private fun ExecutionPage(
     currentWarmupSetIndex: Int = -1, // Issue #646: -1 = no warm-up phase
 ) {
     val headerName = exerciseName?.takeUnless { workoutParameters.isJustLift }
-    val header = @Composable { name: String ->
+    val header = @Composable { name: String, nameStyle: TextStyle, maxNameLines: Int ->
         Text(
             text = name,
-            style = MaterialTheme.typography.headlineMedium,
+            style = nameStyle,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
+            maxLines = maxNameLines,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 
@@ -467,7 +527,7 @@ private fun ExecutionPage(
             )
         }
 
-        // Issue #646: set-type badge (Calibration Reps / Warm-up Set N / Working Set)
+        // Issue #646: set-type badge (Warmup Reps / Warm-up Set N / Working Set)
         val setType = setTypeLabel(repCount, currentWarmupSetIndex, showCalibrationLabel = true)
         val setTypeText = when (setType) {
             SetTypeLabel.Calibration -> stringResource(Res.string.set_type_calibration)
@@ -481,15 +541,16 @@ private fun ExecutionPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
         )
     }
-    val timerControls = @Composable {
+    val timerControls = @Composable { stacked: Boolean ->
         ExerciseTimerControls(
             isPaused = isExerciseTimerPaused,
             onPause = onPauseExerciseTimer,
             onResume = onResumeExerciseTimer,
             onReset = onResetExerciseTimer,
+            stacked = stacked,
         )
     }
-    val repSection = @Composable { counterStyle: TextStyle, showTimerControls: Boolean ->
+    val repSection = @Composable { counterStyle: TextStyle, controlsBesideTime: Boolean ->
         // Issue #192: Show countdown timer for timed exercises, rep counter for normal exercises
         val timedRemainingSeconds = timedExerciseRemainingSeconds
         if (isCurrentExerciseBodyweight) {
@@ -511,70 +572,88 @@ private fun ExecutionPage(
             )
 
             // Issue #190: Timer control buttons for bodyweight timed exercises
-            if (showTimerControls && timedExerciseRemainingSeconds != null) {
+            if (timedExerciseRemainingSeconds != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                timerControls()
+                timerControls(false)
             }
         } else if (timedRemainingSeconds != null) {
-            Text(
-                "TIME",
-                style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 2.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            // Large countdown display
-            Text(
-                text = "${timedRemainingSeconds}s",
-                style = counterStyle,
-                color = if (timedRemainingSeconds <= 5) {
-                    MaterialTheme.colorScheme.error // Highlight last 5 seconds
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-            )
+            // Timed cable sets still count reps, so the reps stay beside or under the time.
+            val time = @Composable {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "TIME",
+                        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 2.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${timedRemainingSeconds}s",
+                        style = counterStyle.copy(
+                            fontSize = counterStyle.fontSize * 0.6f,
+                            lineHeight = counterStyle.lineHeight * 0.6f,
+                        ),
+                        color = if (timedRemainingSeconds <= 5) {
+                            MaterialTheme.colorScheme.error // Highlight last 5 seconds
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
+            }
+            val reps = @Composable {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (repCount.isWarmupComplete) "REPS" else "WARMUP",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        letterSpacing = 2.sp,
+                    )
+                    val repText = if (repCount.isWarmupComplete) {
+                        if (!workoutParameters.isJustLift && !workoutParameters.isAMRAP && workoutParameters.reps > 0) {
+                            "${repCount.workingReps} / ${workoutParameters.reps}"
+                        } else {
+                            "${repCount.workingReps}"
+                        }
+                    } else {
+                        if (workoutParameters.warmupReps > 0) {
+                            "${repCount.warmupReps} / ${workoutParameters.warmupReps}"
+                        } else {
+                            "${repCount.warmupReps}"
+                        }
+                    }
+                    Text(
+                        text = repText,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
 
             // Issue #190: Timer control buttons for timed cable exercises
-            if (showTimerControls) {
-                Spacer(modifier = Modifier.height(12.dp))
-                timerControls()
-            }
-
-            // Timed cable exercises still count reps; show a secondary rep counter.
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val repLabel = if (repCount.isWarmupComplete) "REPS" else "WARMUP"
-            Text(
-                repLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 2.sp,
-            )
-
-            val repText = if (repCount.isWarmupComplete) {
-                if (!workoutParameters.isJustLift && !workoutParameters.isAMRAP && workoutParameters.reps > 0) {
-                    "${repCount.workingReps} / ${workoutParameters.reps}"
-                } else {
-                    "${repCount.workingReps}"
+            if (controlsBesideTime) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    time()
+                    timerControls(true)
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                reps()
             } else {
-                if (workoutParameters.warmupReps > 0) {
-                    "${repCount.warmupReps} / ${workoutParameters.warmupReps}"
-                } else {
-                    "${repCount.warmupReps}"
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    time()
+                    reps()
                 }
+                Spacer(modifier = Modifier.height(12.dp))
+                timerControls(false)
             }
-
-            Text(
-                text = repText,
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
         } else {
-            // Normal exercise - show rep counter
-            // Issue #163: Animated Rep Counter with stable progress display
-            // Shows phase label and animated counter during working reps
-            // Shows warmup counter during warmup phase
+            // Issue #163: animated working-rep counter. Between reps it shows the confirmed
+            // count; the stable "X / Y" line below it only appears for fixed-rep sets.
             Text(
                 if (repCount.isWarmupComplete) "REP" else "WARMUP",
                 style = MaterialTheme.typography.labelLarge,
@@ -583,24 +662,17 @@ private fun ExecutionPage(
             )
 
             if (repCount.isWarmupComplete) {
-                // Issue #163: Animated working rep counter
-                // Shows the current rep being performed with animated visual feedback:
-                // - IDLE: Solid confirmed count
-                // - CONCENTRIC: Outline reveals bottom-to-top
-                // - ECCENTRIC: Fill reveals top-to-bottom
                 AnimatedRepCounter(
                     nextRepNumber = repCount.workingReps + 1,
                     phase = repCount.activeRepPhase,
                     phaseProgress = repCount.phaseProgress,
                     confirmedReps = repCount.workingReps,
                     targetReps = workoutParameters.reps,
-                    size = 120.dp,
+                    style = counterStyle,
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Stable "X / Y" progress display - always visible and stable
                 if (!workoutParameters.isJustLift && !workoutParameters.isAMRAP && workoutParameters.reps > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     StableRepProgress(
                         confirmedReps = repCount.workingReps,
                         targetReps = workoutParameters.reps,
@@ -632,24 +704,29 @@ private fun ExecutionPage(
                 // Use max of both loads - works for single and double cable exercises
                 maxOf(metric.loadA, metric.loadB)
             }
-            val targetDisplayWeight = workoutParameters.weightPerCableKg
-            val gaugeMax = (targetDisplayWeight * 1.5f).coerceAtLeast(20f)
+            // Echo has no selected weight, so its ring spans the trainer's per-cable ceiling.
+            val gaugeMax = if (isEchoMode) {
+                echoGaugeMaxKg
+            } else {
+                (workoutParameters.weightPerCableKg * 1.5f).coerceAtLeast(20f)
+            }
 
             // For Echo mode: show "—" when force data isn't available yet (Issue #52)
             // This prevents showing "0 kg" during initial reps before heuristic data populates
             val forceLabel = if (isEchoMode && perCableKg <= 0f) {
                 "—"
             } else {
-                formatWeight(perCableKg, weightUnit)
+                kgToDisplay(perCableKg, weightUnit).roundToInt().toString()
             }
+            val unitLabel = stringResource(if (weightUnit == WeightUnit.KG) Res.string.label_kg else Res.string.label_lbs)
 
             CircularForceGauge(
                 currentForce = perCableKg,
                 maxForce = gaugeMax,
                 velocity = (metric.velocityA + metric.velocityB) / 2.0,
                 label = forceLabel,
-                subLabel = "PER CABLE",
-                modifier = Modifier.size(gaugeSize),
+                subLabel = stringResource(Res.string.hud_gauge_unit_per_cable, unitLabel),
+                modifier = Modifier.size(gaugeSize).testTag(HUD_FORCE_GAUGE_TAG),
             )
         } else if (isCurrentExerciseBodyweight) {
             Text(
@@ -666,37 +743,93 @@ private fun ExecutionPage(
         if (maxWidth > maxHeight) {
             val sidePadding = 32.dp
             val gaugeSize = minOf(gaugeBaseSize, maxHeight - 16.dp, (maxWidth - sidePadding * 2) / 3)
+            val counterStyle = workoutCounterStyle.copy(fontSize = 88.sp, lineHeight = 94.sp).ignoringFontScale()
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = sidePadding),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (headerName != null) {
-                    HudPane {
-                        header(headerName)
-                        if (timedExerciseRemainingSeconds != null) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            timerControls()
-                        }
-                    }
+                    HudPane { header(headerName, MaterialTheme.typography.titleLarge, 3) }
                 }
                 HudPane {
-                    repSection(workoutCounterStyle.copy(fontSize = 88.sp, lineHeight = 94.sp), headerName == null)
+                    repSection(counterStyle, true)
                 }
                 HudPane { forceSection(gaugeSize) }
             }
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                if (headerName != null) {
-                    header(headerName)
-                    Spacer(modifier = Modifier.height(24.dp))
-                }
-                repSection(workoutCounterStyle, true)
-                Spacer(modifier = Modifier.height(32.dp))
-                forceSection(gaugeBaseSize)
+            val counterStyle = workoutCounterStyle.ignoringFontScale()
+            PortraitExecutionLayout(
+                header = headerName?.let { name -> @Composable { header(name, MaterialTheme.typography.headlineMedium, 2) } },
+                reps = { repSection(counterStyle, false) },
+                gauge = { forceSection(gaugeBaseSize) },
+                maxGaugeSize = gaugeBaseSize,
+                // Clear of the 24 dp cable bars on both edges.
+                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            )
+        }
+    }
+}
+
+/** The counters are already display-sized, so they keep their size instead of growing with the text scale. */
+@Composable
+private fun TextStyle.ignoringFontScale(): TextStyle = with(LocalDensity.current) {
+    copy(fontSize = fontSize.value.dp.toSp(), lineHeight = lineHeight.value.dp.toSp())
+}
+
+/**
+ * Header, then reps above the gauge. When that leaves the gauge too little height (a small
+ * phone or large text), the gauge moves beside the reps instead, sized from the space left.
+ */
+@Composable
+private fun PortraitExecutionLayout(
+    header: (@Composable () -> Unit)?,
+    reps: @Composable () -> Unit,
+    gauge: @Composable () -> Unit,
+    maxGaugeSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val slot = @Composable { content: @Composable () -> Unit ->
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { content() }
+    }
+    val headerSlot: @Composable () -> Unit = { if (header != null) slot(header) }
+    val repsSlot: @Composable () -> Unit = { slot(reps) }
+    val gaugeSlot: @Composable () -> Unit = { slot(gauge) }
+    Layout(
+        contents = listOf(headerSlot, repsSlot, gaugeSlot),
+        modifier = modifier,
+    ) { (headerMeasurables, repsMeasurables, gaugeMeasurables), constraints ->
+        val gap = 16.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val headerPlaceable = headerMeasurables.firstOrNull()?.measure(loose)
+        val repsPlaceable = repsMeasurables.first().measure(loose)
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val headerHeight = headerPlaceable?.let { it.height + gap } ?: 0
+        val maxGauge = minOf(maxGaugeSize.roundToPx(), width)
+        val stackedRoom = height - headerHeight - repsPlaceable.height - gap
+        val besideRoom = minOf(width - repsPlaceable.width - gap, height - headerHeight)
+        val stacked = stackedRoom >= minOf(MIN_STACKED_GAUGE.roundToPx(), maxGauge) || stackedRoom >= besideRoom
+        val gaugeSide = (if (stacked) stackedRoom else besideRoom).coerceIn(0, maxGauge)
+        val gaugePlaceable = gaugeMeasurables.first().measure(Constraints(maxWidth = gaugeSide, maxHeight = gaugeSide))
+        val bodyHeight = if (stacked) {
+            repsPlaceable.height + gap + gaugePlaceable.height
+        } else {
+            maxOf(repsPlaceable.height, gaugePlaceable.height)
+        }
+        layout(width, height) {
+            val top = ((height - headerHeight - bodyHeight) / 2).coerceAtLeast(0)
+            headerPlaceable?.let { it.placeRelative((width - it.width) / 2, top) }
+            val bodyTop = top + headerHeight
+            if (stacked) {
+                repsPlaceable.placeRelative((width - repsPlaceable.width) / 2, bodyTop)
+                gaugePlaceable.placeRelative((width - gaugePlaceable.width) / 2, bodyTop + repsPlaceable.height + gap)
+            } else {
+                val left = (width - repsPlaceable.width - gap - gaugePlaceable.width) / 2
+                repsPlaceable.placeRelative(left, bodyTop + (bodyHeight - repsPlaceable.height) / 2)
+                gaugePlaceable.placeRelative(
+                    left + repsPlaceable.width + gap,
+                    bodyTop + (bodyHeight - gaugePlaceable.height) / 2,
+                )
             }
         }
     }
@@ -1225,15 +1358,19 @@ private fun ExerciseTimerControls(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onReset: () -> Unit,
+    stacked: Boolean,
 ) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        maxItemsInEachRow = if (stacked) 1 else Int.MAX_VALUE,
     ) {
         // Pause/Resume toggle
         FilledTonalButton(
             onClick = if (isPaused) onResume else onPause,
+            modifier = Modifier.heightIn(min = 48.dp),
             shape = MaterialTheme.shapes.medium,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             colors = if (isPaused) {
                 ButtonDefaults.filledTonalButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1258,7 +1395,9 @@ private fun ExerciseTimerControls(
         // Reset button
         OutlinedButton(
             onClick = onReset,
+            modifier = Modifier.heightIn(min = 48.dp),
             shape = MaterialTheme.shapes.medium,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Icon(
                 Icons.Default.Replay,

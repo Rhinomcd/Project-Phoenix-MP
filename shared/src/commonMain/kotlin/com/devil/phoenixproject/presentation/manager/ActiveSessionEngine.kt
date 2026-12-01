@@ -58,6 +58,8 @@ import com.devil.phoenixproject.domain.model.ConnectionStatus
 import com.devil.phoenixproject.domain.model.DropPercentage
 import com.devil.phoenixproject.domain.model.DropSetCandidateResolution
 import com.devil.phoenixproject.domain.model.DropSetConfiguration
+import com.devil.phoenixproject.domain.model.EccentricLoad
+import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
 import com.devil.phoenixproject.domain.model.FiveThreeOneRoutineDetector
 import com.devil.phoenixproject.domain.model.HapticEvent
@@ -5051,8 +5053,15 @@ class ActiveSessionEngine(
         /** Enter SetReady screen for a specific exercise/set */
         fun enterSetReady(exerciseIndex: Int, setIndex: Int)
 
-        /** Enter SetReady screen with recovery-adjusted weight/reps */
-        fun enterSetReadyWithAdjustments(exerciseIndex: Int, setIndex: Int, adjustedWeight: Float, adjustedReps: Int)
+        /** Enter SetReady screen with the rest screen's edits */
+        fun enterSetReadyWithAdjustments(
+            exerciseIndex: Int,
+            setIndex: Int,
+            adjustedWeight: Float,
+            adjustedReps: Int,
+            adjustedEchoLevel: EchoLevel,
+            adjustedEccentricLoad: EccentricLoad,
+        )
 
         /** Skip the current exercise and move to the next available routine step in SetReady */
         fun skipCurrentExerciseAndEnterNextStep(): Boolean
@@ -13330,12 +13339,24 @@ class ActiveSessionEngine(
     /**
      * Start workout or enter SetReady based on autoplay preference.
      */
-    private fun startWorkoutOrSetReady(lease: ExecutionLease?, autoplay: Boolean) {
+    private fun startWorkoutOrSetReady(lease: ExecutionLease?, autoplay: Boolean, keepRestEdits: Boolean = false) {
         if (!hasExpectedAuthority(lease, "workout_or_set_ready")) return
-        if (autoplay) {
-            startWorkout(skipCountdown = true)
-        } else {
-            flowDelegate?.enterSetReady(coordinator._currentExerciseIndex.value, coordinator._currentSetIndex.value)
+        val exerciseIndex = coordinator._currentExerciseIndex.value
+        val setIndex = coordinator._currentSetIndex.value
+        val params = coordinator._workoutParameters.value
+        when {
+            autoplay -> startWorkout(skipCountdown = true)
+
+            keepRestEdits -> flowDelegate?.enterSetReadyWithAdjustments(
+                exerciseIndex = exerciseIndex,
+                setIndex = setIndex,
+                adjustedWeight = params.weightPerCableKg,
+                adjustedReps = params.reps,
+                adjustedEchoLevel = params.echoLevel,
+                adjustedEccentricLoad = params.eccentricLoad,
+            )
+
+            else -> flowDelegate?.enterSetReady(exerciseIndex, setIndex)
         }
     }
 
@@ -13394,7 +13415,11 @@ class ActiveSessionEngine(
             val (nextExIdx, nextSetIdx) = nextStep
             val nextExercise = routine.exercises[nextExIdx]
             val currentExercise = routine.exercises.getOrNull(coordinator._currentExerciseIndex.value)
-            val autoplay = settingsManager.autoplayEnabled.value
+            val autoplayEnabled = settingsManager.autoplayEnabled.value
+            val nextSetWaitsForTrainer = autoplayEnabled &&
+                !nextExercise.exercise.isBodyweight &&
+                bleRepository.connectionState.value !is ConnectionState.Connected
+            val autoplay = autoplayEnabled && !nextSetWaitsForTrainer
 
             val isChangingExercise = nextExIdx != coordinator._currentExerciseIndex.value
             // Issue #572: when getNextStep advances to the next entry but the new entry
@@ -13511,7 +13536,7 @@ class ActiveSessionEngine(
                     coordinator._currentWarmupSetIndex.value = -1
                 }
                 resetAutoStopState()
-                startWorkoutOrSetReady(lease, autoplay)
+                startWorkoutOrSetReady(lease, autoplay, keepRestEdits = nextSetWaitsForTrainer && preserveRestEdits)
                 if (!autoplay) {
                     // Manual progression lets SetReady seed destination defaults first.
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)
@@ -13540,11 +13565,15 @@ class ActiveSessionEngine(
                 if (autoplay) {
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)
                 }
-                startWorkoutOrSetReady(lease, autoplay)
+                startWorkoutOrSetReady(lease, autoplay, keepRestEdits = nextSetWaitsForTrainer && preserveRestEdits)
                 if (!autoplay) {
                     // SetReady republishes this entry's defaults even for a later set.
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)
                 }
+            }
+            if (nextSetWaitsForTrainer) {
+                // ActiveWorkoutScreen leaves Rest for Set Ready only once the workout is Idle.
+                coordinator._workoutState.value = WorkoutState.Idle
             }
             coordinator._userAdjustedWeightDuringRest = false
         } else {

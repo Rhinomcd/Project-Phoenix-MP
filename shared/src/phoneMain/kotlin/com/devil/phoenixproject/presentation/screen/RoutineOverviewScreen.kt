@@ -72,7 +72,6 @@ import androidx.navigation.NavController
 import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.data.repository.ExerciseImageEntity
 import com.devil.phoenixproject.data.repository.ExerciseRepository
-import com.devil.phoenixproject.domain.model.ConnectionState
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ProgramMode
@@ -140,8 +139,11 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     }
     // Issue #190: Auto-start routine — skip overview and enter SetReady for exercise 0
     // Uses a one-shot flag to prevent re-triggering on recomposition or back-navigation.
-    // Guard conditions: pref enabled, routine non-empty, BLE connected, no resumable progress.
+    // Guard conditions: pref enabled, routine non-empty, no resumable progress, and the trainer
+    // connected unless the first exercise is bodyweight.
     var autoStartFired by remember { mutableStateOf(false) }
+    val firstRequiresMachine = routine.exercises.firstOrNull()?.exercise?.isBodyweight != true
+    val setStartLauncher = remember { SetStartLauncher() }
 
     // 1. Attempt auto-connection once when entering the screen if auto-start is enabled.
     // We exclude connectionState from the keys to avoid infinite loops on connection failure/cancellation.
@@ -150,7 +152,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
             userPreferences.autoStartRoutine &&
             routine.exercises.isNotEmpty() &&
             !viewModel.hasResumableProgress(routine.id) &&
-            connectionState is ConnectionState.Disconnected
+            routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.CONNECT
         ) {
             Logger.d("AutoStart") { "AutoStart: routine auto-start active but disconnected, initiating connection" }
             viewModel.ensureConnection(
@@ -160,14 +162,14 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
         }
     }
 
-    // 2. Handle the actual auto-start navigation when connected.
+    // 2. Handle the actual auto-start navigation once the first exercise can start.
     LaunchedEffect(routine.id, userPreferences.autoStartRoutine, connectionState) {
         if (
             !autoStartFired &&
             userPreferences.autoStartRoutine &&
             routine.exercises.isNotEmpty() &&
             !viewModel.hasResumableProgress(routine.id) &&
-            connectionState is ConnectionState.Connected
+            routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.ENTER_SET_READY
         ) {
             autoStartFired = true
             Logger.d("AutoStart") { "AutoStart: skipping overview, entering SetReady for exercise 0" }
@@ -225,6 +227,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     DisposableEffect(Unit) {
         onDispose {
             viewModel.clearTopBarBackAction()
+            setStartLauncher.cancel()
         }
     }
 
@@ -233,22 +236,20 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
         val exercise = routine.exercises.getOrNull(exerciseIndex) ?: return
         val adjustments = adjustmentStates[exercise.id]?.value ?: defaultOverviewAdjustments(exercise)
 
-        // Use ensureConnection to auto-connect if needed (matches other start buttons)
-        viewModel.ensureConnection(
-            onConnected = {
-                // Pass adjusted values to SetReady
-                viewModel.enterSetReadyWithAdjustments(
-                    exerciseIndex = exerciseIndex,
-                    setIndex = 0,
-                    adjustedWeight = adjustments.weight,
-                    adjustedReps = adjustments.reps,
-                    adjustedEchoLevel = adjustments.echoLevel,
-                    adjustedEccentricLoad = adjustments.eccentricLoad,
-                )
-                navController.navigate(NavigationRoutes.SetReady.route)
-            },
-            onFailed = {}, // Toast/error handled by ensureConnection
-        )
+        setStartLauncher.launch(
+            requiresMachine = !exercise.exercise.isBodyweight,
+            ensureConnection = { viewModel.ensureConnection(onConnected = it) },
+        ) {
+            viewModel.enterSetReadyWithAdjustments(
+                exerciseIndex = exerciseIndex,
+                setIndex = 0,
+                adjustedWeight = adjustments.weight,
+                adjustedReps = adjustments.reps,
+                adjustedEchoLevel = adjustments.echoLevel,
+                adjustedEccentricLoad = adjustments.eccentricLoad,
+            )
+            navController.navigate(NavigationRoutes.SetReady.route)
+        }
     }
 
     Scaffold(

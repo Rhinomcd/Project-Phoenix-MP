@@ -179,6 +179,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     // #635: explicit stored flag with equipment-derivation fallback
     val isBodyweight = currentExercise.exercise.isBodyweight
     val startGate = machineTeardownState.toStartGatePresentation(requiresMachine = !isBodyweight)
+    val setStartLauncher = remember { SetStartLauncher() }
     val matchingWeightRecommendation = weightRecommendation?.takeIf { recommendation ->
         !isBodyweight &&
             recommendation.targetExerciseId == currentExercise.exercise.id &&
@@ -302,16 +303,17 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                         Button(
                             onClick = {
                                 if (!startGate.startEnabled) return@Button
-                                viewModel.ensureConnection(
-                                    onConnected = { viewModel.startSetFromReady() },
-                                    onFailed = {},
+                                setStartLauncher.launch(
+                                    requiresMachine = !isBodyweight,
+                                    ensureConnection = { viewModel.ensureConnection(onConnected = it) },
+                                    start = viewModel::startSetFromReady,
                                 )
                             },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
-                            enabled = connectionState is ConnectionState.Connected && !bodyweightPromptPending &&
-                                startGate.startEnabled,
+                            enabled = !bodyweightPromptPending && startGate.startEnabled &&
+                                machineReadyFor(requiresMachine = !isBodyweight, connectionState = connectionState),
                             shape = MaterialTheme.shapes.small,
                         ) {
                             Icon(

@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.manager
 
+import com.devil.phoenixproject.domain.model.ConnectionState
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ProgramMode
@@ -17,13 +18,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
-/** Leaving a bodyweight set for the next routine set while the trainer is off (UX-22). */
+/** Leaving a bodyweight set for the next routine set while the trainer is off or not ready (UX-22). */
 class UxBodyweightOfflineAutoplayTest {
 
     private val pushUp = Exercise(name = "Push Up", muscleGroup = "Chest", equipment = "", id = "push-up-ux22", isBodyweightOverride = true)
@@ -97,6 +99,49 @@ class UxBodyweightOfflineAutoplayTest {
         runCurrent()
         val entry = assertIs<WorkoutState.BodyweightRepEntry>(harness.coordinator.workoutState.value)
         harness.dwsm.confirmBodyweightSetResult(reps = 10, variant = entry.variants.first())
+    }
+
+    /**
+     * The trainer stays connected, but the RESET after an earlier cable set answers with [cableReset].
+     * Then a 1 s bodyweight set with no rest, followed by a cable set, is opened on Set Ready.
+     * Only runCurrent and short advances run here, so a RESET that never answers stays inside its GATT timeout.
+     */
+    private suspend fun TestScope.bodyweightBeforeCableAfterCableReset(
+        harness: DWSMTestHarness,
+        cableReset: suspend () -> Result<Unit>,
+    ) {
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        harness.startCableSet(targetReps = 3)
+        harness.fakeBleRepo.stopWorkoutBlock = cableReset
+        harness.dwsm.stopWorkout(exitingWorkout = true)
+        runCurrent()
+        val routine = Routine(
+            id = "ux22-trainer-not-ready",
+            name = "Trainer not ready",
+            exercises = listOf(timedPushUps(sets = 1, restSeconds = 0).copy(duration = 1, isLaunchAdjustedDuration = true), cableRows()),
+        )
+        routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+        harness.setActiveSummaryCountdownSeconds(AUTOMATIC_SUMMARIES)
+        runCurrent()
+        harness.dwsm.loadRoutine(routine)
+        runCurrent()
+        harness.dwsm.enterSetReady(0, 0)
+        runCurrent()
+    }
+
+    /** Start the 1 s bodyweight set from Set Ready, confirm its reps, and check that the cable set waits on Set Ready. */
+    private fun TestScope.assertConfirmedRepsOpenSetReadyForTheCableSet(harness: DWSMTestHarness) {
+        val commandsBefore = harness.fakeBleRepo.commandsReceived.size
+        harness.dwsm.startSetFromReady()
+        advanceTimeBy(1_100)
+        runCurrent()
+        val entry = assertIs<WorkoutState.BodyweightRepEntry>(harness.coordinator.workoutState.value)
+        harness.dwsm.confirmBodyweightSetResult(reps = 10, variant = entry.variants.first())
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        harness.assertSetReadyFor(1, 0, "After the confirmed bodyweight set")
+        assertEquals(commandsBefore, harness.fakeBleRepo.commandsReceived.size, "No trainer command may be sent before the trainer is ready")
     }
 
     private fun DWSMTestHarness.assertSetReadyFor(exerciseIndex: Int, setIndex: Int, step: String) {
@@ -202,6 +247,35 @@ class UxBodyweightOfflineAutoplayTest {
                 harness.fakeBleRepo.commandsReceived.any { it.size == BleConstants.ActivationPacket.SIZE && it[0] == PROGRAM_COMMAND_ID },
                 "Autoplay must send the cable set's program to the trainer",
             )
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `confirming bodyweight reps with no rest opens Set Ready while the connected trainer needs recovery`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            bodyweightBeforeCableAfterCableReset(harness) { Result.failure(IllegalStateException("RESET failed")) }
+            assertIs<MachineTeardownState.RecoveryRequired>(harness.dwsm.machineTeardownState.value, "The failed RESET must leave the trainer in recovery")
+            assertIs<ConnectionState.Connected>(harness.fakeBleRepo.connectionState.value)
+
+            assertConfirmedRepsOpenSetReadyForTheCableSet(harness)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `confirming bodyweight reps with no rest opens Set Ready while the connected trainer is still resetting`() = runTest {
+        val harness = DWSMTestHarness(this)
+        val unansweredReset = CompletableDeferred<Result<Unit>>()
+        try {
+            bodyweightBeforeCableAfterCableReset(harness) { unansweredReset.await() }
+            assertIs<MachineTeardownState.TearingDown>(harness.dwsm.machineTeardownState.value, "The RESET must still be in flight")
+
+            assertConfirmedRepsOpenSetReadyForTheCableSet(harness)
+            assertIs<MachineTeardownState.TearingDown>(harness.dwsm.machineTeardownState.value, "The RESET must still be in flight")
         } finally {
             harness.cleanup()
         }

@@ -8016,6 +8016,14 @@ class ActiveSessionEngine(
         )
     }
 
+    private fun machineStartRejection(): StartRejectionReason? = when (executionGuard.machineTeardownState.value) {
+        is MachineTeardownState.TearingDown -> StartRejectionReason.TEARING_DOWN
+        is MachineTeardownState.RecoveryRequired -> StartRejectionReason.RECOVERY_REQUIRED
+        MachineTeardownState.Ready -> StartRejectionReason.NOT_CONNECTED.takeIf {
+            bleRepository.connectionState.value !is ConnectionState.Connected
+        }
+    }
+
     private fun deferStartUntilOwnedResetCompletes(
         skipCountdown: Boolean,
         isJustLiftMode: Boolean,
@@ -8116,23 +8124,10 @@ class ActiveSessionEngine(
         val isBodyweightAtStart = currentExercise?.exercise?.isBodyweight ?: false
         val requiresMachine = !isBodyweightAtStart
         if (requiresMachine) {
-            when (executionGuard.machineTeardownState.value) {
-                is MachineTeardownState.TearingDown -> {
-                    rejectStart(StartRejectionReason.TEARING_DOWN)
-                    return null
-                }
-
-                is MachineTeardownState.RecoveryRequired -> {
-                    rejectStart(StartRejectionReason.RECOVERY_REQUIRED)
-                    return null
-                }
-
-                MachineTeardownState.Ready -> Unit
+            machineStartRejection()?.let { reason ->
+                rejectStart(reason)
+                return null
             }
-        }
-        if (requiresMachine && bleRepository.connectionState.value !is ConnectionState.Connected) {
-            rejectStart(StartRejectionReason.NOT_CONNECTED)
-            return null
         }
 
         val seedParams = retryRequest?.params
@@ -13422,7 +13417,7 @@ class ActiveSessionEngine(
             val autoplayEnabled = settingsManager.autoplayEnabled.value
             val nextSetWaitsForTrainer = autoplayEnabled &&
                 !nextExercise.exercise.isBodyweight &&
-                bleRepository.connectionState.value !is ConnectionState.Connected
+                machineStartRejection() != null
             val autoplay = autoplayEnabled && !nextSetWaitsForTrainer
 
             val isChangingExercise = nextExIdx != coordinator._currentExerciseIndex.value

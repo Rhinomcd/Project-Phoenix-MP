@@ -789,11 +789,11 @@ private fun PortraitExecutionLayout(
     ) { (headerMeasurables, repsMeasurables, gaugeMeasurables), constraints ->
         val gap = 16.dp.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val headerPlaceable = headerMeasurables.firstOrNull()?.measure(loose)
-        val repsPlaceable = repsMeasurables.first().measure(loose)
         val width = constraints.maxWidth
         val height = constraints.maxHeight
+        val headerPlaceable = headerMeasurables.firstOrNull()?.measure(loose)
         val headerHeight = headerPlaceable?.let { it.height + gap } ?: 0
+        val repsPlaceable = repsMeasurables.first().measure(loose.copy(maxHeight = (height - headerHeight).coerceAtLeast(0)))
         val maxGauge = minOf(maxGaugeSize.roundToPx(), width)
         val stackedRoom = height - headerHeight - repsPlaceable.height - gap
         val besideRoom = minOf(width - repsPlaceable.width - gap, height - headerHeight)

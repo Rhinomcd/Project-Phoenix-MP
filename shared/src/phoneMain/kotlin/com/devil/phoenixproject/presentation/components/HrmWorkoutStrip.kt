@@ -340,7 +340,8 @@ private fun HrmStripRow(
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val width = constraints.maxWidth
         val heartPlaceable = heartMeasurables.single().measure(loose)
-        val posturePlaceable = postureMeasurables.singleOrNull()?.measure(loose)
+        val posturePlaceable = postureMeasurables.singleOrNull()
+            ?.measure(loose.copy(maxWidth = (width - heartPlaceable.width).coerceAtLeast(0)))
         var room = width - heartPlaceable.width - (posturePlaceable?.width ?: 0)
         val hrvPlaceable = hrvMeasurables.single().measure(loose).takeIf { it.width <= room }
         room -= hrvPlaceable?.width ?: 0

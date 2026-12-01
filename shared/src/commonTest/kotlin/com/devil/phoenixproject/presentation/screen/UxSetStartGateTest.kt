@@ -71,6 +71,27 @@ class UxSetStartGateTest {
     }
 
     @Test
+    fun `a Start tap while the trainer connects keeps auto start from opening the first exercise`() {
+        val launcher = SetStartLauncher()
+        val opened = mutableListOf<Int>()
+        var trainerConnected: () -> Unit = {}
+        launcher.launch(requiresMachine = true, ensureConnection = { trainerConnected = it }) { opened += 2 }
+
+        launcher.launchAutoStart { opened += 0 }
+        trainerConnected()
+
+        assertEquals(listOf(2), opened)
+    }
+
+    @Test
+    fun `auto start opens the first exercise once`() {
+        val launcher = SetStartLauncher()
+        var opened = 0
+        repeat(2) { launcher.launchAutoStart { opened++ } }
+        assertEquals(1, opened)
+    }
+
+    @Test
     fun `auto start enters a bodyweight first exercise without connecting`() {
         (notConnected + connected).forEach { state ->
             assertEquals(RoutineAutoStart.ENTER_SET_READY, routineAutoStart(firstRequiresMachine = false, connectionState = state), "$state")
@@ -91,10 +112,12 @@ class UxSetStartGateTest {
         listOf(
             setReady to "machineReadyFor(requiresMachine = !isBodyweight, connectionState = connectionState)",
             setReady to "setStartLauncher.launch(",
+            setReady to "DisposableEffect(setReadyState.exerciseIndex, setReadyState.setIndex) {\n        onDispose { setStartLauncher.cancel() }",
             overview to "requiresMachine = !exercise.exercise.isBodyweight",
             overview to "setStartLauncher.cancel()",
             overview to "routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.CONNECT",
             overview to "routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.ENTER_SET_READY",
+            overview to "setStartLauncher.launchAutoStart {",
         ).forEach { (src, contract) -> assertTrue(src.contains(contract), "Missing `$contract`") }
     }
 

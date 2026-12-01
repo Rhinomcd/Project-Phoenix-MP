@@ -29,6 +29,12 @@ internal class SetStartLauncher {
         ensureConnection { if (request == latestRequest) start() }
     }
 
+    fun launchAutoStart(start: () -> Unit) {
+        if (latestRequest != 0) return
+        latestRequest++
+        start()
+    }
+
     fun cancel() {
         latestRequest++
     }

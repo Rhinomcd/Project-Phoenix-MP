@@ -138,10 +138,9 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
         return
     }
     // Issue #190: Auto-start routine — skip overview and enter SetReady for exercise 0
-    // Uses a one-shot flag to prevent re-triggering on recomposition or back-navigation.
+    // The launcher runs it at most once, and never after the user taps Start.
     // Guard conditions: pref enabled, routine non-empty, no resumable progress, and the trainer
     // connected unless the first exercise is bodyweight.
-    var autoStartFired by remember { mutableStateOf(false) }
     val firstRequiresMachine = routine.exercises.firstOrNull()?.exercise?.isBodyweight != true
     val setStartLauncher = remember { SetStartLauncher() }
 
@@ -165,19 +164,19 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     // 2. Handle the actual auto-start navigation once the first exercise can start.
     LaunchedEffect(routine.id, userPreferences.autoStartRoutine, connectionState) {
         if (
-            !autoStartFired &&
             userPreferences.autoStartRoutine &&
             routine.exercises.isNotEmpty() &&
             !viewModel.hasResumableProgress(routine.id) &&
             routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.ENTER_SET_READY
         ) {
-            autoStartFired = true
-            Logger.d("AutoStart") { "AutoStart: skipping overview, entering SetReady for exercise 0" }
-            val firstExercise = routine.exercises[0]
-            val initialWeight = firstExercise.setWeightsPerCableKg.firstOrNull() ?: firstExercise.weightPerCableKg
-            val initialReps = firstExercise.setReps.firstOrNull() ?: 10
-            viewModel.enterSetReadyWithAdjustments(0, 0, initialWeight, initialReps)
-            navController.navigate(NavigationRoutes.SetReady.route)
+            setStartLauncher.launchAutoStart {
+                Logger.d("AutoStart") { "AutoStart: skipping overview, entering SetReady for exercise 0" }
+                val firstExercise = routine.exercises[0]
+                val initialWeight = firstExercise.setWeightsPerCableKg.firstOrNull() ?: firstExercise.weightPerCableKg
+                val initialReps = firstExercise.setReps.firstOrNull() ?: 10
+                viewModel.enterSetReadyWithAdjustments(0, 0, initialWeight, initialReps)
+                navController.navigate(NavigationRoutes.SetReady.route)
+            }
         }
     }
 

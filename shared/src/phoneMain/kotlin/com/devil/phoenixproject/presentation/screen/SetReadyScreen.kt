@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -180,6 +181,9 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     val isBodyweight = currentExercise.exercise.isBodyweight
     val startGate = machineTeardownState.toStartGatePresentation(requiresMachine = !isBodyweight)
     val setStartLauncher = remember { SetStartLauncher() }
+    DisposableEffect(setReadyState.exerciseIndex, setReadyState.setIndex) {
+        onDispose { setStartLauncher.cancel() }
+    }
     val matchingWeightRecommendation = weightRecommendation?.takeIf { recommendation ->
         !isBodyweight &&
             recommendation.targetExerciseId == currentExercise.exercise.id &&

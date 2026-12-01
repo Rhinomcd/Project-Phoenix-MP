@@ -13390,9 +13390,13 @@ class ActiveSessionEngine(
         if (!hasExpectedAuthority(lease, "next_set_or_exercise")) return
         val currentState = coordinator._workoutState.value
         if (currentState is WorkoutState.Completed) return
+        val confirmedBodyweightEntry = currentState is WorkoutState.BodyweightRepEntry &&
+            lease != null &&
+            bodyweightCompletionGate.isConfirmed(lease)
         if (currentState !is WorkoutState.Resting &&
             currentState !is WorkoutState.SetSummary &&
-            currentState !is WorkoutState.Active
+            currentState !is WorkoutState.Active &&
+            !confirmedBodyweightEntry
         ) {
             return
         }
@@ -13571,8 +13575,8 @@ class ActiveSessionEngine(
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)
                 }
             }
-            if (nextSetWaitsForTrainer) {
-                // ActiveWorkoutScreen leaves Rest for Set Ready only once the workout is Idle.
+            if (!autoplay) {
+                // ActiveWorkoutScreen leaves the summary, rep entry or Rest for Set Ready only once the workout is Idle.
                 coordinator._workoutState.value = WorkoutState.Idle
             }
             coordinator._userAdjustedWeightDuringRest = false

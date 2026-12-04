@@ -341,7 +341,15 @@ fun EnhancedMainScreen(
     }
 
     // Show BottomBar only for main tabs
-    val shouldShowBottomBar = remember(currentRoute) { isMainTabRoute(currentRoute) }
+    val shouldShowBottomBar = remember(currentRoute) {
+        currentRoute == NavigationRoutes.Home.route ||
+            currentRoute == NavigationRoutes.DailyRoutines.route ||
+            currentRoute == NavigationRoutes.TrainingCycles.route ||
+            currentRoute == NavigationRoutes.Analytics.route ||
+            currentRoute == NavigationRoutes.SmartInsights.route ||
+            currentRoute == NavigationRoutes.Profile.route ||
+            currentRoute == NavigationRoutes.Settings.route
+    }
 
     // Show back button for all screens except Home
     val showBackButton = remember(currentRoute) {

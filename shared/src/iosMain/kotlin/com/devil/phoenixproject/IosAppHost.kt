@@ -85,8 +85,9 @@ internal fun IosAppHost() {
             val mainViewModel = current.dependencies.mainViewModel
             LaunchedEffect(mainViewModel) {
                 AppleWatchWorkout.follow(
-                    inWorkoutSession = mainViewModel.isInWorkoutSession,
                     workoutState = mainViewModel.workoutState,
+                    routineFlowState = mainViewModel.routineFlowState,
+                    inWorkoutSession = mainViewModel.isInWorkoutSession,
                     hrmBleManager = mainViewModel.hrmBleManager,
                 )
             }

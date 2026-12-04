@@ -26,8 +26,6 @@ struct PhoenixAppEntry: App {
         koinStarted = started
         if let failure = failure {
             logger.error("Koin initialization failed: \(failure)")
-        } else {
-            AppleWatchWorkout.shared.installMirroringHandler()
         }
 
         // Persisted-file and row-level migrations are gated by IosAppHost so

@@ -291,8 +291,9 @@ actual class HealthIntegration : HealthWorkoutWriter {
             )
         }
 
-        if (AppleWatchWorkout.savedWorkoutCovers(data.startTimeMs, data.endTimeMs)) {
-            log.i { "Apple Watch saved this workout; skipping HealthKit save for ${data.externalId}" }
+        val workoutId = data.phoenixWorkoutId
+        if (workoutId != null && AppleWatchWorkout.recordedByWatch(workoutId)) {
+            log.i { "Apple Watch recorded this workout and saves it; skipping HealthKit save for ${data.externalId}" }
             return Result.success(Unit)
         }
 

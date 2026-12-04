@@ -308,6 +308,9 @@ class WorkoutCoordinator(
     internal val _sessionBodyweightState = MutableStateFlow(SessionBodyweightState())
     val sessionBodyweightState: StateFlow<SessionBodyweightState> = _sessionBodyweightState.asStateFlow()
 
+    /** Explicit start/end of each Phoenix workout, with its id (the Apple Watch workout follows it). */
+    internal val phoenixWorkout = PhoenixWorkoutLifecycle()
+
     /**
      * Issue #348: Session-scoped workout detection for wake lock.
      * Returns true when the user is anywhere in an active workout session,

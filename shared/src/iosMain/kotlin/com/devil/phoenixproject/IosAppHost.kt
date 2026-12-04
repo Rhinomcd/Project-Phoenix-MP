@@ -84,12 +84,7 @@ internal fun IosAppHost() {
         is StartupDependencyResolution.Ready -> {
             val mainViewModel = current.dependencies.mainViewModel
             LaunchedEffect(mainViewModel) {
-                AppleWatchWorkout.follow(
-                    workoutState = mainViewModel.workoutState,
-                    routineFlowState = mainViewModel.routineFlowState,
-                    inWorkoutSession = mainViewModel.isInWorkoutSession,
-                    hrmBleManager = mainViewModel.hrmBleManager,
-                )
+                AppleWatchWorkout.follow(mainViewModel.phoenixWorkoutEvents, mainViewModel.hrmBleManager)
             }
             // Issue #1164 iOS exit-capture seam: launch-argument gated runtime harness.
             // Rendered outside RequireBlePermissions (BLE permission is unrelated to the

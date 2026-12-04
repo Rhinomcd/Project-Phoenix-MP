@@ -19,4 +19,11 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
             await WorkoutManager.shared.start(workoutConfiguration)
         }
     }
+
+    /// watchOS relaunches the app while its workout session is still active, for example after a crash.
+    func handleActiveWorkoutRecovery() {
+        Task { @MainActor in
+            WorkoutManager.shared.recover()
+        }
+    }
 }

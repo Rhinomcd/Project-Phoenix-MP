@@ -40,6 +40,8 @@ data class HealthWorkoutData(
     /** Sum of estimated calories across included sessions, or null when unavailable. */
     val totalCalories: Float?,
     val segments: List<HealthWorkoutSegment>,
+    /** The live Phoenix workout this export came from; null for backfill. */
+    val phoenixWorkoutId: Long? = null,
 )
 
 data class HealthWorkoutSegment(

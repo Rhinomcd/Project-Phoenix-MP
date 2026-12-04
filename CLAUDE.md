@@ -84,9 +84,10 @@ Integrations → Fitness hub shows the last send, a failure line after two conse
 
 ### Apple Watch workout (iOS)
 `iosApp/PhoenixApp/PhoenixWatch` is a watchOS app embedded in the iOS app, bundle ID `$(PHOENIX_APP_BUNDLE_ID).watchkitapp`.
-At the first set of a Phoenix workout, `AppleWatchWorkout` (iosMain) launches it with `startWatchApp`; Set Ready alone does not. The watch runs a mirrored strength `HKWorkoutSession` and streams timestamped HR into `HrmBleManager.onExternalHeartRate`; a connected strap takes precedence. Samples older than 10 s are dropped and the live value clears after 15 s without one.
-The watch workout spans rests and Set Ready. It ends at once when a workout or routine completes, and 5 s after any other exit. The phone repeats `end` while the watch keeps sending, and sends a keepalive every minute; with no phone message for 10 min the watch ends the workout itself. A new launch while one runs ends that one first.
-iOS skips Phoenix's own HealthKit workout only when the watch reports a saved workout covering at least 90% of it (`WatchWorkoutTracker.savedWorkoutCovers`); otherwise, or with no report 2 min after the end, Phoenix writes its own.
+Each Phoenix workout has an id from `PhoenixWorkoutLifecycle` (`WorkoutCoordinator.phoenixWorkout`). The engine calls `begin` when the first set's countdown starts (the set start for Just Lift; never at Set Ready or Initializing) and `end` on completion, routine complete, End Workout, exit/reset, or leaving Just Lift. Add a call there for any new start or end path; nothing infers it from workout state.
+On `Started(id)`, `AppleWatchWorkout` (iosMain) calls `startWatchApp` with the id in the configuration's `lapLength`. The watch strips it, runs a mirrored strength `HKWorkoutSession`, and tags every message with the id. Timestamped HR goes into `HrmBleManager.onExternalHeartRate`; a connected strap takes precedence. Samples older than 10 s are dropped and the live value clears after 15 s without one.
+`Ended(id)` sends `end(id)`. Any later message for an id that is not the current one gets `end(id)` again, so a lost end or a stale reconnect is ended without touching the current mirror. The watch ignores `end` for other ids, ends the running workout on a launch for a new id, stops itself after 3 h, and recovers its session after a crash.
+iOS skips Phoenix's own HealthKit workout for id X only if the watch sent a message for X (`WatchWorkoutTracker.recordedByWatch`); otherwise Phoenix writes its own at the usual time.
 Override the bundle ID with `PHOENIX_APP_BUNDLE_ID`, never `PRODUCT_BUNDLE_IDENTIFIER`, which would also rename the watch app. Mirroring needs real devices: paired simulators launch the watch session but cannot exchange data.
 
 ### BLE Architecture

@@ -297,6 +297,13 @@ fun EnhancedMainScreen(
     // Just Lift also keeps the screen awake on its ready/setup screen because
     // it is armed for handle-based auto-start before workoutState becomes Active.
     val isInWorkoutSession by viewModel.isInWorkoutSession.collectAsState(initial = false)
+    // Just Lift has no completion: its workout ends when the user leaves Just Lift other than for a set.
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != NavigationRoutes.JustLift.route && currentRoute != NavigationRoutes.ActiveWorkout.route) {
+            viewModel.onLeftJustLift()
+        }
+    }
+
     val shouldKeepScreenOn = shouldKeepScreenOnForRoute(currentRoute, isInWorkoutSession)
     DisposableEffect(shouldKeepScreenOn) {
         setKeepScreenOn(shouldKeepScreenOn)

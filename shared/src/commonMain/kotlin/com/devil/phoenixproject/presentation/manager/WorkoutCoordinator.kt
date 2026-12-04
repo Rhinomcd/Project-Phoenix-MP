@@ -311,6 +311,11 @@ class WorkoutCoordinator(
     /** Explicit start/end of each Phoenix workout, with its id (the Apple Watch workout follows it). */
     internal val phoenixWorkout = PhoenixWorkoutLifecycle()
 
+    /** Ends the Phoenix workout unless a set or Set Ready is in progress (the user left the workout screens). */
+    internal fun endPhoenixWorkoutOutsideSession() {
+        if (!isInWorkoutSessionNow()) phoenixWorkout.end()
+    }
+
     /**
      * Issue #348: Session-scoped workout detection for wake lock.
      * Returns true when the user is anywhere in an active workout session,

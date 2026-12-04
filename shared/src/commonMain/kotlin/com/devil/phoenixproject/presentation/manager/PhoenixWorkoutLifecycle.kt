@@ -1,7 +1,6 @@
 package com.devil.phoenixproject.presentation.manager
 
 import com.devil.phoenixproject.domain.model.currentTimeMillis
-import kotlin.concurrent.Volatile
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -18,9 +17,10 @@ internal sealed interface PhoenixWorkoutEvent {
 }
 
 /**
- * One Phoenix workout, from the countdown of its first set (the set start when there is no countdown)
- * to completion, End Workout, or abandonment. The engine reports those moments explicitly; [events]
- * delivers them in order and never conflates them, unlike workout state.
+ * One Phoenix workout, from the moment its first set is active (the trainer accepted the set, or a
+ * bodyweight set began) to completion, End Workout, or abandonment. A start that fails never begins
+ * one. The engine reports those moments explicitly; [events] delivers them in order and never
+ * conflates them, unlike workout state.
  */
 internal class PhoenixWorkoutLifecycle(private val clock: () -> Long = ::currentTimeMillis) {
     private val lock = reentrantLock()
@@ -29,20 +29,16 @@ internal class PhoenixWorkoutLifecycle(private val clock: () -> Long = ::current
 
     private var runningId: Long? = null
     private var runningJustLift = false
+    private var lastId = 0L
 
-    /** The running workout, or the last one after it ended. Health exports are attributed to it. */
-    @Volatile
-    var latestWorkoutId: Long? = null
-        private set
-
-    /** A set is starting. Starts a workout unless one is running. */
+    /** A set became active. Starts a workout unless one is running. */
     fun begin(justLift: Boolean): Unit = lock.withLock {
         if (runningId != null) return
         // Wall-clock ms: unique per workout and exact as a Double, which is how it travels to the watch.
-        val id = maxOf(clock(), (latestWorkoutId ?: 0L) + 1)
+        val id = maxOf(clock(), lastId + 1)
         runningId = id
         runningJustLift = justLift
-        latestWorkoutId = id
+        lastId = id
         _events.tryEmit(PhoenixWorkoutEvent.Started(id))
     }
 

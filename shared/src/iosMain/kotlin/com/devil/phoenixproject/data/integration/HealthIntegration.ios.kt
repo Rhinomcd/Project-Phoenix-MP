@@ -291,12 +291,6 @@ actual class HealthIntegration : HealthWorkoutWriter {
             )
         }
 
-        val workoutId = data.phoenixWorkoutId
-        if (workoutId != null && AppleWatchWorkout.recordedByWatch(workoutId)) {
-            log.i { "Apple Watch recorded this workout and saves it; skipping HealthKit save for ${data.externalId}" }
-            return Result.success(Unit)
-        }
-
         return try {
             val epochSeconds = data.startTimeMs / 1000.0
             val startDate = NSDate.dateWithTimeIntervalSince1970(epochSeconds)

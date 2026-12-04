@@ -7,11 +7,9 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.cValue
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -70,8 +68,12 @@ internal object AppleWatchWorkout {
     fun installMirroringHandler() {
         if (!supported) return
         healthStore.workoutSessionMirroringStartHandler = { session ->
-            // Messages say which workout the session belongs to; until then it is just listened to.
-            session?.delegate = delegate
+            if (session != null) {
+                session.delegate = delegate
+                // Apple: keep a strong reference from the handoff, or the mirrored session is released.
+                // Its messages say which workout it belongs to.
+                scope.launch { tracker.handedOff(session) }
+            }
         }
     }
 
@@ -91,10 +93,6 @@ internal object AppleWatchWorkout {
             }
         }
     }
-
-    /** True when the watch recorded Phoenix workout [workoutId] and saves it to Apple Health itself. */
-    suspend fun recordedByWatch(workoutId: Long): Boolean =
-        supported && withContext(Dispatchers.Main) { tracker.recordedByWatch(workoutId) }
 
     private fun launch(workoutId: Long) {
         val configuration = HKWorkoutConfiguration().apply {

@@ -8479,8 +8479,6 @@ class ActiveSessionEngine(
                     coordinator._repCount.value = RepCount()
                     coordinator.warmupCompleteTimeMs = 0
 
-                    // A Phoenix workout starts at its first set's countdown, never at Set Ready or Initializing.
-                    if (executionGuard.isCurrent(lease)) coordinator.phoenixWorkout.begin(justLift = lease.isJustLift)
                     if (!coordinator.skipCountdownRequested) {
                         startMotionStartDetection(lease)
                         for (i in 5 downTo 1) {
@@ -8519,6 +8517,8 @@ class ActiveSessionEngine(
                     repFreshnessGate.resetFor(activeLease)
                     if (!executionGuard.isCurrent(activeLease)) return@launch
                     coordinator._workoutState.value = WorkoutState.Active
+                    // A Phoenix workout starts when its first set is active, so a failed start never begins one.
+                    coordinator.phoenixWorkout.begin(justLift = activeLease.isJustLift)
                     coordinator.workoutStartTime = currentTimeMillis()
                     if (coordinator._loadedRoutine.value != null && coordinator.routineStartTime == 0L) {
                         coordinator.routineStartTime = coordinator.workoutStartTime
@@ -8734,8 +8734,6 @@ class ActiveSessionEngine(
                     Logger.d { "Starting TIMED cable exercise: ${currentExercise.exercise.name} for ${exerciseDuration}s" }
                 }
 
-                // A Phoenix workout starts at its first set's countdown (the set start for Just Lift).
-                if (executionGuard.isCurrent(lease)) coordinator.phoenixWorkout.begin(justLift = lease.isJustLift)
                 if (!coordinator.skipCountdownRequested && !isJustLiftMode) {
                     startMotionStartDetection(lease)
                     for (i in 5 downTo 1) {
@@ -9012,6 +9010,8 @@ class ActiveSessionEngine(
 
                 val activeLease = (configurationCompletion as? MachineConfigurationCompletion.Activated)?.lease
                     ?: return@launch
+                // A Phoenix workout starts once the trainer accepted its first set, so a failed start never begins one.
+                if (executionGuard.isCurrent(activeLease)) coordinator.phoenixWorkout.begin(justLift = activeLease.isJustLift)
                 retryRequest?.let(::clearAcceptedRetryStartClaim)
                 if (retryRequest != null) {
                     afterAcceptedRetryActivatedForTest?.invoke()
@@ -11640,7 +11640,6 @@ class ActiveSessionEngine(
         }
 
         val profileId = session.profileId
-        val phoenixWorkoutId = coordinator.phoenixWorkout.latestWorkoutId
         scope.launch {
             try {
                 val provider = healthProviderForPlatform()
@@ -11662,7 +11661,7 @@ class ActiveSessionEngine(
                 val data = HealthWorkoutExportBuilder.buildStandaloneWorkout(
                     session = session,
                     completedSets = completedSets,
-                )?.copy(phoenixWorkoutId = phoenixWorkoutId)
+                )
                 if (data == null) {
                     Logger.i("ActiveSessionEngine") {
                         "Health auto-push skipped: no exportable segments for sessionId=${session.id}"
@@ -11717,8 +11716,6 @@ class ActiveSessionEngine(
                 completedSetKeys.map { it.first }.toSet()
             ).size
 
-        val phoenixWorkoutId = coordinator.phoenixWorkout.latestWorkoutId
-
         if (completedExerciseCount <= 0 || completedSetKeys.isEmpty()) {
             Logger.i("ActiveSessionEngine") {
                 "Routine health push skipped: no valid completed routine sets " +
@@ -11755,7 +11752,7 @@ class ActiveSessionEngine(
                     routineSessionId = routineSessionId,
                     sessions = sessions,
                     completedSetsBySessionId = completedSetsBySessionId,
-                )?.copy(phoenixWorkoutId = phoenixWorkoutId)
+                )
                 if (data == null) {
                     Logger.i(tag = "ActiveSessionEngine") {
                         "Routine health push skipped: no persisted exportable segments for routineSessionId=$routineSessionId"
@@ -14616,6 +14613,7 @@ class ActiveSessionEngine(
     // ===== Cleanup =====
 
     fun cleanup() {
+        coordinator.phoenixWorkout.end()
         val currentLease = executionGuard.currentLease
         val pendingTeardownLease = pendingTeardownReadyContinuation.value?.lease
         beforeCleanupGuardCloseForTest?.invoke()

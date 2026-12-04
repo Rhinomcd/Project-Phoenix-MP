@@ -6,6 +6,7 @@ import com.devil.phoenixproject.testutil.WorkoutStateFixtures.setReadyDWSM
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertIsNot
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.toList
@@ -48,7 +49,6 @@ class PhoenixWorkoutLifecycleTest {
             ),
             events,
         )
-        assertEquals(5_001L, lifecycle.latestWorkoutId, "exports after the end still belong to the last workout")
     }
 
     @Test
@@ -96,7 +96,7 @@ class PhoenixWorkoutLifecycleTest {
     }
 
     @Test
-    fun theCountdownStartsTheWorkoutAndEndWorkoutEndsIt() = runTest {
+    fun theWorkoutStartsWhenTheSetIsActiveAndEndWorkoutEndsIt() = runTest {
         val harness = DWSMTestHarness(this)
         val events = record(harness.dwsm.coordinator.phoenixWorkout)
         harness.fakeBleRepo.simulateConnect("Vee_Test")
@@ -105,11 +105,89 @@ class PhoenixWorkoutLifecycleTest {
         advanceTimeBy(1_000)
         runCurrent()
         assertIs<WorkoutState.Countdown>(harness.dwsm.coordinator.workoutState.value)
+        assertTrue(events.isEmpty(), "the countdown alone must not start a watch workout: $events")
+
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertIs<WorkoutState.Active>(harness.dwsm.coordinator.workoutState.value)
         val started = assertIs<PhoenixWorkoutEvent.Started>(events.single())
 
         harness.dwsm.stopWorkout(exitingWorkout = true)
         advanceUntilIdle()
 
+        assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
+        harness.cleanup()
+    }
+
+    @Test
+    fun aStartTheTrainerRejectsNeverStartsAWorkoutOrLeaksItsId() = runTest {
+        val harness = DWSMTestHarness(this)
+        val events = record(harness.dwsm.coordinator.phoenixWorkout)
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        harness.fakeBleRepo.workoutCommandResult = Result.failure(Exception("config send failed"))
+
+        harness.dwsm.startWorkout(skipCountdown = false)
+        advanceUntilIdle()
+
+        assertIsNot<WorkoutState.Active>(harness.dwsm.coordinator.workoutState.value)
+        assertTrue(events.isEmpty(), "a failed start must not launch a watch workout: $events")
+
+        // Nothing is left running: the next workout gets its own id, and End Workout ends exactly that one.
+        val lifecycle = harness.dwsm.coordinator.phoenixWorkout
+        lifecycle.begin(justLift = false)
+        harness.dwsm.stopWorkout(exitingWorkout = true)
+        advanceUntilIdle()
+        val started = assertIs<PhoenixWorkoutEvent.Started>(events.first())
+        assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
+        harness.cleanup()
+    }
+
+    @Test
+    fun clearingTheLoadedRoutineEndsTheWorkout() = runTest {
+        val harness = DWSMTestHarness(this)
+        val events = record(harness.dwsm.coordinator.phoenixWorkout)
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        harness.dwsm.startWorkout(skipCountdown = true)
+        advanceUntilIdle()
+        val started = assertIs<PhoenixWorkoutEvent.Started>(events.single())
+
+        harness.dwsm.clearLoadedRoutine()
+
+        assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
+        harness.cleanup()
+    }
+
+    @Test
+    fun engineCleanupEndsTheWorkout() = runTest {
+        val harness = DWSMTestHarness(this)
+        val events = record(harness.dwsm.coordinator.phoenixWorkout)
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        harness.dwsm.startWorkout(skipCountdown = true)
+        advanceUntilIdle()
+        val started = assertIs<PhoenixWorkoutEvent.Started>(events.single())
+
+        harness.dwsm.cleanup()
+
+        assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
+        harness.cleanup()
+    }
+
+    @Test
+    fun returningToTheMainTabsEndsAWorkoutOnlyOutsideASet() = runTest {
+        val harness = DWSMTestHarness(this)
+        val coordinator = harness.dwsm.coordinator
+        val events = record(coordinator.phoenixWorkout)
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        harness.dwsm.startWorkout(skipCountdown = true)
+        advanceUntilIdle()
+        assertIs<WorkoutState.Active>(coordinator.workoutState.value)
+
+        coordinator.endPhoenixWorkoutOutsideSession()
+        assertEquals(1, events.size, "a set in progress keeps the workout: $events")
+
+        coordinator._workoutState.value = WorkoutState.Idle
+        coordinator.endPhoenixWorkoutOutsideSession()
+        val started = assertIs<PhoenixWorkoutEvent.Started>(events.first())
         assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
         harness.cleanup()
     }

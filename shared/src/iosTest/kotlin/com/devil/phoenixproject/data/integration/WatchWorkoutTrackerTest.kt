@@ -186,43 +186,52 @@ class WatchWorkoutTrackerTest {
 
         assertTrue(h.heartRates.isEmpty())
         assertTrue(h.sent.isEmpty())
-        assertFalse(h.tracker.recordedByWatch(1L))
     }
 
-    // ---- Apple Health ownership ----
+    // ---- Mirrored session lifetime ----
 
     @Test
-    fun aWorkoutTheWatchRecordedIsSavedByTheWatchNotPhoenix() = runTest {
+    fun aMirroredSessionIsRetainedFromHandoffUntilItEnds() = runTest {
         val h = harness()
         val watch = Session("watch")
         h.tracker.workoutStarted(1L)
+
+        h.tracker.handedOff(watch) // before its first message
+        assertTrue(h.tracker.isRetained(watch))
         h.tracker.receive(watch, h.started(1L))
         h.tracker.workoutEnded(1L)
+        assertTrue(h.tracker.isRetained(watch), "kept until the session itself ends")
 
-        assertTrue(h.tracker.recordedByWatch(1L))
+        h.tracker.detach(watch)
+        assertFalse(h.tracker.isRetained(watch))
     }
 
     @Test
-    fun withoutAWatchRecordingPhoenixSavesItsOwnWorkoutWithoutWaiting() = runTest {
+    fun aStaleSessionStaysRetainedUntilTheEndItWasSentTakesEffect() = runTest {
         val h = harness()
-        h.tracker.workoutStarted(1L) // watch app missing, permission denied, or out of range
-        h.tracker.workoutEnded(1L)
+        val stale = Session("stale")
+        h.tracker.workoutStarted(2L)
 
-        assertFalse(h.tracker.recordedByWatch(1L))
-        assertFalse(h.tracker.recordedByWatch(2L))
+        h.tracker.handedOff(stale)
+        h.tracker.receive(stale, h.started(1L))
+
+        assertEquals(listOf("stale" to 1L), h.ends())
+        assertTrue(h.tracker.isRetained(stale))
     }
 
     @Test
-    fun ownershipFollowsTheWorkoutIdNotTheSession() = runTest {
+    fun retentionIsBoundedButNeverDropsTheCurrentMirror() = runTest {
         val h = harness()
-        val first = Session("first")
+        val current = Session("current")
         h.tracker.workoutStarted(1L)
-        h.tracker.receive(first, h.started(1L))
-        h.tracker.workoutEnded(1L)
-        h.tracker.workoutStarted(2L) // the watch never starts for this one
+        h.tracker.receive(current, h.started(1L))
 
-        assertTrue(h.tracker.recordedByWatch(1L))
-        assertFalse(h.tracker.recordedByWatch(2L))
+        val others = (1..20).map { Session("other$it") }
+        others.forEach(h.tracker::handedOff)
+
+        assertTrue(h.tracker.isRetained(current))
+        assertTrue(h.tracker.isRetained(others.last()))
+        assertFalse(h.tracker.isRetained(others.first()))
     }
 
     // ---- Heart rate ----

@@ -1546,6 +1546,7 @@ class RoutineFlowManager(
     }
 
     fun clearLoadedRoutine() {
+        coordinator.phoenixWorkout.end()
         lifecycleDelegate.beginRoutineAbandonmentRuntimeCleanup()
         clearCycleContext()
         lifecycleDelegate.mutateConfigurationInputs {

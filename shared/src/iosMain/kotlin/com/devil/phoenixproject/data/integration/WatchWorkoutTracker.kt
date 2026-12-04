@@ -13,7 +13,8 @@ internal const val WATCH_HR_MAX_AGE_MS = 10_000L
 /** The live watch BPM is cleared when no fresh sample arrives for this long. */
 internal const val WATCH_HR_EXPIRY_MS = 15_000L
 
-private const val MAX_RECORDED_WORKOUTS = 20
+/** Mirrored sessions kept alive at once; a session leaves when it ends, fails or disconnects. */
+private const val MAX_RETAINED_SESSIONS = 8
 
 /**
  * One JSON message on the mirrored session. Every message names the Phoenix [workoutId] it belongs to.
@@ -31,6 +32,7 @@ internal data class WatchWorkoutMessage(
 
 /**
  * Pairs each Phoenix workout with the watch workout launched for it, by workout id.
+ * Apple Health is not its concern: Phoenix and the watch each save their own workout.
  * Not thread-safe: callers confine it to one thread.
  */
 internal class WatchWorkoutTracker<S : Any>(
@@ -44,7 +46,8 @@ internal class WatchWorkoutTracker<S : Any>(
     private var currentId: Long? = null
     private var currentStartMs = 0L
     private var mirror: S? = null
-    private val recordedByWatch = ArrayDeque<Long>()
+    /** Every mirrored session handed to the phone, held from handoff until it ends or disconnects. */
+    private val retained = ArrayDeque<S>()
     private var heartRateExpiry: Job? = null
 
     fun workoutStarted(workoutId: Long) {
@@ -63,16 +66,18 @@ internal class WatchWorkoutTracker<S : Any>(
         clearHeartRate()
     }
 
+    /** HealthKit handed over a mirrored session. It is retained at once; its messages say which workout it is. */
+    fun handedOff(session: S) {
+        retain(session)
+    }
+
     /** A message from a mirrored watch session, new or reconnected. Its id decides where it belongs. */
     fun receive(session: S, message: WatchWorkoutMessage) {
+        retain(session)
         val workoutId = message.workoutId ?: return
-        if (workoutId !in recordedByWatch) {
-            recordedByWatch.addLast(workoutId)
-            if (recordedByWatch.size > MAX_RECORDED_WORKOUTS) recordedByWatch.removeFirst()
-        }
         if (workoutId != currentId) {
             // A workout Phoenix already ended (its end was lost, or it reconnected): end it again.
-            if (mirror === session) detach(session)
+            if (mirror === session) dropMirror()
             send(session, endMessage(workoutId))
             return
         }
@@ -80,14 +85,28 @@ internal class WatchWorkoutTracker<S : Any>(
         forwardHeartRate(message)
     }
 
+    /** The session ended, failed or disconnected: release it, and stop using it as the mirror. */
     fun detach(session: S) {
-        if (mirror !== session) return
+        retained.removeAll { it === session }
+        if (mirror === session) dropMirror()
+    }
+
+    private fun dropMirror() {
         mirror = null
         clearHeartRate()
     }
 
-    /** True when the watch recorded [workoutId], so it saves that workout to Apple Health and Phoenix must not. */
-    fun recordedByWatch(workoutId: Long): Boolean = workoutId in recordedByWatch
+    /** True while [session] is held. */
+    fun isRetained(session: S): Boolean = retained.any { it === session }
+
+    private fun retain(session: S) {
+        if (isRetained(session)) return
+        retained.addLast(session)
+        if (retained.size > MAX_RETAINED_SESSIONS) {
+            val oldest = retained.first { it !== mirror }
+            retained.removeAll { it === oldest }
+        }
+    }
 
     private fun endMessage(workoutId: Long) = WatchWorkoutMessage(workoutId = workoutId, end = true)
 

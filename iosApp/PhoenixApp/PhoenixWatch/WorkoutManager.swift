@@ -14,6 +14,16 @@ struct WatchWorkoutMessage: Codable {
     var end: Bool?
 }
 
+/// Phoenix workout ids are epoch milliseconds (about 1.7e12 today). A smaller lap length is a real lap
+/// length, not an id, so it is rejected.
+let minimumPhoenixWorkoutId: Double = 1_000_000_000_000
+
+/// The Phoenix workout id Phoenix put in the launch configuration's `lapLength`, or nil.
+func phoenixWorkoutId(fromLapLength lapLength: HKQuantity?) -> Int64? {
+    guard let meters = lapLength?.doubleValue(for: .meter()), meters >= minimumPhoenixWorkoutId else { return nil }
+    return Int64(exactly: meters.rounded())
+}
+
 @MainActor
 final class WorkoutManager: NSObject, ObservableObject {
     static let shared = WorkoutManager()
@@ -22,6 +32,9 @@ final class WorkoutManager: NSObject, ObservableObject {
     static let maximumDuration: TimeInterval = 3 * 60 * 60
 
     private static let workoutIdKey = "PhoenixWorkoutId"
+
+    /// Waits between attempts to mirror to the iPhone: four attempts over about 30 s.
+    private static let mirroringRetryDelays: [Int] = [3, 7, 20]
 
     @Published private(set) var heartRate: Double?
     @Published private(set) var startDate: Date?
@@ -59,7 +72,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// Phoenix launches the watch app once per workout, with that workout's id in `lapLength`.
     /// A launch for another workout while one runs ends the current one, then starts the new one.
     func start(_ configuration: HKWorkoutConfiguration) async {
-        guard let id = configuration.lapLength.flatMap({ Int64(exactly: $0.doubleValue(for: .meter()).rounded()) }) else {
+        guard let id = phoenixWorkoutId(fromLapLength: configuration.lapLength) else {
             logger.error("Launched without a Phoenix workout id; not starting")
             return
         }
@@ -121,13 +134,14 @@ final class WorkoutManager: NSObject, ObservableObject {
         builder.delegate = self
         self.session = session
         self.builder = builder
-        do {
-            try await session.startMirroringToCompanionDevice()
-        } catch {
-            logger.error("Mirroring to iPhone failed: \(error.localizedDescription)")
-        }
+        let mirrored = await mirrorToPhone(session, while: { !self.stopRequested && self.session === session })
         // Collection has not begun, so nothing would be saved: discard.
         if stopRequested { return await abandonStart() }
+        if !mirrored {
+            // Without mirroring Phoenix can never end this workout, and nothing was lifted under it yet.
+            logger.error("Could not mirror to iPhone; not recording Phoenix workout \(id)")
+            return await abandonStart()
+        }
 
         let startDate = Date()
         session.startActivity(with: startDate)
@@ -150,8 +164,9 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     private func adopt(recovered session: HKWorkoutSession) async {
         guard !isStarting, self.session == nil else {
-            logger.error("Recovered a workout while another is active; discarding it")
-            session.end()
+            // A newer Phoenix workout is starting or running. The recovered one recorded real data: save it.
+            logger.info("Recovered a workout while another is active; saving it")
+            await save(detached: session)
             return
         }
         let builder = session.associatedWorkoutBuilder()
@@ -165,9 +180,52 @@ final class WorkoutManager: NSObject, ObservableObject {
         workoutId = (UserDefaults.standard.object(forKey: Self.workoutIdKey) as? NSNumber)?.int64Value
         becomeRunning(session, startedAt: builder.startDate ?? session.startDate ?? .now)
         logger.info("Recovered workout session")
-        try? await session.startMirroringToCompanionDevice()
+        if session.state == .stopped {
+            // It crashed while ending: finish saving it now, because no further state change will come.
+            return await finish(session, at: .now)
+        }
+        // If mirroring cannot resume, the workout keeps recording: it holds data from before the crash, and
+        // the End button, the next Phoenix launch, or the 3 h cap still end and save it.
+        guard await mirrorToPhone(session, while: { self.session === session && !self.isEnding }) else { return }
         // Tells Phoenix which workout this is; it ends the workout if it already finished it.
         await send(WatchWorkoutMessage(workoutId: workoutId, started: true), over: session)
+    }
+
+    /// Mirrors [session] to the iPhone, retrying for about 30 s while `shouldContinue` holds.
+    private func mirrorToPhone(_ session: HKWorkoutSession, while shouldContinue: () -> Bool) async -> Bool {
+        var attempt = 0
+        while true {
+            do {
+                try await session.startMirroringToCompanionDevice()
+                return true
+            } catch {
+                logger.error("Mirroring to iPhone failed (attempt \(attempt + 1)): \(error.localizedDescription)")
+            }
+            guard attempt < Self.mirroringRetryDelays.count else { return false }
+            // Wait in short steps so a stop request is honoured promptly.
+            for _ in 0..<(Self.mirroringRetryDelays[attempt] * 4) {
+                guard shouldContinue() else { return false }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard shouldContinue() else { return false }
+            attempt += 1
+        }
+    }
+
+    /// Ends and saves a recovered workout that is not the current one. It is never discarded.
+    private func save(detached session: HKWorkoutSession) async {
+        let builder = session.associatedWorkoutBuilder()
+        let date = Date()
+        if session.state == .running || session.state == .paused { session.stopActivity(with: date) }
+        var saved = false
+        do {
+            try await builder.endCollection(at: date)
+            saved = try await builder.finishWorkout() != nil
+        } catch {
+            logger.error("Recovered workout save failed: \(error.localizedDescription)")
+        }
+        logger.info("Recovered workout saved: \(saved)")
+        session.end()
     }
 
     private func becomeRunning(_ session: HKWorkoutSession, startedAt start: Date) {

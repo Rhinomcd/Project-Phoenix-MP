@@ -775,6 +775,13 @@ class MainViewModel(
     /** Ends a running Just Lift workout; the user navigated away from Just Lift. */
     internal fun onLeftJustLift() = workoutSessionManager.coordinator.phoenixWorkout.endJustLift()
 
+    /**
+     * The user is back on a main tab. Unless a set or Set Ready is still in progress, the Phoenix
+     * workout is over even if no completion or End Workout ended it (for example backing out of a
+     * single exercise's Set Ready).
+     */
+    internal fun onReturnedToMainTabs() = workoutSessionManager.coordinator.endPhoenixWorkoutOutsideSession()
+
     /** Live, synchronous read of [isInWorkoutSession] for the profile-switch guard. */
     fun isInWorkoutSessionNow(): Boolean = workoutSessionManager.coordinator.isInWorkoutSessionNow()
     val currentMetric: StateFlow<WorkoutMetric?> get() = workoutSessionManager.coordinator.currentMetric

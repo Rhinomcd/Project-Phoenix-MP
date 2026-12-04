@@ -97,7 +97,13 @@ final class WorkoutManager: NSObject, ObservableObject {
         guard let session, !isEnding else { return }
         isEnding = true
         logger.info("Ending workout session")
-        session.stopActivity(with: .now)
+        if session.state == .running || session.state == .paused {
+            session.stopActivity(with: .now)
+        } else {
+            // stopActivity only leaves running or paused (for example, the session failed while starting),
+            // so no .stopped callback would follow: finish now, or isEnding would never clear.
+            Task { await finish(session, at: .now) }
+        }
     }
 
     /// watchOS relaunched the app during a workout (for example after a crash). Recover it so it still saves.

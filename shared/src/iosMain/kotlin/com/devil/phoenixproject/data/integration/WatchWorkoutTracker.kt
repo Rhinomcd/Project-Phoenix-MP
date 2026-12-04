@@ -48,8 +48,11 @@ internal class WatchWorkoutTracker<S : Any>(
     private var mirror: S? = null
     /** Every mirrored session handed to the phone, held from handoff until it ends or disconnects. */
     private val retained = ArrayDeque<S>()
-    /** Workouts Phoenix ended while no mirror carried the end; each new handoff is told to end them. */
-    private val unmirroredEnds = ArrayDeque<Long>()
+    /**
+     * Recently ended workouts; each new handoff or reconnect is told to end them, because [send] cannot
+     * report a failure and the watch may have missed the end. The watch ignores an end for another workout.
+     */
+    private val endedWorkouts = ArrayDeque<Long>()
     private var heartRateExpiry: Job? = null
 
     fun workoutStarted(workoutId: Long) {
@@ -63,23 +66,22 @@ internal class WatchWorkoutTracker<S : Any>(
     fun workoutEnded(workoutId: Long) {
         if (workoutId != currentId) return
         currentId = null
-        mirror?.let { send(it, endMessage(workoutId)) } ?: run {
-            // No mirror carried the end (the watch was out of reach or had not reported yet): the next
-            // handoff or reconnect is told at once. The watch ignores an end for another workout.
-            unmirroredEnds.addLast(workoutId)
-            if (unmirroredEnds.size > MAX_RETAINED_SESSIONS) unmirroredEnds.removeFirst()
-        }
+        mirror?.let { send(it, endMessage(workoutId)) }
+        // Queued even when sent: the send may fail, or there was no mirror (watch out of reach or not
+        // reported yet). The next handoff or reconnect is told at once.
+        endedWorkouts.addLast(workoutId)
+        if (endedWorkouts.size > MAX_RETAINED_SESSIONS) endedWorkouts.removeFirst()
         mirror = null
         clearHeartRate()
     }
 
     /**
      * HealthKit handed over a mirrored session, new or reconnected. It is retained at once; its messages
-     * say which workout it is. It is told at once to end any workout Phoenix ended while unmirrored.
+     * say which workout it is. It is told at once to end every recently ended workout.
      */
     fun handedOff(session: S) {
         retain(session)
-        unmirroredEnds.forEach { send(session, endMessage(it)) }
+        endedWorkouts.forEach { send(session, endMessage(it)) }
     }
 
     /** A message from a mirrored watch session, new or reconnected. Its id decides where it belongs. */

@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.data.ble
 
+import com.devil.phoenixproject.domain.model.HrMeasurement
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -54,5 +55,25 @@ class HrmExternalHeartRateTest {
 
         assertFalse(manager.isExternalHeartRateActive.value)
         assertNull(manager.hrMeasurement.value)
+    }
+
+    @Test
+    fun `a stale strap packet does not end a cooldown fed by external heart rate`() {
+        var now = 100_000L
+        val manager = HrmBleManager(timeSource = { now })
+        // A strap delivered a packet, then disconnected; the watch takes over.
+        manager.processRrIntervals(HrMeasurement(hr = 150, contactDetected = true, rrIntervalsMs = emptyList()))
+        now += 5_000L
+        manager.startSessionRecording("watch-cooldown", "WORKING_SET")
+        manager.onExternalHeartRate(150)
+        manager.endSessionRecording("watch-cooldown")
+        assertTrue(manager.isCooldownActive.value)
+
+        now += 1_000L
+        manager.onExternalHeartRate(140)
+        manager.checkPacketAbsenceTimeout(now)
+
+        assertTrue(manager.isCooldownActive.value)
+        assertEquals(140, manager.hrMeasurement.value?.hr)
     }
 }

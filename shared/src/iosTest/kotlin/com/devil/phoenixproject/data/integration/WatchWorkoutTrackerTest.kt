@@ -189,13 +189,43 @@ class WatchWorkoutTrackerTest {
         h.tracker.handedOff(reconnected) // before it sends anything
         assertEquals(listOf("reconnected" to 1L), h.ends())
 
-        // A later workout ended with its mirror is not resent to the next handoff.
+        // A later workout ended with its mirror is also resent to the next handoff: that send may have failed.
         val next = Session("next")
         h.tracker.workoutStarted(2L)
         h.tracker.receive(next, h.started(2L))
         h.tracker.workoutEnded(2L)
         h.tracker.handedOff(Session("later"))
-        assertEquals(listOf("reconnected" to 1L, "next" to 2L, "later" to 1L), h.ends())
+        assertEquals(listOf("reconnected" to 1L, "next" to 2L, "later" to 1L, "later" to 2L), h.ends())
+    }
+
+    @Test
+    fun anEndSentToTheMirrorIsReplayedWhenItReconnects() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        val reconnected = Session("reconnected")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+
+        h.tracker.workoutEnded(1L) // sent at once, but the send fails
+        h.tracker.detach(watch)
+        h.tracker.handedOff(reconnected) // before it sends anything
+
+        assertEquals(listOf("watch" to 1L, "reconnected" to 1L), h.ends())
+    }
+
+    @Test
+    fun replayedEndsAreBounded() = runTest {
+        val h = harness()
+        (1L..20L).forEach {
+            h.tracker.workoutStarted(it)
+            h.tracker.receive(Session("w$it"), h.started(it))
+            h.tracker.workoutEnded(it)
+        }
+        h.sent.clear()
+
+        h.tracker.handedOff(Session("later"))
+
+        assertEquals((13L..20L).map { "later" to it }, h.ends())
     }
 
     @Test

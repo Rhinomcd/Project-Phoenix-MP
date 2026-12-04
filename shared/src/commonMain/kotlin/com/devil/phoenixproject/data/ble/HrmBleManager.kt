@@ -2027,7 +2027,10 @@ class HrmBleManager(
             _hrMeasurement.value = null
             cancelCooldown()
         }
-        if (lastValidPacketTimestampMs > 0L && (currentTimestampMs - lastValidPacketTimestampMs) > 3000L) {
+        // With no strap connected, a watch's heart rate is the live source and the strap's last packet time
+        // is stale, so it must not end telemetry or a recovery cooldown; the check above covers the watch.
+        val strapIsSource = _isConnected.value || !_isExternalHeartRateActive.value
+        if (strapIsSource && lastValidPacketTimestampMs > 0L && (currentTimestampMs - lastValidPacketTimestampMs) > 3000L) {
             if (_hrMeasurement.value != null || _latestEcg.value != null || _latestAcc.value != null || _torsoPitchDeg.value != null) {
                 log.w { "HRM packet absence timeout (>3s). Clearing telemetry streams." }
                 logRepo.warning(

@@ -2,6 +2,7 @@ package com.devil.phoenixproject.presentation.manager
 
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.testutil.DWSMTestHarness
+import com.devil.phoenixproject.testutil.WorkoutStateFixtures.createTestRoutine
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures.setReadyDWSM
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -188,6 +189,35 @@ class PhoenixWorkoutLifecycleTest {
         coordinator._workoutState.value = WorkoutState.Idle
         coordinator.endPhoenixWorkoutOutsideSession()
         val started = assertIs<PhoenixWorkoutEvent.Started>(events.first())
+        assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
+        harness.cleanup()
+    }
+
+    @Test
+    fun backingOutOfARoutinesSetReadyKeepsItsWorkoutUntilTheRunIsDiscarded() = runTest {
+        val harness = setReadyDWSM()
+        val coordinator = harness.dwsm.coordinator
+        val events = record(coordinator.phoenixWorkout)
+        harness.fakeBleRepo.simulateConnect("Vee_Test")
+        harness.dwsm.startWorkout(skipCountdown = true)
+        advanceUntilIdle()
+        val started = assertIs<PhoenixWorkoutEvent.Started>(events.single())
+
+        // Between sets, Back from Set Ready goes to Overview and pops to a main tab; Resume is still offered.
+        coordinator._workoutState.value = WorkoutState.Idle
+        harness.dwsm.returnToOverview()
+        coordinator.endPhoenixWorkoutOutsideSession()
+        assertEquals(listOf(started), events, "a resumable routine keeps its workout: $events")
+
+        // Resuming and running the next set continues the same workout.
+        harness.dwsm.enterSetReady(0, 1)
+        harness.dwsm.startWorkout(skipCountdown = true)
+        advanceUntilIdle()
+        assertEquals(listOf(started), events, "the resumed set must not start a second workout: $events")
+
+        // Starting the routine afresh (Restart) discards the run and ends its workout.
+        coordinator._workoutState.value = WorkoutState.Idle
+        harness.dwsm.loadRoutine(createTestRoutine())
         assertEquals(listOf(started, PhoenixWorkoutEvent.Ended(started.workoutId)), events)
         harness.cleanup()
     }

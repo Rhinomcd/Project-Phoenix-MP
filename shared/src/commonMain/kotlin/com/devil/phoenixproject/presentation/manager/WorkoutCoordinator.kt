@@ -311,9 +311,14 @@ class WorkoutCoordinator(
     /** Explicit start/end of each Phoenix workout, with its id (the Apple Watch workout follows it). */
     internal val phoenixWorkout = PhoenixWorkoutLifecycle()
 
-    /** Ends the Phoenix workout unless a set or Set Ready is in progress (the user left the workout screens). */
+    /**
+     * Ends the Phoenix workout unless a set or Set Ready is in progress, or a routine is still loaded
+     * (the user left the workout screens). A loaded routine stays resumable from Home, Training
+     * Cycles and Daily Routines, so its workout ends only when the routine is discarded or completed.
+     */
     internal fun endPhoenixWorkoutOutsideSession() {
-        if (!isInWorkoutSessionNow()) phoenixWorkout.end()
+        if (isInWorkoutSessionNow() || !isSingleExerciseMode(this)) return
+        phoenixWorkout.end()
     }
 
     /**

@@ -54,6 +54,8 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// The next Phoenix workout, launched while the current one was still running.
     private var pendingWorkoutId: Int64?
     private var durationCap: Task<Void, Never>?
+    /// Recovered sessions being saved while another workout runs, each waiting for its stop to take effect.
+    private var stopWaiters: [ObjectIdentifier: CheckedContinuation<Date, Never>] = [:]
 
     nonisolated private static let heartRateType = HKQuantityType(.heartRate)
     nonisolated private static let activeEnergyType = HKQuantityType(.activeEnergyBurned)
@@ -215,8 +217,16 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// Ends and saves a recovered workout that is not the current one. It is never discarded.
     private func save(detached session: HKWorkoutSession) async {
         let builder = session.associatedWorkoutBuilder()
-        let date = Date()
-        if session.state == .running || session.state == .paused { session.stopActivity(with: date) }
+        let stopAt = Date()
+        var date = stopAt
+        if session.state == .running || session.state == .paused {
+            // Apple's sequence: stop the activity, wait for .stopped, then end collection, finish, end the session.
+            session.delegate = self
+            date = await withCheckedContinuation { continuation in
+                stopWaiters[ObjectIdentifier(session)] = continuation
+                session.stopActivity(with: stopAt)
+            }
+        }
         var saved = false
         do {
             try await builder.endCollection(at: date)
@@ -290,6 +300,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
 
     private func failed(_ session: HKWorkoutSession) async {
+        if let waiter = stopWaiters.removeValue(forKey: ObjectIdentifier(session)) { return waiter.resume(returning: .now) }
         guard session === self.session else { return }
         if isStarting {
             stopRequested = true
@@ -331,9 +342,13 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
         from fromState: HKWorkoutSessionState,
         date: Date
     ) {
-        guard toState == .stopped else { return }
+        guard toState == .stopped || toState == .ended else { return }
         Task { @MainActor in
-            await finish(workoutSession, at: date)
+            if let waiter = stopWaiters.removeValue(forKey: ObjectIdentifier(workoutSession)) {
+                waiter.resume(returning: date)
+            } else if toState == .stopped {
+                await finish(workoutSession, at: date)
+            }
         }
     }
 

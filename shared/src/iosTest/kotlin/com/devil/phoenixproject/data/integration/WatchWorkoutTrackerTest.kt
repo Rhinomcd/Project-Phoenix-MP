@@ -176,6 +176,29 @@ class WatchWorkoutTrackerTest {
     }
 
     @Test
+    fun aWorkoutEndedWhileUnmirroredIsEndedAtOnceOnHandoffOrReconnect() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        val reconnected = Session("reconnected")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+        h.tracker.detach(watch) // out of reach: no mirror when Phoenix ends
+        h.tracker.workoutEnded(1L)
+        assertTrue(h.sent.isEmpty())
+
+        h.tracker.handedOff(reconnected) // before it sends anything
+        assertEquals(listOf("reconnected" to 1L), h.ends())
+
+        // A later workout ended with its mirror is not resent to the next handoff.
+        val next = Session("next")
+        h.tracker.workoutStarted(2L)
+        h.tracker.receive(next, h.started(2L))
+        h.tracker.workoutEnded(2L)
+        h.tracker.handedOff(Session("later"))
+        assertEquals(listOf("reconnected" to 1L, "next" to 2L, "later" to 1L), h.ends())
+    }
+
+    @Test
     fun messagesWithoutAWorkoutIdAreIgnored() = runTest {
         val h = harness()
         val watch = Session("watch")

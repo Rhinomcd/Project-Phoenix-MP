@@ -10247,6 +10247,8 @@ class ActiveSessionEngine(
     }
 
     internal fun beginRoutineAbandonmentRuntimeCleanup() {
+        // Loading, restarting or leaving a routine discards the previous run, so its workout ends.
+        coordinator.phoenixWorkout.end()
         pendingRestRackSelections.clear()
         beginTrackedRuntimeCleanup(RuntimeCleanupReason.EXPLICIT_RESTART)
     }

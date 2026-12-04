@@ -298,7 +298,8 @@ fun EnhancedMainScreen(
     // it is armed for handle-based auto-start before workoutState becomes Active.
     val isInWorkoutSession by viewModel.isInWorkoutSession.collectAsState(initial = false)
     // Just Lift has no completion: its workout ends when the user leaves Just Lift other than for a set.
-    // Any workout still running when the user is back on a main tab ended without an explicit end.
+    // Any workout still running when the user is back on a main tab ended without an explicit end,
+    // unless its routine is still loaded and so still resumable.
     LaunchedEffect(currentRoute) {
         if (currentRoute != NavigationRoutes.JustLift.route && currentRoute != NavigationRoutes.ActiveWorkout.route) {
             viewModel.onLeftJustLift()

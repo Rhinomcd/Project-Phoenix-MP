@@ -776,9 +776,9 @@ class MainViewModel(
     internal fun onLeftJustLift() = workoutSessionManager.coordinator.phoenixWorkout.endJustLift()
 
     /**
-     * The user is back on a main tab. Unless a set or Set Ready is still in progress, the Phoenix
-     * workout is over even if no completion or End Workout ended it (for example backing out of a
-     * single exercise's Set Ready).
+     * The user is back on a main tab. Unless a set or Set Ready is still in progress or a routine is
+     * still loaded (and so resumable), the Phoenix workout is over even if no completion or End
+     * Workout ended it (for example backing out of a single exercise's Set Ready).
      */
     internal fun onReturnedToMainTabs() = workoutSessionManager.coordinator.endPhoenixWorkoutOutsideSession()
 

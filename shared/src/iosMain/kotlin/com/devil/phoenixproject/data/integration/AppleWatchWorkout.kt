@@ -2,6 +2,10 @@ package com.devil.phoenixproject.data.integration
 
 import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.data.ble.HrmBleManager
+import com.devil.phoenixproject.data.repository.ConnectionLogRepository
+import com.devil.phoenixproject.data.repository.LogEventType
+import com.devil.phoenixproject.presentation.components.WatchLink
+import com.devil.phoenixproject.presentation.components.WatchLinkState
 import com.devil.phoenixproject.presentation.manager.PhoenixWorkoutEvent
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -9,6 +13,7 @@ import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.cValue
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -24,6 +29,7 @@ import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
 import platform.Foundation.timeIntervalSince1970
 import platform.HealthKit.HKHealthStore
+import platform.HealthKit.HKObjectType
 import platform.HealthKit.HKQuantity
 import platform.HealthKit.HKUnit
 import platform.HealthKit.HKWorkoutActivityTypeTraditionalStrengthTraining
@@ -39,7 +45,7 @@ import platform.HealthKit.workoutSessionMirroringStartHandler
 import platform.darwin.NSObject
 
 /** Runs an Apple Watch strength workout alongside each Phoenix workout, on the main thread. */
-internal object AppleWatchWorkout {
+internal object AppleWatchWorkout : WatchLink {
     private val log = Logger.withTag("AppleWatchWorkout")
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = MainScope()
@@ -47,26 +53,51 @@ internal object AppleWatchWorkout {
     private val delegate by lazy { MirroredSessionDelegate() }
     private var following = false
     private var hrmBleManager: HrmBleManager? = null
+    private var beginWorkout: (() -> Unit)? = null
 
     private val tracker = WatchWorkoutTracker<HKWorkoutSession>(
         scope = scope,
         now = { (NSDate().timeIntervalSince1970 * 1000).toLong() },
         launch = ::launch,
         send = ::send,
-        onHeartRate = { bpm -> hrmBleManager?.onExternalHeartRate(bpm) },
+        onHeartRate = { bpm -> hrmBleManager?.onExternalHeartRate(bpm) ?: false },
         onHeartRateEnded = { hrmBleManager?.clearExternalHeartRate() },
+        log = ::record,
     )
 
+    /** Each step goes to Settings → Connection Logs as well as the system log. */
+    private fun record(level: WatchLogLevel, message: String) {
+        val logs = ConnectionLogRepository.instance
+        when (level) {
+            WatchLogLevel.INFO -> {
+                log.i { message }
+                logs.info(LogEventType.APPLE_WATCH, message, tag = "AppleWatch")
+            }
+            WatchLogLevel.WARNING -> {
+                log.w { message }
+                logs.warning(LogEventType.APPLE_WATCH, message, tag = "AppleWatch")
+            }
+        }
+    }
+
     @OptIn(ExperimentalForeignApi::class)
-    private val supported: Boolean by lazy {
+    val supported: Boolean by lazy {
         HKHealthStore.isHealthDataAvailable() &&
             NSProcessInfo.processInfo.isOperatingSystemAtLeastVersion(
                 cValue<NSOperatingSystemVersion> { majorVersion = 17 },
             )
     }
 
+    private fun recordUnsupported() {
+        record(
+            WatchLogLevel.WARNING,
+            if (!HKHealthStore.isHealthDataAvailable()) "Apple Watch workouts unavailable: HealthKit is not available"
+            else "Apple Watch workouts unavailable: iOS 17 or later is required",
+        )
+    }
+
     fun installMirroringHandler() {
-        if (!supported) return
+        if (!supported) return recordUnsupported()
         healthStore.workoutSessionMirroringStartHandler = { session ->
             if (session != null) {
                 session.delegate = delegate
@@ -77,19 +108,34 @@ internal object AppleWatchWorkout {
         }
     }
 
-    fun follow(events: Flow<PhoenixWorkoutEvent>, hrmBleManager: HrmBleManager?) {
-        if (!supported || following) return
+    override val state: StateFlow<WatchLinkState> get() = tracker.state
+
+    override fun connect() {
+        scope.launch {
+            record(WatchLogLevel.INFO, "Connect watch tapped")
+            if (tracker.relaunch()) return@launch
+            val begin = beginWorkout ?: return@launch record(WatchLogLevel.WARNING, "Connect watch: Phoenix is not ready yet")
+            record(WatchLogLevel.INFO, "Connect watch: no Phoenix workout running; starting one")
+            begin()
+        }
+    }
+
+    /** [beginWorkout] starts a Phoenix workout for Connect watch when none is running. */
+    fun follow(events: Flow<PhoenixWorkoutEvent>, hrmBleManager: HrmBleManager?, beginWorkout: () -> Unit) {
+        if (following) return
         following = true
+        if (!supported) return recordUnsupported()
         this.hrmBleManager = hrmBleManager
+        this.beginWorkout = beginWorkout
         scope.launch {
             events.collect { event ->
-                when (event) {
-                    is PhoenixWorkoutEvent.Started -> tracker.workoutStarted(event.workoutId)
-                    is PhoenixWorkoutEvent.Ended -> {
-                        log.i { "Phoenix workout ended; ending Apple Watch workout" }
-                        tracker.workoutEnded(event.workoutId)
+                // One failing event must not stop the collector, or every later workout would be ignored.
+                runCatching {
+                    when (event) {
+                        is PhoenixWorkoutEvent.Started -> tracker.workoutStarted(event.workoutId)
+                        is PhoenixWorkoutEvent.Ended -> tracker.workoutEnded(event.workoutId)
                     }
-                }
+                }.onFailure { record(WatchLogLevel.WARNING, "Apple Watch event $event failed: $it") }
             }
         }
     }
@@ -102,11 +148,21 @@ internal object AppleWatchWorkout {
             // session without it, so it never reaches Apple Health.
             lapLength = HKQuantity.quantityWithUnit(HKUnit.meterUnit(), doubleValue = workoutId.toDouble())
         }
-        healthStore.startWatchAppWithWorkoutConfiguration(configuration) { success, error ->
-            if (success) {
-                log.i { "Apple Watch workout requested" }
-            } else {
-                log.i { "Apple Watch workout not started: ${error?.localizedDescription}" }
+        // Apple's mirroring flow authorizes workout sharing on the iPhone before launching the watch app.
+        healthStore.requestAuthorizationToShareTypes(setOf(HKObjectType.workoutType()), readTypes = null) { authorized, authError ->
+            if (!authorized) {
+                record(WatchLogLevel.WARNING, "iPhone HealthKit authorization request failed: ${authError?.localizedDescription}")
+            }
+            healthStore.startWatchAppWithWorkoutConfiguration(configuration) { success, error ->
+                if (success) {
+                    record(WatchLogLevel.INFO, "startWatchApp succeeded for workout $workoutId")
+                } else {
+                    val reason = error?.localizedDescription ?: "unknown error"
+                    scope.launch {
+                        record(WatchLogLevel.WARNING, "startWatchApp failed for workout $workoutId: $reason")
+                        tracker.launchFailed(workoutId, reason)
+                    }
+                }
             }
         }
     }
@@ -115,7 +171,9 @@ internal object AppleWatchWorkout {
     private fun send(session: HKWorkoutSession, message: WatchWorkoutMessage) {
         val data = NSString.create(string = json.encodeToString(message)).dataUsingEncoding(NSUTF8StringEncoding) ?: return
         session.sendDataToRemoteWorkoutSession(data) { success, error ->
-            if (!success) log.w { "Apple Watch message not delivered: ${error?.localizedDescription}" }
+            if (!success) {
+                scope.launch { record(WatchLogLevel.WARNING, "Message to Apple Watch not delivered ($message): ${error?.localizedDescription}") }
+            }
         }
     }
 
@@ -132,23 +190,27 @@ internal object AppleWatchWorkout {
             fromState: HKWorkoutSessionState,
             date: NSDate,
         ) {
-            if (didChangeToState == HKWorkoutSessionStateEnded) scope.launch { tracker.detach(workoutSession) }
+            if (didChangeToState == HKWorkoutSessionStateEnded) scope.launch { tracker.detach(workoutSession, "ended") }
         }
 
         @ObjCSignatureOverride
         override fun workoutSession(workoutSession: HKWorkoutSession, didFailWithError: NSError) {
-            log.w { "Apple Watch workout failed: ${didFailWithError.localizedDescription}" }
-            scope.launch { tracker.detach(workoutSession) }
+            val reason = "failed: ${didFailWithError.localizedDescription}"
+            scope.launch { tracker.detach(workoutSession, reason) }
         }
 
         @ObjCSignatureOverride
         override fun workoutSession(workoutSession: HKWorkoutSession, didDisconnectFromRemoteDeviceWithError: NSError?) {
-            log.w { "Apple Watch disconnected: ${didDisconnectFromRemoteDeviceWithError?.localizedDescription}" }
-            scope.launch { tracker.detach(workoutSession) }
+            val reason = "disconnected: ${didDisconnectFromRemoteDeviceWithError?.localizedDescription}"
+            scope.launch { tracker.detach(workoutSession, reason) }
         }
 
         override fun workoutSession(workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession: List<*>) {
-            val messages = didReceiveDataFromRemoteWorkoutSession.mapNotNull { (it as? NSData)?.let(::decode) }
+            val messages = didReceiveDataFromRemoteWorkoutSession.mapNotNull { data ->
+                (data as? NSData)?.let(::decode).also {
+                    if (it == null) scope.launch { record(WatchLogLevel.WARNING, "Undecodable message from the Apple Watch") }
+                }
+            }
             scope.launch { messages.forEach { tracker.receive(workoutSession, it) } }
         }
     }

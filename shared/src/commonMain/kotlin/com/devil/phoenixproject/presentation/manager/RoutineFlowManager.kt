@@ -9,6 +9,7 @@ import com.devil.phoenixproject.data.repository.WorkoutRepository
 import com.devil.phoenixproject.domain.model.AppliedRoutineModifier
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
+import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RackItem
 import com.devil.phoenixproject.domain.model.RackItemBehavior
@@ -26,6 +27,8 @@ import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.devil.phoenixproject.domain.model.generateUUID
+import com.devil.phoenixproject.domain.model.prescribedExercise
+import com.devil.phoenixproject.domain.model.swappedTo
 import com.devil.phoenixproject.domain.usecase.ApplyEquipmentRackLoadUseCase
 import com.devil.phoenixproject.domain.usecase.ApplyRoutineModifierUseCase
 import com.devil.phoenixproject.domain.usecase.ResolveRoutineWeightsUseCase
@@ -642,6 +645,76 @@ class RoutineFlowManager(
                 "for this session only; saved routine untouched"
         }
         return true
+    }
+
+    /**
+     * Swap routine exercise [exerciseIndex] to [replacement] for the rest of this workout, or
+     * back to the prescribed exercise when [replacement] is null (or is the prescribed one).
+     *
+     * Session only: the loaded routine changes, the saved template never does (repository
+     * writes store [RoutineExercise.asPrescribed]). Every set setting — reps, load, mode, Echo
+     * level, rest, warm-ups — stays as configured; only the exercise changes, so its remaining
+     * sets run, record and export as the exercise actually performed.
+     *
+     * Refused while a set is starting or running (the swap must land before the set starts)
+     * and for an exercise already finished. Returns true when the routine changed or already
+     * ran [replacement].
+     */
+    fun swapExercise(exerciseIndex: Int, replacement: Exercise?): Boolean {
+        val routine = coordinator._loadedRoutine.value ?: return false
+        val target = routine.exercises.getOrNull(exerciseIndex) ?: return false
+        when (coordinator._workoutState.value) {
+            is WorkoutState.Idle, is WorkoutState.Resting, is WorkoutState.SetSummary -> Unit
+            else -> {
+                Logger.d { "SWAP: refused - workoutState is ${coordinator._workoutState.value}" }
+                return false
+            }
+        }
+        if (exerciseIndex in coordinator._completedExercises.value) {
+            Logger.d { "SWAP: refused - exercise $exerciseIndex is already complete" }
+            return false
+        }
+        val swapped = target.swappedTo(replacement)
+        if (swapped == target) return true
+        supersedeConfigurationInputIntent()
+        val updated = routine.copy(
+            exercises = routine.exercises.toMutableList().also { it[exerciseIndex] = swapped },
+        )
+        val previousExercise = target.exercise
+        val newExercise = swapped.exercise
+        lifecycleDelegate.mutateConfigurationInputs {
+            coordinator._loadedRoutine.value = updated
+            when (val flow = coordinator._routineFlowState.value) {
+                is RoutineFlowState.Overview -> coordinator._routineFlowState.value = flow.copy(routine = updated)
+                else -> Unit
+            }
+            // The upcoming set already published this exercise's id; point it at the new one.
+            val upcomingIndex = when (val state = coordinator._workoutState.value) {
+                is WorkoutState.Resting -> state.nextExerciseIndex
+                else -> coordinator._currentExerciseIndex.value
+            }
+            val params = coordinator._workoutParameters.value
+            if (upcomingIndex == exerciseIndex && params.selectedExerciseId == previousExercise.id) {
+                coordinator._workoutParameters.value = params.copy(selectedExerciseId = newExercise.id)
+            }
+            val resting = coordinator._workoutState.value as? WorkoutState.Resting
+            if (resting != null && resting.nextExerciseIndex == exerciseIndex) {
+                coordinator._workoutState.value = resting.copy(
+                    nextExerciseName = renameUpcoming(resting.nextExerciseName, previousExercise, newExercise),
+                )
+            }
+        }
+        Logger.d {
+            "SWAP: exercise $exerciseIndex '${previousExercise.name}' -> '${newExercise.name}' " +
+                "(prescribed '${swapped.prescribedExercise.name}') for this session only; saved routine untouched"
+        }
+        return true
+    }
+
+    private fun renameUpcoming(current: String, from: Exercise, to: Exercise): String = when {
+        current.startsWith(from.displayName) -> to.displayName + current.removePrefix(from.displayName)
+        current.startsWith(from.name) -> to.name + current.removePrefix(from.name)
+        else -> to.displayName
     }
 
     // ===== Routine CRUD =====

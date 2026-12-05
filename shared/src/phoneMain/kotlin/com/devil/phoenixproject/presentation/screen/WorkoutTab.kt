@@ -82,6 +82,8 @@ import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.ClearExerciseLabelDialog
 import com.devil.phoenixproject.presentation.components.ExerciseNavigator
 import com.devil.phoenixproject.presentation.components.ExercisePickerDialog
+import com.devil.phoenixproject.presentation.components.ExerciseSwapControl
+import com.devil.phoenixproject.presentation.components.ExerciseSwapSheet
 import com.devil.phoenixproject.presentation.components.MiniExercisePickerDialog
 import com.devil.phoenixproject.presentation.components.RepQualityIndicator
 import com.devil.phoenixproject.presentation.components.StartGateLabel
@@ -675,6 +677,20 @@ fun WorkoutTab(
                     // Issue #222: a bodyweight next exercise has no config card. An unknown next
                     // exercise keeps the config card for the parameters the engine published.
                     val nextExercise = workoutState.nextExerciseIndex?.let { loadedRoutine?.exercises?.getOrNull(it) }
+                    // Swap the upcoming exercise to an alternate before its set starts.
+                    var showSwapSheet by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
+                    val swapIndex = workoutState.nextExerciseIndex
+                    if (showSwapSheet && nextExercise != null && swapIndex != null) {
+                        ExerciseSwapSheet(
+                            routineExercise = nextExercise,
+                            exerciseRepository = exerciseRepository,
+                            onSwap = { replacement ->
+                                actions.onSwapExercise(swapIndex, replacement)
+                                showSwapSheet = false
+                            },
+                            onDismiss = { showSwapSheet = false },
+                        )
+                    }
                     val isNextBodyweight = nextExercise?.exercise?.isBodyweight == true
                     val showNextProgression = !isNextBodyweight && workoutParameters.programMode != ProgramMode.Echo
 
@@ -755,6 +771,11 @@ fun WorkoutTab(
                             onUpdateParameters(workoutParameters.copy(eccentricLoad = newLoad))
                         },
                         isNextExerciseBodyweight = isNextBodyweight,
+                        swapControl = if (nextExercise != null && swapIndex != null && swapIndex !in completedExercises) {
+                            { ExerciseSwapControl(routineExercise = nextExercise, onClick = { showSwapSheet = true }) }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.weight(1f),
                         notices = notices,
                         scrollContent = exerciseNavigator,

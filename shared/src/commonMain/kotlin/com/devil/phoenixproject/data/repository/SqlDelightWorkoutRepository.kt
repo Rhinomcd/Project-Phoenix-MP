@@ -11,7 +11,11 @@ import com.devil.phoenixproject.data.integration.intervals.resolveIntervalsDrain
 import com.devil.phoenixproject.database.PhoenixDatabase
 import com.devil.phoenixproject.database.Routine as RoutineRow
 import com.devil.phoenixproject.domain.model.EchoLevel
+import com.devil.phoenixproject.domain.model.AlternateDirection
 import com.devil.phoenixproject.domain.model.Exercise
+import com.devil.phoenixproject.domain.model.ExerciseAlternate
+import com.devil.phoenixproject.domain.model.asPrescribed
+import com.devil.phoenixproject.domain.model.normalizeAlternates
 import com.devil.phoenixproject.domain.model.PRType
 import com.devil.phoenixproject.domain.model.HrmBeatSample
 import com.devil.phoenixproject.domain.model.PolarEcgSegment
@@ -240,6 +244,36 @@ class SqlDelightWorkoutRepository(
         groupId = groupId,
     )
 
+    /**
+     * Alternates of every exercise of [routineId], keyed by RoutineExercise id, in stored order.
+     * An alternate resolves to the library exercise by id, then by name; one whose exercise is
+     * gone from the library keeps its stored name so it still shows and swaps.
+     */
+    private suspend fun loadRoutineAlternates(routineId: String): Map<String, List<ExerciseAlternate>> {
+        val rows = try {
+            queries.selectAlternatesByRoutine(routineId).executeAsList()
+        } catch (e: Exception) {
+            Logger.e(e) { "Failed to load exercise alternates for routine $routineId" }
+            return emptyMap()
+        }
+        if (rows.isEmpty()) return emptyMap()
+        return rows.groupBy { it.routineExerciseId }.mapValues { (_, group) ->
+            group.sortedBy { it.orderIndex }.mapNotNull { row ->
+                val name = row.exerciseName.trim()
+                val exercise = row.exerciseId?.takeIf { it.isNotBlank() }?.let { exerciseRepository.getExerciseById(it) }
+                    ?: name.takeIf { it.isNotEmpty() }?.let { exerciseRepository.findByName(it) }
+                    ?: name.takeIf { it.isNotEmpty() }?.let {
+                        Exercise(name = it, muscleGroup = "", id = row.exerciseId?.takeIf { id -> id.isNotBlank() })
+                    }
+                    ?: return@mapNotNull null
+                ExerciseAlternate(
+                    exercise = exercise,
+                    direction = AlternateDirection.parse(row.direction) ?: AlternateDirection.EQUIVALENT,
+                )
+            }
+        }
+    }
+
     private suspend fun loadRoutineWithExercises(
         routineId: String,
         name: String,
@@ -253,6 +287,7 @@ class SqlDelightWorkoutRepository(
     ): Routine {
         val exerciseRows = queries.selectExercisesByRoutine(routineId).executeAsList()
         val supersetRows = queries.selectSupersetsByRoutine(routineId).executeAsList()
+        val alternatesByRow = loadRoutineAlternates(routineId)
 
         // Load supersets from database
         val supersets = supersetRows.map { row ->
@@ -492,6 +527,7 @@ class SqlDelightWorkoutRepository(
                     scalingBasis = row.scalingBasis?.let { runCatching { ScalingBasis.valueOf(it) }.getOrNull() },
                     dropSetEnabled = row.dropSetEnabled == 1L,
                     dropSetMinWeightKg = row.dropSetMinWeightKg?.toFloat(),
+                    alternates = alternatesByRow[row.id].orEmpty(),
                 )
             } catch (e: Exception) {
                 Logger.e(e) { "Failed to map routine exercise: ${row.exerciseId}" }
@@ -1322,7 +1358,12 @@ class SqlDelightWorkoutRepository(
         // model child claimed) stays put rather than cascading its planned sets away.
         val keptExerciseKeys = routine.exercises.mapTo(HashSet()) { RoutineIdentity.canonicalize(it.id) }
         existingExercises.filter { RoutineIdentity.canonicalize(it.id) !in keptExerciseKeys }
-            .forEach { queries.deleteRoutineExerciseById(it.id) }
+            .forEach {
+                // Explicit as well as the FK cascade, so a connection without foreign keys
+                // enforced never leaves orphaned alternates behind.
+                queries.deleteAlternatesForRoutineExercise(it.id)
+                queries.deleteRoutineExerciseById(it.id)
+            }
         val keptSupersetKeys = routine.supersets.mapTo(HashSet()) { RoutineIdentity.canonicalize(it.id) }
         existingSupersets.filter { RoutineIdentity.canonicalize(it.id) !in keptSupersetKeys }
             .forEach { queries.deleteSuperset(it.id) }
@@ -1432,11 +1473,14 @@ class SqlDelightWorkoutRepository(
      */
     private fun writeRoutineExerciseRow(
         routineId: String,
-        exercise: RoutineExercise,
+        routineExercise: RoutineExercise,
         index: Int,
         previousDurations: Map<String, Pair<Long?, Long>>,
         existingRowId: String?,
     ) {
+        // A swap made during a workout is never written to the template: store the
+        // prescribed exercise, whatever this session ran.
+        val exercise = routineExercise.asPrescribed()
         // Generate a UUID for the exercise if not provided (canonical lowercase text)
         val exerciseRowId = existingRowId
             ?: exercise.id.takeIf { it.isNotBlank() }
@@ -1604,6 +1648,21 @@ class SqlDelightWorkoutRepository(
         }
         if (durationSyncState != 0L) {
             queries.updateRoutineExerciseDurationSyncKnown(durationSyncState, exerciseRowId)
+        }
+        writeRoutineExerciseAlternates(exerciseRowId, exercise)
+    }
+
+    /** Replace the stored alternates of one routine exercise row. Callers run it inside a transaction. */
+    private fun writeRoutineExerciseAlternates(exerciseRowId: String, exercise: RoutineExercise) {
+        queries.deleteAlternatesForRoutineExercise(exerciseRowId)
+        normalizeAlternates(exercise.exercise, exercise.alternates).forEachIndexed { order, alternate ->
+            queries.insertRoutineExerciseAlternate(
+                routineExerciseId = exerciseRowId,
+                orderIndex = order.toLong(),
+                exerciseId = alternate.exercise.id?.takeIf { it.isNotBlank() },
+                exerciseName = alternate.exercise.name,
+                direction = alternate.direction.name,
+            )
         }
     }
 

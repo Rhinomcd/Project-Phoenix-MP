@@ -73,6 +73,7 @@ import com.devil.phoenixproject.data.repository.PersonalRecordRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.data.repository.VelocityOneRepMaxRepository
 import com.devil.phoenixproject.data.repository.ProfileExerciseBaselineRepository
+import com.devil.phoenixproject.domain.model.normalizeAlternates
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.echoLevelLabel
@@ -86,6 +87,7 @@ import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutMode
 import com.devil.phoenixproject.domain.model.WorkoutPhase
 import com.devil.phoenixproject.domain.usecase.RoutineScalingBaselineSource
+import com.devil.phoenixproject.presentation.components.ExerciseAlternatesEditor
 import com.devil.phoenixproject.presentation.components.CompactNumberPicker
 import com.devil.phoenixproject.presentation.components.EquipmentRackSelectionCard
 import com.devil.phoenixproject.presentation.components.ExerciseDemoImage
@@ -198,6 +200,9 @@ fun ExerciseEditBottomSheet(
 
     // Warm-up sets state (Issue #30)
     val warmupSets by viewModel.warmupSets.collectAsState()
+
+    // Exercise alternates (swap mid-workout); kept here and applied on save.
+    var alternates by remember(exercise.id) { mutableStateOf(exercise.alternates) }
 
     // PR weight from ViewModel - automatically updates when mode changes
     val currentExercisePR by viewModel.currentExercisePR.collectAsState()
@@ -780,6 +785,13 @@ fun ExerciseEditBottomSheet(
                         onClearAll = viewModel::clearWarmupSets,
                     )
                 }
+
+                ExerciseAlternatesEditor(
+                    prescribed = exercise.exercise,
+                    alternates = alternates,
+                    exerciseRepository = exerciseRepository,
+                    onChange = { alternates = it },
+                )
             }
 
             Spacer(modifier = Modifier.height(Spacing.small))
@@ -791,7 +803,11 @@ fun ExerciseEditBottomSheet(
                 buttonText = buttonText,
                 enabled = sets.isNotEmpty() && primaryActionEnabled && isDropSetMinWeightValid,
                 onCancel = dismissSheet,
-                onSave = { viewModel.onSave(onSave) },
+                onSave = {
+                    viewModel.onSave { saved ->
+                        onSave(saved.copy(alternates = normalizeAlternates(saved.exercise, alternates)))
+                    }
+                },
             )
         }
     }

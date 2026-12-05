@@ -1,6 +1,7 @@
 package com.devil.phoenixproject.domain.csv
 
 import com.devil.phoenixproject.domain.model.Exercise
+import com.devil.phoenixproject.domain.model.ExerciseAlternate
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.RoutineGroup
@@ -8,6 +9,7 @@ import com.devil.phoenixproject.domain.model.Superset
 import com.devil.phoenixproject.domain.model.SupersetColors
 import com.devil.phoenixproject.domain.model.generateSupersetId
 import com.devil.phoenixproject.domain.model.generateUUID
+import com.devil.phoenixproject.domain.model.normalizeAlternates
 import com.devil.phoenixproject.domain.model.routineCopyName
 
 /** What the user chose for routines that match one they already have. */
@@ -53,6 +55,11 @@ data class RoutineCsvImportPlan(
     val newGroups: List<RoutineGroup>,
     val writes: List<Routine>,
     val overwriteRoutineIds: Set<String>,
+    /**
+     * Problems that do not stop the import: alternates whose exercise is not in the library or
+     * is ambiguous are skipped and listed here.
+     */
+    val warnings: List<RoutineCsvIssue> = emptyList(),
 ) {
     val canCommit: Boolean get() = issues.isEmpty() && writes.isNotEmpty()
 }
@@ -82,6 +89,7 @@ class RoutineCsvImportPlanner(
         nowMs: Long,
     ): RoutineCsvImportPlan {
         val issues = mutableListOf<RoutineCsvIssue>()
+        val warnings = mutableListOf<RoutineCsvIssue>()
         val liveRoutines = existingRoutines.filter { it.profileId == profileId && !it.id.startsWith(CYCLE_ROUTINE_PREFIX) }
         val exercisesById = exerciseLibrary.filter { !it.id.isNullOrBlank() }.associateBy { it.id!! }
         val exercisesByName = exerciseLibrary.groupBy { normalizedName(it.name) }
@@ -181,9 +189,14 @@ class RoutineCsvImportPlanner(
             )
 
             if (issues.size == issueCount) {
+                val resolvedExercises = exercises.requireNoNulls()
+                val alternates = draft.exercises.mapIndexed { flatIndex, row ->
+                    resolveAlternates(row, resolvedExercises[flatIndex], exercisesById, exercisesByName, warnings)
+                }
                 writes += buildRoutine(
                     draft = draft,
-                    exercises = exercises.requireNoNulls(),
+                    exercises = resolvedExercises,
+                    alternates = alternates,
                     routineId = target?.id ?: newId(),
                     name = name,
                     target = target,
@@ -202,6 +215,7 @@ class RoutineCsvImportPlanner(
             newGroups = newGroups,
             writes = if (issues.isEmpty()) writes else emptyList(),
             overwriteRoutineIds = if (issues.isEmpty()) overwriteTargets.keys else emptySet(),
+            warnings = warnings,
         )
     }
 
@@ -256,9 +270,49 @@ class RoutineCsvImportPlanner(
         }
     }
 
+    /**
+     * The row's alternates matched like exercises (id, then unique name ignoring case). An
+     * alternate that does not resolve is skipped with a warning: it is optional and must not
+     * block the routine.
+     */
+    private fun resolveAlternates(
+        draft: RoutineCsvExerciseDraft,
+        prescribed: Exercise,
+        byId: Map<String, Exercise>,
+        byName: Map<String, List<Exercise>>,
+        warnings: MutableList<RoutineCsvIssue>,
+    ): List<ExerciseAlternate> {
+        val resolved = draft.alternates.mapNotNull { alternate ->
+            val exercise = byId[alternate.reference] ?: run {
+                val candidates = byName[normalizedName(alternate.reference)].orEmpty()
+                when (candidates.size) {
+                    1 -> candidates.single()
+                    0 -> {
+                        warnings += RoutineCsvIssue(
+                            draft.line,
+                            "Alternate '${alternate.reference}' for '${draft.exerciseName}' is not in the exercise library; skipped.",
+                        )
+                        null
+                    }
+                    else -> {
+                        warnings += RoutineCsvIssue(
+                            draft.line,
+                            "${candidates.size} exercises are named '${alternate.reference}'; use the id of the alternate for " +
+                                "'${draft.exerciseName}': " + candidates.mapNotNull { it.id }.joinToString(", ") + ".",
+                        )
+                        null
+                    }
+                }
+            }
+            exercise?.let { ExerciseAlternate(it, alternate.direction) }
+        }
+        return normalizeAlternates(prescribed, resolved)
+    }
+
     private fun buildRoutine(
         draft: RoutineCsvRoutineDraft,
         exercises: List<Exercise>,
+        alternates: List<List<ExerciseAlternate>>,
         routineId: String,
         name: String,
         target: Routine?,
@@ -332,6 +386,7 @@ class RoutineCsvImportPlanner(
                 rackBehaviorOverrides = row.rackBehaviorOverrides,
                 durationSyncKnown = false,
                 isLaunchAdjustedDuration = false,
+                alternates = alternates[flatIndex],
             )
         }
 

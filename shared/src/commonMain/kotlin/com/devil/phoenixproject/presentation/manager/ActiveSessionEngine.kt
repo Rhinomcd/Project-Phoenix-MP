@@ -12674,13 +12674,21 @@ class ActiveSessionEngine(
                         lastRenderedSecond = remainingSeconds
                     } else if (remainingSeconds != lastRenderedSecond) {
                         lastRenderedSecond = remainingSeconds
+                        // Read the live routine: an exercise swap during rest renames the
+                        // upcoming exercise without restarting the timer.
+                        val liveRoutine = coordinator._loadedRoutine.value ?: routine
+                        val liveNextExercise = nextExerciseFromStep?.let { captured ->
+                            nextExerciseIndex?.let { liveRoutine?.exercises?.getOrNull(it) } ?: captured
+                        }
+                        val liveCurrentExercise = liveRoutine?.exercises
+                            ?.getOrNull(coordinator._currentExerciseIndex.value) ?: currentExercise
                         val nextName = when {
-                            cachedNavigation != null -> nextExerciseFromStep?.exercise?.displayName.orEmpty()
+                            cachedNavigation != null -> liveNextExercise?.exercise?.displayName.orEmpty()
 
                             deferredTransition -> ""
 
                             else ->
-                                flowDelegate?.calculateNextExerciseName(isSingleExercise, currentExercise, routine) ?: ""
+                                flowDelegate?.calculateNextExerciseName(isSingleExercise, liveCurrentExercise, liveRoutine) ?: ""
                         }
 
                         coordinator._workoutState.value = WorkoutState.Resting(

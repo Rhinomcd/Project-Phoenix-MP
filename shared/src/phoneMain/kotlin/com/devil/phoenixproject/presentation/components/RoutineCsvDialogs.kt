@@ -139,6 +139,11 @@ fun RoutineCsvImportDialog(
                             HorizontalDivider()
                             IssueList(plan.issues)
                         }
+                        if (plan.issues.isEmpty() && plan.warnings.isNotEmpty()) {
+                            // Skipped alternates: the import still goes ahead without them.
+                            HorizontalDivider()
+                            IssueList(plan.warnings)
+                        }
                     }
                 },
                 confirmButton = {

@@ -1287,6 +1287,19 @@ class DefaultWorkoutSessionManager(
     }
 
     /**
+     * Swap a routine exercise to an alternate for the rest of this workout, or back to the
+     * prescribed exercise with a null [replacement]. Session only; see
+     * [RoutineFlowManager.swapExercise].
+     */
+    fun swapExercise(exerciseIndex: Int, replacement: com.devil.phoenixproject.domain.model.Exercise?): Boolean {
+        if (coordinator.proceedFromSummaryInProgress.value) {
+            Logger.d { "SWAP: refused - proceedFromSummary already in progress" }
+            return false
+        }
+        return routineFlowManager.swapExercise(exerciseIndex, replacement)
+    }
+
+    /**
      * Cancel the manager-level summary auto-advance countdown and hold every remaining
      * auto-advance path for the current summary. Opening the Add Exercise flow calls this
      * before any dialog opens; dismissing the dialogs must not restart any countdown (the

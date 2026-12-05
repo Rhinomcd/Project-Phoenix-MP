@@ -556,6 +556,7 @@ fun ActiveWorkoutScreen(
                 viewModel.appendExerciseToActiveSession(exercise)
             },
             onCancelSummaryAutoAdvance = { viewModel.cancelSummaryAutoAdvance() },
+            onSwapExercise = { index, replacement -> viewModel.swapExercise(index, replacement) },
         )
     }
 

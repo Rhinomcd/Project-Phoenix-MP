@@ -45,6 +45,22 @@ import com.devil.phoenixproject.util.Constants
  * them. Numeric cells are written as-is, so negative progression stays a number and never takes
  * the text formula guard. Code cells hold enum constant names.
  *
+ * Alternates ([COLUMN_ALTERNATES], optional, version 2 only): a version 2 header may end with one
+ * more column, `alternates`, listing the exercises a routine exercise may be swapped to mid-workout.
+ * Files without it still parse, and export adds it only when a routine has alternates, so apps
+ * that predate it still read routines that have none. The cell is a text cell (formula guard
+ * applies) of pipe-separated entries, each `direction:exercise`:
+ * - `direction` is `easier` (opt down), `harder` (opt up) or `equivalent`; `down`, `up`, `same`
+ *   and `similar` are accepted too. An entry without a recognised `direction:` prefix is
+ *   `equivalent` and the whole entry is the exercise.
+ * - `exercise` is a library exercise id (for example `Barbell_Deadlift`) or its exact name, matched
+ *   like `exercise_id` / `exercise_name`: id first, then the unique name ignoring case. Export
+ *   writes the id when the exercise has one.
+ * - Example: `easier:Romanian Deadlift|harder:Barbell_Deadlift|equivalent:Trap Bar Deadlift`.
+ * At most [MAX_ALTERNATES] entries; repeats and the row's own exercise are dropped. An entry
+ * whose exercise is not in the library (or names several) is skipped with a warning instead of
+ * failing the routine, because an alternate is optional.
+ *
  * Not carried, because nothing reads them outside the modes that use them: Echo levels and % of
  * PR values of exercises using neither, when those lists are empty. Imported exercises take the
  * first set's weight as their base weight, as the exercise editor does.
@@ -107,6 +123,15 @@ object RoutineCsvFormat {
 
     /** The version 2 header: the v1 columns, unchanged, then [COLUMNS_V2_ONLY]. */
     val COLUMNS_V2 = COLUMNS + COLUMNS_V2_ONLY
+
+    /** Optional last version 2 column: exercise alternates (see the class comment). */
+    const val COLUMN_ALTERNATES = "alternates"
+
+    /** The version 2 header with the optional [COLUMN_ALTERNATES] column. */
+    val COLUMNS_V2_WITH_ALTERNATES = COLUMNS_V2 + COLUMN_ALTERNATES
+
+    /** Most alternates one row may list. */
+    const val MAX_ALTERNATES = com.devil.phoenixproject.domain.model.MAX_ALTERNATES_PER_EXERCISE
 
     /** Denial-of-service bounds for a picked file. */
     const val MAX_BYTES = 2 * 1024 * 1024

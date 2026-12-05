@@ -572,10 +572,13 @@ fun ActiveWorkoutScreen(
 
         // HRM Live Telemetry Strip (visible when connected)
         HrmWorkoutStrip(hrmBleManager = viewModel.hrmBleManager)
-        WatchConnectControl(
-            hrmBleManager = viewModel.hrmBleManager,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        // After completion a tap would start another workout.
+        if (workoutState !is WorkoutState.Completed) {
+            WatchConnectControl(
+                hrmBleManager = viewModel.hrmBleManager,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
 
         WorkoutTab(
             state = workoutUiState,

@@ -43,10 +43,10 @@ class PhoenixWorkoutLifecycleTest {
 
         assertEquals(
             listOf(
-                PhoenixWorkoutEvent.Started(5L),
-                PhoenixWorkoutEvent.Ended(5L),
                 PhoenixWorkoutEvent.Started(6L),
                 PhoenixWorkoutEvent.Ended(6L),
+                PhoenixWorkoutEvent.Started(7L),
+                PhoenixWorkoutEvent.Ended(7L),
             ),
             events,
         )
@@ -73,18 +73,17 @@ class PhoenixWorkoutLifecycleTest {
     }
 
     @Test
-    fun workoutIdsKeepIncreasingAcrossTheWrap() = runTest {
-        var clock = (PhoenixWorkoutLifecycle.WORKOUT_ID_LIMIT - 1) * 1000
-        val lifecycle = PhoenixWorkoutLifecycle(clock = { clock })
+    fun workoutIdsStayDistinctAcrossTheWrap() = runTest {
+        val lifecycle = PhoenixWorkoutLifecycle(clock = { (PhoenixWorkoutLifecycle.WORKOUT_ID_LIMIT - 2) * 1000 })
         val events = record(lifecycle)
 
-        lifecycle.begin(justLift = false)
-        lifecycle.end()
-        clock += 5_000
-        lifecycle.begin(justLift = false)
+        repeat(3) { // three workouts in the same second
+            lifecycle.begin(justLift = false)
+            lifecycle.end()
+        }
 
         val ids = events.filterIsInstance<PhoenixWorkoutEvent.Started>().map { it.workoutId }
-        assertEquals(listOf(PhoenixWorkoutLifecycle.WORKOUT_ID_LIMIT - 1, 4L), ids)
+        assertEquals(listOf(PhoenixWorkoutLifecycle.WORKOUT_ID_LIMIT - 1, 1L, 2L), ids)
     }
 
     @Test
@@ -94,7 +93,7 @@ class PhoenixWorkoutLifecycleTest {
 
         val events = record(lifecycle)
 
-        assertEquals(listOf<PhoenixWorkoutEvent>(PhoenixWorkoutEvent.Started(9L)), events)
+        assertEquals(listOf<PhoenixWorkoutEvent>(PhoenixWorkoutEvent.Started(10L)), events)
     }
 
     @Test

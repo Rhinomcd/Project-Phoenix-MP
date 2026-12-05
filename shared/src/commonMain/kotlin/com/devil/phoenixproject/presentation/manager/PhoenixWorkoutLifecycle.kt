@@ -35,7 +35,7 @@ internal class PhoenixWorkoutLifecycle(private val clock: () -> Long = ::current
 
     private var runningId: Long? = null
     private var runningJustLift = false
-    private var lastId = 0L
+    private var lastSequence = 0L
 
     /** A set became active. Starts a workout unless one is running. */
     fun begin(justLift: Boolean): Unit = lock.withLock {
@@ -43,16 +43,13 @@ internal class PhoenixWorkoutLifecycle(private val clock: () -> Long = ::current
         val id = nextId()
         runningId = id
         runningJustLift = justLift
-        lastId = id
         _events.tryEmit(PhoenixWorkoutEvent.Started(id))
     }
 
-    /** Wall-clock seconds modulo [WORKOUT_ID_LIMIT], bumped past the previous id; never 0. */
+    /** From an increasing wall-clock-seconds sequence, mapped into 1 until [WORKOUT_ID_LIMIT]. */
     private fun nextId(): Long {
-        val seconds = (clock() / 1000) % WORKOUT_ID_LIMIT
-        val wrapped = lastId - seconds > WORKOUT_ID_LIMIT / 2
-        val id = if (seconds > lastId || wrapped) seconds else lastId + 1
-        return if (id <= 0L || id >= WORKOUT_ID_LIMIT) 1L else id
+        lastSequence = maxOf(clock() / 1000, lastSequence + 1)
+        return lastSequence % (WORKOUT_ID_LIMIT - 1) + 1
     }
 
     fun end(): Unit = lock.withLock {

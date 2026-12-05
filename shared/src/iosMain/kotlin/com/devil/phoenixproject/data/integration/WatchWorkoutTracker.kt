@@ -50,7 +50,8 @@ internal data class WatchWorkoutMessage(
 internal class WatchWorkoutTracker<S : Any>(
     private val scope: CoroutineScope,
     private val now: () -> Long,
-    private val launch: (workoutId: Long) -> Unit,
+    /** Launches the watch for [workoutId]; [attempt] scopes the result to this launch. */
+    private val launch: (workoutId: Long, attempt: Int) -> Unit,
     private val send: (S, WatchWorkoutMessage) -> Unit,
     /** Returns false when Phoenix ignored the sample (a strap is connected). */
     private val onHeartRate: (Int) -> Boolean,
@@ -62,6 +63,7 @@ internal class WatchWorkoutTracker<S : Any>(
     private var heardFromWatch = false
     private var loggedHeartRate = false
     private var replyTimeout: Job? = null
+    private var attempt = 0
     private var lastMismatchLogged: Long? = null
     /** Every mirrored session handed to the phone, held from handoff until it ends or disconnects. */
     private val retained = ArrayDeque<S>()
@@ -78,6 +80,7 @@ internal class WatchWorkoutTracker<S : Any>(
         if (workoutId == currentId) return
         currentId?.let(::workoutEnded)
         currentId = workoutId
+        endedWorkouts.remove(workoutId)
         loggedHeartRate = false
         log(WatchLogLevel.INFO, "Phoenix workout $workoutId started; launching the Apple Watch workout")
         launchCurrent(workoutId)
@@ -91,19 +94,25 @@ internal class WatchWorkoutTracker<S : Any>(
         return true
     }
 
-    /** startWatchApp reported [reason] for [workoutId]. */
-    fun launchFailed(workoutId: Long, reason: String) {
-        if (workoutId == currentId) _state.value = WatchLinkState.Failed(reason)
+    /** True while [attempt] is the latest launch of the running workout [workoutId]. */
+    fun isCurrentAttempt(workoutId: Long, attempt: Int): Boolean = workoutId == currentId && attempt == this.attempt
+
+    /** startWatchApp reported [reason] for that launch. */
+    fun launchFailed(workoutId: Long, attempt: Int, reason: String) {
+        if (isCurrentAttempt(workoutId, attempt) && _state.value != WatchLinkState.Connected) {
+            _state.value = WatchLinkState.Failed(reason)
+        }
     }
 
     private fun launchCurrent(workoutId: Long) {
         heardFromWatch = false
         _state.value = WatchLinkState.Connecting
-        launch(workoutId)
+        val launchAttempt = ++attempt
+        launch(workoutId, launchAttempt)
         replyTimeout?.cancel()
         replyTimeout = scope.launch {
             delay(WATCH_REPLY_TIMEOUT_MS)
-            if (currentId == workoutId && !heardFromWatch) {
+            if (isCurrentAttempt(workoutId, launchAttempt) && !heardFromWatch) {
                 log(
                     WatchLogLevel.WARNING,
                     "No message from the Apple Watch for workout $workoutId after ${WATCH_REPLY_TIMEOUT_MS / 1000} s " +
@@ -141,7 +150,7 @@ internal class WatchWorkoutTracker<S : Any>(
     fun handedOff(session: S) {
         retain(session)
         log(WatchLogLevel.INFO, "Apple Watch mirrored session handed off (current workout ${currentId ?: "none"})")
-        endedWorkouts.forEach { send(session, endMessage(it)) }
+        endedWorkouts.filter { it != currentId }.forEach { send(session, endMessage(it)) }
     }
 
     /** A message from a mirrored watch session, new or reconnected. Its id decides where it belongs. */
@@ -149,7 +158,12 @@ internal class WatchWorkoutTracker<S : Any>(
         retain(session)
         message.watchError?.let { error ->
             log(WatchLogLevel.WARNING, "Apple Watch (workout ${message.workoutId}): $error")
-            if (message.workoutId == currentId) _state.value = WatchLinkState.Failed(error)
+            if (message.workoutId == currentId) {
+                heardFromWatch = true
+                _state.value = WatchLinkState.Failed(error)
+            }
+            // A failure report carries the workout it happened in, which may be an earlier one.
+            if (message.started != true && message.heartRate == null) return
         }
         val workoutId = message.workoutId ?: return
         if (workoutId != currentId) {
@@ -167,8 +181,8 @@ internal class WatchWorkoutTracker<S : Any>(
             return
         }
         heardFromWatch = true
-        if (message.watchError == null) _state.value = WatchLinkState.Connected
         if (message.started == true) {
+            _state.value = WatchLinkState.Connected
             log(WatchLogLevel.INFO, "Apple Watch workout $workoutId is recording" + (message.lapLength?.let { " (lapLength $it)" } ?: ""))
         }
         mirror = session
@@ -213,6 +227,7 @@ internal class WatchWorkoutTracker<S : Any>(
             return
         }
         val accepted = onHeartRate(bpm.roundToInt())
+        _state.value = WatchLinkState.Connected
         logFirstHeartRate {
             "First Apple Watch heart rate for workout $workoutId received (${ageMs} ms old)" +
                 if (accepted) "" else "; ignored because a heart rate strap is connected"

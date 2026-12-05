@@ -26,7 +26,7 @@ class WatchWorkoutTrackerTest {
         val tracker = WatchWorkoutTracker<Session>(
             scope = scope,
             now = { clock },
-            launch = { launched += it },
+            launch = { id, _ -> launched += id },
             send = { session, message -> sent += session.name to message },
             onHeartRate = {
                 heartRates += it
@@ -442,13 +442,16 @@ class WatchWorkoutTrackerTest {
         assertFalse(h.tracker.relaunch(), "no workout: the caller starts one")
 
         h.tracker.workoutStarted(3L)
-        h.tracker.launchFailed(3L, "not reachable")
+        h.tracker.launchFailed(3L, attempt = 1, reason = "not reachable")
         assertEquals(WatchLinkState.Failed("not reachable"), h.tracker.state.value)
 
         assertTrue(h.tracker.relaunch())
         assertEquals(listOf(3L, 3L), h.launched)
         assertEquals(WatchLinkState.Connecting, h.tracker.state.value)
+        assertFalse(h.tracker.isCurrentAttempt(3L, 1), "the first launch is superseded")
         h.tracker.receive(Session("watch"), h.started(3L))
+        assertEquals(WatchLinkState.Connected, h.tracker.state.value)
+        h.tracker.launchFailed(3L, attempt = 1, reason = "late failure of the first launch")
         assertEquals(WatchLinkState.Connected, h.tracker.state.value)
 
         h.tracker.workoutEnded(3L)
@@ -476,6 +479,29 @@ class WatchWorkoutTrackerTest {
         h.tracker.detach(watch, "disconnected: out of range")
 
         assertTrue(h.warnings().any { "disconnected: out of range" in it })
+        assertIs<WatchLinkState.Failed>(h.tracker.state.value)
+    }
+
+    @Test
+    fun aReusedIdIsNeverSentAQueuedEnd() = runTest {
+        val h = harness()
+        h.tracker.workoutStarted(1L)
+        h.tracker.workoutEnded(1L)
+
+        h.tracker.workoutStarted(1L)
+        h.tracker.handedOff(Session("watch"))
+
+        assertTrue(h.ends().isEmpty())
+    }
+
+    @Test
+    fun aBufferedHeartRateCannotMarkAFailedLaunchConnected() = runTest {
+        val h = harness()
+        h.tracker.workoutStarted(1L)
+        h.tracker.launchFailed(1L, attempt = 1, reason = "not reachable")
+
+        h.tracker.receive(Session("watch"), h.heartRate(1L, 90.0, ageMs = WATCH_HR_MAX_AGE_MS + 1))
+
         assertIs<WatchLinkState.Failed>(h.tracker.state.value)
     }
 }

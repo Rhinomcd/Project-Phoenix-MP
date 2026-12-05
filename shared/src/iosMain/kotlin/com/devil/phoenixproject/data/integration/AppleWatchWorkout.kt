@@ -28,6 +28,7 @@ import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
 import platform.Foundation.timeIntervalSince1970
+import platform.HealthKit.HKAuthorizationStatusSharingAuthorized
 import platform.HealthKit.HKHealthStore
 import platform.HealthKit.HKObjectType
 import platform.HealthKit.HKQuantity
@@ -54,6 +55,7 @@ internal object AppleWatchWorkout : WatchLink {
     private var following = false
     private var hrmBleManager: HrmBleManager? = null
     private var beginWorkout: (() -> Unit)? = null
+    private var lastUndeliveredLogged: Long? = null
 
     private val tracker = WatchWorkoutTracker<HKWorkoutSession>(
         scope = scope,
@@ -140,7 +142,7 @@ internal object AppleWatchWorkout : WatchLink {
         }
     }
 
-    private fun launch(workoutId: Long) {
+    private fun launch(workoutId: Long, attempt: Int) {
         val configuration = HKWorkoutConfiguration().apply {
             activityType = HKWorkoutActivityTypeTraditionalStrengthTraining
             locationType = HKWorkoutSessionLocationTypeIndoor
@@ -149,18 +151,27 @@ internal object AppleWatchWorkout : WatchLink {
             lapLength = HKQuantity.quantityWithUnit(HKUnit.meterUnit(), doubleValue = workoutId.toDouble())
         }
         // Apple's mirroring flow authorizes workout sharing on the iPhone before launching the watch app.
-        healthStore.requestAuthorizationToShareTypes(setOf(HKObjectType.workoutType()), readTypes = null) { authorized, authError ->
-            if (!authorized) {
-                record(WatchLogLevel.WARNING, "iPhone HealthKit authorization request failed: ${authError?.localizedDescription}")
-            }
-            healthStore.startWatchAppWithWorkoutConfiguration(configuration) { success, error ->
-                if (success) {
-                    record(WatchLogLevel.INFO, "startWatchApp succeeded for workout $workoutId")
-                } else {
+        healthStore.requestAuthorizationToShareTypes(setOf(HKObjectType.workoutType()), readTypes = null) { processed, authError ->
+            scope.launch {
+                if (!processed) {
+                    record(WatchLogLevel.WARNING, "iPhone HealthKit authorization request failed: ${authError?.localizedDescription}")
+                }
+                if (healthStore.authorizationStatusForType(HKObjectType.workoutType()) != HKAuthorizationStatusSharingAuthorized) {
+                    record(WatchLogLevel.WARNING, "iPhone Health access to save workouts is not granted to Phoenix")
+                }
+                // The workout may have ended, or been launched again, while the authorization sheet was open.
+                if (!tracker.isCurrentAttempt(workoutId, attempt)) {
+                    return@launch record(WatchLogLevel.INFO, "Apple Watch launch for workout $workoutId skipped: superseded")
+                }
+                healthStore.startWatchAppWithWorkoutConfiguration(configuration) { success, error ->
                     val reason = error?.localizedDescription ?: "unknown error"
                     scope.launch {
-                        record(WatchLogLevel.WARNING, "startWatchApp failed for workout $workoutId: $reason")
-                        tracker.launchFailed(workoutId, reason)
+                        if (success) {
+                            record(WatchLogLevel.INFO, "startWatchApp succeeded for workout $workoutId")
+                        } else {
+                            record(WatchLogLevel.WARNING, "startWatchApp failed for workout $workoutId: $reason")
+                            tracker.launchFailed(workoutId, attempt, reason)
+                        }
                     }
                 }
             }
@@ -172,7 +183,12 @@ internal object AppleWatchWorkout : WatchLink {
         val data = NSString.create(string = json.encodeToString(message)).dataUsingEncoding(NSUTF8StringEncoding) ?: return
         session.sendDataToRemoteWorkoutSession(data) { success, error ->
             if (!success) {
-                scope.launch { record(WatchLogLevel.WARNING, "Message to Apple Watch not delivered ($message): ${error?.localizedDescription}") }
+                scope.launch {
+                    // A stale watch session can keep failing; one line per workout is enough.
+                    if (message.workoutId == lastUndeliveredLogged) return@launch
+                    lastUndeliveredLogged = message.workoutId
+                    record(WatchLogLevel.WARNING, "Message to Apple Watch not delivered ($message): ${error?.localizedDescription}")
+                }
             }
         }
     }

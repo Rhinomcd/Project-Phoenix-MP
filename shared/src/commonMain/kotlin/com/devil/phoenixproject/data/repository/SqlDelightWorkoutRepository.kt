@@ -247,7 +247,7 @@ class SqlDelightWorkoutRepository(
     /**
      * Alternates of every exercise of [routineId], keyed by RoutineExercise id, in stored order.
      * An alternate resolves to the library exercise by id, then by name; one whose exercise is
-     * gone from the library keeps its stored name so it still shows and swaps.
+     * gone from the library is left out. Callers dedupe against the resolved exercise.
      */
     private suspend fun loadRoutineAlternates(routineId: String): Map<String, List<ExerciseAlternate>> {
         val rows = try {
@@ -260,12 +260,14 @@ class SqlDelightWorkoutRepository(
         return rows.groupBy { it.routineExerciseId }.mapValues { (_, group) ->
             group.sortedBy { it.orderIndex }.mapNotNull { row ->
                 val name = row.exerciseName.trim()
+                // An alternate must run as a real library exercise (equipment decides cable vs
+                // bodyweight), so one whose exercise is gone from the library is left out.
                 val exercise = row.exerciseId?.takeIf { it.isNotBlank() }?.let { exerciseRepository.getExerciseById(it) }
                     ?: name.takeIf { it.isNotEmpty() }?.let { exerciseRepository.findByName(it) }
-                    ?: name.takeIf { it.isNotEmpty() }?.let {
-                        Exercise(name = it, muscleGroup = "", id = row.exerciseId?.takeIf { id -> id.isNotBlank() })
+                    ?: run {
+                        Logger.w { "Alternate '$name' (${row.exerciseId}) is no longer in the exercise library; hidden" }
+                        return@mapNotNull null
                     }
-                    ?: return@mapNotNull null
                 ExerciseAlternate(
                     exercise = exercise,
                     direction = AlternateDirection.parse(row.direction) ?: AlternateDirection.EQUIVALENT,
@@ -527,7 +529,7 @@ class SqlDelightWorkoutRepository(
                     scalingBasis = row.scalingBasis?.let { runCatching { ScalingBasis.valueOf(it) }.getOrNull() },
                     dropSetEnabled = row.dropSetEnabled == 1L,
                     dropSetMinWeightKg = row.dropSetMinWeightKg?.toFloat(),
-                    alternates = alternatesByRow[row.id].orEmpty(),
+                    alternates = normalizeAlternates(exerciseWithBodyweightFlag, alternatesByRow[row.id].orEmpty()),
                 )
             } catch (e: Exception) {
                 Logger.e(e) { "Failed to map routine exercise: ${row.exerciseId}" }

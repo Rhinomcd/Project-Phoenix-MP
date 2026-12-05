@@ -224,7 +224,10 @@ object RoutineCsvCodec {
     /** The `alternates` cell: `direction:id-or-name` entries, pipe-separated, formula-guarded. */
     private fun alternatesCell(exercise: RoutineExercise): String = text(
         normalizeAlternates(exercise.exercise, exercise.alternates).joinToString("|") { alternate ->
-            val reference = alternate.exercise.id?.takeIf { it.isNotBlank() } ?: alternate.exercise.name
+            // Catalog ids are the same on every device; a custom exercise's id is local, so it
+            // travels by name and matches the importing device's own exercise of that name.
+            val reference = alternate.exercise.id?.takeIf { it.isNotBlank() && !alternate.exercise.isCustom }
+                ?: alternate.exercise.name
             "${alternate.direction.csvToken}:$reference"
         },
     )

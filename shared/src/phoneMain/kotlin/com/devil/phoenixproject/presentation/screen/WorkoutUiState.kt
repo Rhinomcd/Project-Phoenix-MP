@@ -212,6 +212,9 @@ interface WorkoutActions {
      * swaps back to the prescribed exercise. Session only. Returns false when refused.
      */
     fun onSwapExercise(exerciseIndex: Int, replacement: Exercise?): Boolean = false
+
+    /** Whether routine exercise [exerciseIndex] can be swapped right now (hides Swap when not). */
+    fun canSwapExercise(exerciseIndex: Int): Boolean = false
 }
 
 /**
@@ -251,6 +254,7 @@ fun workoutActions(
     onAppendExerciseToActiveSession: (RoutineExercise) -> Boolean = { false },
     onCancelSummaryAutoAdvance: () -> Unit = {},
     onSwapExercise: (Int, Exercise?) -> Boolean = { _, _ -> false },
+    canSwapExercise: (Int) -> Boolean = { false },
 ): WorkoutActions = object : WorkoutActions {
     override fun onScan() = onScan()
     override fun onRetryWorkoutTeardown() = onRetryWorkoutTeardown()
@@ -284,4 +288,5 @@ fun workoutActions(
     override fun onAppendExerciseToActiveSession(exercise: RoutineExercise) = onAppendExerciseToActiveSession(exercise)
     override fun onCancelSummaryAutoAdvance() = onCancelSummaryAutoAdvance()
     override fun onSwapExercise(exerciseIndex: Int, replacement: Exercise?) = onSwapExercise(exerciseIndex, replacement)
+    override fun canSwapExercise(exerciseIndex: Int) = canSwapExercise(exerciseIndex)
 }

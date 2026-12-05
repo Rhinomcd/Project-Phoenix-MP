@@ -162,6 +162,7 @@ class ExerciseAlternatesUiTest {
             swaps += index to exercise
             true
         },
+        canSwapExercise = { true },
     )
 
     @Composable

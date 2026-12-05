@@ -1076,6 +1076,9 @@ class MainViewModel(
     fun swapExercise(exerciseIndex: Int, replacement: com.devil.phoenixproject.domain.model.Exercise?): Boolean =
         workoutSessionManager.swapExercise(exerciseIndex, replacement)
 
+    /** Whether routine exercise [exerciseIndex] can be swapped right now. */
+    fun canSwapExercise(exerciseIndex: Int): Boolean = workoutSessionManager.canSwapExercise(exerciseIndex)
+
     fun cancelSummaryAutoAdvance() = workoutSessionManager.cancelSummaryAutoAdvance()
 
     fun isTerminalRoutineSummary(): Boolean = workoutSessionManager.isTerminalRoutineSummary()

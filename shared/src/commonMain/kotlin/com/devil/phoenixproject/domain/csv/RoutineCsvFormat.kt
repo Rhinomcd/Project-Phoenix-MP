@@ -55,7 +55,7 @@ import com.devil.phoenixproject.util.Constants
  *   `equivalent` and the whole entry is the exercise.
  * - `exercise` is a library exercise id (for example `Barbell_Deadlift`) or its exact name, matched
  *   like `exercise_id` / `exercise_name`: id first, then the unique name ignoring case. Export
- *   writes the id when the exercise has one.
+ *   writes the catalog id, or the name for a custom exercise (its id is local to one device).
  * - Example: `easier:Romanian Deadlift|harder:Barbell_Deadlift|equivalent:Trap Bar Deadlift`.
  * At most [MAX_ALTERNATES] entries; repeats and the row's own exercise are dropped. An entry
  * whose exercise is not in the library (or names several) is skipped with a warning instead of

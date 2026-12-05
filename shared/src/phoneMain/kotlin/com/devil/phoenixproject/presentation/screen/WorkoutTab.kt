@@ -679,16 +679,26 @@ fun WorkoutTab(
                     val nextExercise = workoutState.nextExerciseIndex?.let { loadedRoutine?.exercises?.getOrNull(it) }
                     // Swap the upcoming exercise to an alternate before its set starts.
                     var showSwapSheet by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
+                    // Opening the picker pauses a running rest so autoplay cannot start the
+                    // prescribed set mid-choice; closing it resumes the rest it paused.
+                    var swapPausedRest by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
                     val swapIndex = workoutState.nextExerciseIndex
+                    fun closeSwapSheet() {
+                        showSwapSheet = false
+                        if (swapPausedRest) {
+                            swapPausedRest = false
+                            onToggleRestPause()
+                        }
+                    }
                     if (showSwapSheet && nextExercise != null && swapIndex != null) {
                         ExerciseSwapSheet(
                             routineExercise = nextExercise,
                             exerciseRepository = exerciseRepository,
                             onSwap = { replacement ->
-                                actions.onSwapExercise(swapIndex, replacement)
-                                showSwapSheet = false
+                                // A refused swap keeps the sheet open: nothing changed.
+                                if (actions.onSwapExercise(swapIndex, replacement)) closeSwapSheet()
                             },
-                            onDismiss = { showSwapSheet = false },
+                            onDismiss = { closeSwapSheet() },
                         )
                     }
                     val isNextBodyweight = nextExercise?.exercise?.isBodyweight == true
@@ -771,8 +781,22 @@ fun WorkoutTab(
                             onUpdateParameters(workoutParameters.copy(eccentricLoad = newLoad))
                         },
                         isNextExerciseBodyweight = isNextBodyweight,
-                        swapControl = if (nextExercise != null && swapIndex != null && swapIndex !in completedExercises) {
-                            { ExerciseSwapControl(routineExercise = nextExercise, onClick = { showSwapSheet = true }) }
+                        swapControl = if (
+                            nextExercise != null && swapIndex != null && swapIndex !in completedExercises &&
+                            actions.canSwapExercise(swapIndex)
+                        ) {
+                            {
+                                ExerciseSwapControl(
+                                    routineExercise = nextExercise,
+                                    onClick = {
+                                        if (!isRestPaused) {
+                                            swapPausedRest = true
+                                            onToggleRestPause()
+                                        }
+                                        showSwapSheet = true
+                                    },
+                                )
+                            }
                         } else {
                             null
                         },

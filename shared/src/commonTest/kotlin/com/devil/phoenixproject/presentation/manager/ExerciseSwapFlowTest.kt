@@ -1,6 +1,9 @@
 package com.devil.phoenixproject.presentation.manager
 
+import com.devil.phoenixproject.data.repository.ExerciseSubstitutionSnapshot
 import com.devil.phoenixproject.domain.model.AlternateDirection
+import com.devil.phoenixproject.domain.model.Exercise
+import com.devil.phoenixproject.domain.model.WarmupSet
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ExerciseAlternate
 import com.devil.phoenixproject.domain.model.ProgramMode
@@ -116,6 +119,14 @@ class ExerciseSwapFlowTest {
             val renamed = assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
             assertTrue(renamed.nextExerciseName.contains(alternate.name), "Up next shows the alternate: ${renamed.nextExerciseName}")
 
+            // The swap is persisted into the rest's runtime document, so a restart resumes it.
+            advanceTimeBy(100)
+            runCurrent()
+            assertEquals(
+                listOf(ExerciseSubstitutionSnapshot(swapped.id, alternate.id, alternate.name)),
+                harness.activeSessionEngine.activeRuntimeDocumentForTest()?.exerciseSubstitutions,
+            )
+
             // The rest timer keeps re-publishing the live name.
             advanceTimeBy(2_100)
             runCurrent()
@@ -188,6 +199,33 @@ class ExerciseSwapFlowTest {
             assertFalse(harness.dwsm.swapExercise(0, alternate), "no swap mid-set")
             assertEquals(before, harness.coordinator.loadedRoutine.value)
             assertFalse(harness.dwsm.swapExercise(5, alternate), "unknown index refused")
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `swapping the first exercise to bodyweight before it starts clears its cable warm-ups`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
+            harness.fakeExerciseRepo.addExercise(prescribed)
+            harness.fakeExerciseRepo.addExercise(plank)
+            val source = createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
+            val routine = source.copy(
+                exercises = source.exercises.map {
+                    it.copy(exercise = prescribed, warmupSets = listOf(WarmupSet(reps = 5, percentOfWorking = 50)))
+                },
+            )
+            harness.dwsm.enterRoutineOverview(routine)
+            advanceUntilIdle()
+            assertEquals(0, harness.coordinator.currentWarmupSetIndex.value, "precondition: overview armed the warm-ups")
+
+            assertTrue(harness.dwsm.swapExercise(0, plank))
+            assertEquals(-1, harness.coordinator.currentWarmupSetIndex.value, "a bodyweight alternate has no cable warm-ups")
+
+            assertTrue(harness.dwsm.swapExercise(0, null))
+            assertEquals(0, harness.coordinator.currentWarmupSetIndex.value, "swapping back re-arms them")
         } finally {
             harness.cleanup()
         }

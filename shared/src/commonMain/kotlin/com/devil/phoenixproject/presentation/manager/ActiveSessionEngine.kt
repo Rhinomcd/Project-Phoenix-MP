@@ -24,6 +24,7 @@ import com.devil.phoenixproject.data.preferences.toLegacySingleExerciseDefaults
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeDiscoveryResult
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeDocument
+import com.devil.phoenixproject.data.repository.ExerciseSubstitutionSnapshot
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeLoadResult
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeLookupKey
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeRepository
@@ -79,6 +80,7 @@ import com.devil.phoenixproject.domain.model.RepType
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.swappedTo
 import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.RoutineItem
 import com.devil.phoenixproject.domain.model.RoutineLaunchOrigin
@@ -908,7 +910,7 @@ class ActiveSessionEngine(
         val preparation = try {
             recoveryPreparationCallsForTest++
             flowDelegate?.prepareRoutineForRecovery(
-                routine = handle.selectedRoutine,
+                routine = withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions),
                 exerciseIndex = document.sourceExerciseIndex,
                 setIndex = document.sourceSetIndex,
                 launchOrigin = handle.launchOrigin,
@@ -13185,7 +13187,57 @@ class ActiveSessionEngine(
             restTransitionPlan = buildRestTransitionPlan(normalAdvance, eligibility),
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
+            exerciseSubstitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value),
         )
+    }
+
+    // ===== Exercise alternates: session-only swaps in the runtime document =====
+
+    private fun exerciseSubstitutionsOf(routine: Routine?): List<ExerciseSubstitutionSnapshot> =
+        routine?.exercises.orEmpty()
+            .filter { it.swappedFrom != null }
+            .map { ExerciseSubstitutionSnapshot(it.id, it.exercise.id, it.exercise.name) }
+
+    /**
+     * A swap can be accepted only while no restored (cold-recovered) runtime owns the rest:
+     * its owner would be revoked by the configuration change and stall the rest.
+     */
+    internal fun canSwapExerciseNow(): Boolean =
+        restoredRuntimeOwner == null && restoredRestTimerOwnerRef.value == null
+
+    /**
+     * Persist the loaded routine's swaps into the plan-owned rest document, so a process
+     * restart during this rest resumes with the exercise the user picked. No-op without one.
+     */
+    internal fun persistExerciseSubstitutions() {
+        if (coordinator._restTransitionPlan.value == null || activeRuntimeDocument == null) return
+        val substitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value)
+        mutatePlanOwnedRest(
+            action = RestControlActions.SWAP_EXERCISE,
+            receiptId = restControlReceiptSequence.incrementAndGet(),
+            ownerGeneration = restControlOwnerGeneration(),
+        ) { document -> document.copy(exerciseSubstitutions = substitutions) to {} }
+    }
+
+    /** [routine] with [substitutions] reapplied; an exercise no longer in the library is skipped. */
+    private suspend fun withExerciseSubstitutions(
+        routine: Routine,
+        substitutions: List<ExerciseSubstitutionSnapshot>,
+    ): Routine {
+        if (substitutions.isEmpty()) return routine
+        val byRow = substitutions.associateBy { it.routineExerciseId }
+        val exercises = routine.exercises.map { routineExercise ->
+            val substitution = byRow[routineExercise.id] ?: return@map routineExercise
+            val replacement = substitution.exerciseId?.let { exerciseRepository.getExerciseById(it) }
+                ?: exerciseRepository.findByName(substitution.exerciseName)
+            if (replacement == null) {
+                Logger.w { "SWAP: recovery could not resolve '${substitution.exerciseName}'; keeping the prescribed exercise" }
+                routineExercise
+            } else {
+                routineExercise.swappedTo(replacement)
+            }
+        }
+        return routine.copy(exercises = exercises)
     }
 
     private fun hasCompletionRestAuthority(completion: SetExecutionCompletion): Boolean {

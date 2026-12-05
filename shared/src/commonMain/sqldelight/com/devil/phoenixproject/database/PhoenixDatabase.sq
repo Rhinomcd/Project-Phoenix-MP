@@ -1618,6 +1618,9 @@ JOIN RoutineExercise re ON re.id = a.routineExerciseId
 WHERE re.routineId = ?
 ORDER BY a.routineExerciseId, a.orderIndex;
 
+selectAlternatesForRoutineExercise:
+SELECT * FROM RoutineExerciseAlternate WHERE routineExerciseId = ? ORDER BY orderIndex;
+
 selectAllRoutineExerciseAlternates:
 SELECT * FROM RoutineExerciseAlternate ORDER BY routineExerciseId, orderIndex;
 

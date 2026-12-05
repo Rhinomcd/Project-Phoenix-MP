@@ -131,13 +131,19 @@ class RoutineExerciseAlternatePersistenceTest {
     }
 
     @Test
-    fun anAlternateMissingFromTheLibraryKeepsItsStoredName() = runTest {
+    fun anAlternateMissingFromTheLibraryIsHiddenAndDuplicatesCollapse() = runTest {
         val (repo, db) = setup()
-        val base = routine(listOf(ExerciseAlternate(Exercise(id = "gone", name = "Old Custom Lift", muscleGroup = ""), AlternateDirection.EASIER)))
+        val base = routine(
+            listOf(
+                ExerciseAlternate(Exercise(id = "gone", name = "Old Custom Lift", muscleGroup = ""), AlternateDirection.EASIER),
+                ExerciseAlternate(conventional, AlternateDirection.HARDER),
+                // Saved under a stale id: resolves by name to the same library exercise.
+                ExerciseAlternate(conventional.copy(id = "stale"), AlternateDirection.EASIER),
+            ),
+        )
         repo.saveRoutine(base)
-        val stored = assertNotNull(repo.getRoutineById(base.id)).exercises.single().alternates.single()
-        assertEquals("Old Custom Lift", stored.exercise.name)
-        assertEquals(AlternateDirection.EASIER, stored.direction)
-        assertEquals("gone", db.phoenixDatabaseQueries.selectAllRoutineExerciseAlternates().executeAsList().filter { it.routineExerciseId.endsWith(suffix) }.single().exerciseId)
+        assertEquals(3, db.phoenixDatabaseQueries.selectAllRoutineExerciseAlternates().executeAsList().count { it.routineExerciseId.endsWith(suffix) })
+        val loaded = assertNotNull(repo.getRoutineById(base.id)).exercises.single().alternates
+        assertEquals(listOf(ExerciseAlternate(conventional, AlternateDirection.HARDER)), loaded)
     }
 }

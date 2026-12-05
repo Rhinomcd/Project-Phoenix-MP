@@ -204,8 +204,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
                 routineExercise = swapTarget,
                 exerciseRepository = exerciseRepository,
                 onSwap = { replacement ->
-                    viewModel.swapExercise(index, replacement)
-                    swapSheetIndex = null
+                    if (viewModel.swapExercise(index, replacement)) swapSheetIndex = null
                 },
                 onDismiss = { swapSheetIndex = null },
             )

@@ -393,6 +393,8 @@ class DefaultWorkoutSessionManager(
             override fun beginRoutineCompletedRuntimeCleanup() = activeSessionEngine.beginRoutineCompletedRuntimeCleanup()
             override fun beginRoutineAbandonmentRuntimeCleanup() = activeSessionEngine.beginRoutineAbandonmentRuntimeCleanup()
             override fun rebindTerminalSuccessor(newExerciseIndex: Int): Boolean = activeSessionEngine.rebindTerminalSuccessor(newExerciseIndex)
+            override fun canSwapExerciseNow(): Boolean = activeSessionEngine.canSwapExerciseNow()
+            override fun persistExerciseSubstitutions() = activeSessionEngine.persistExerciseSubstitutions()
         }
     }
 
@@ -1298,6 +1300,10 @@ class DefaultWorkoutSessionManager(
         }
         return routineFlowManager.swapExercise(exerciseIndex, replacement)
     }
+
+    /** Whether routine exercise [exerciseIndex] can be swapped right now (see [RoutineFlowManager.canSwapExercise]). */
+    fun canSwapExercise(exerciseIndex: Int): Boolean =
+        !coordinator.proceedFromSummaryInProgress.value && routineFlowManager.canSwapExercise(exerciseIndex)
 
     /**
      * Cancel the manager-level summary auto-advance countdown and hold every remaining

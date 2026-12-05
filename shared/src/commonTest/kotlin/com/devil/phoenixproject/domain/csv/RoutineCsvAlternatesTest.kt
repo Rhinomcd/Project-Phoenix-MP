@@ -154,6 +154,18 @@ class RoutineCsvAlternatesTest {
     }
 
     @Test
+    fun aCustomAlternateTravelsByName() {
+        val custom = Exercise(id = "custom_123", name = "My Cable Pull", muscleGroup = "Back", isCustom = true)
+        val exported = assertIs<RoutineCsvExportResult.Exported>(
+            RoutineCsvCodec.encode(routine(listOf(ExerciseAlternate(custom, AlternateDirection.EASIER))), null, null),
+        )
+        assertTrue(exported.content.lines()[2].trim().endsWith("easier:My Cable Pull"), exported.content)
+        val local = custom.copy(id = "custom_999")
+        val plan = planner.plan(parsed(exported.content), RoutineCsvImportMode.CREATE_NEW, "p1", emptyList(), emptyList(), library + local, nowMs = 1L)
+        assertEquals(listOf(ExerciseAlternate(local, AlternateDirection.EASIER)), plan.writes.single().exercises.single().alternates)
+    }
+
+    @Test
     fun aSwapMadeDuringAWorkoutIsNeverExported() {
         val base = routine(listOf(ExerciseAlternate(conventional, AlternateDirection.HARDER)))
         val swapped = base.copy(exercises = base.exercises.map { it.swappedTo(conventional) })

@@ -912,19 +912,23 @@ class ActiveSessionEngine(
         // Swaps: the completed source set is validated as the exercise it actually ran (its
         // recorded command); the entry's current swap applies to the remaining sets afterwards.
         val substitutedRoutine = withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions)
-        val recordedSourceExercise = try {
-            source.commandTemplate.selectedExerciseId?.let { exerciseRepository.getExerciseById(it) }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            null
-        }
         // Only the prescribed exercise or an alternate a completed set of this session ran is
         // accepted; anything else validates against the prescribed exercise (and fails).
-        val acceptedRecordedExercise = recordedSourceExercise?.takeIf { recorded ->
-            document.performedAlternates.any {
-                it.routineExerciseId == document.routineExerciseId && it.exerciseId == recorded.id
+        val recordedId = source.commandTemplate.selectedExerciseId
+        val recordedIsPerformedAlternate = recordedId != null && document.performedAlternates.any {
+            it.routineExerciseId == document.routineExerciseId && it.exerciseId == recordedId
+        }
+        val acceptedRecordedExercise = if (recordedIsPerformedAlternate) {
+            try {
+                exerciseRepository.getExerciseById(recordedId!!)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // A library read failure is transient: never discard the runtime for it.
+                return ActiveWorkoutRuntimeResumeResult.RetryableFailure
             }
+        } else {
+            null
         }
         val validationRoutine = withRecordedSourceExercise(substitutedRoutine, document.routineExerciseId, acceptedRecordedExercise)
         val preparation = try {
@@ -13275,7 +13279,7 @@ class ActiveSessionEngine(
                 if (rejection == RestControlRejection.PersistenceFailed &&
                     exerciseSubstitutionsOf(coordinator._loadedRoutine.value) == substitutions
                 ) {
-                    revertToDurableSubstitutions()
+                    revertToDurableSubstitutions(expectedCurrent = substitutions)
                 }
             },
         ) { document -> document.copy(exerciseSubstitutions = substitutions) to {} }
@@ -13285,12 +13289,14 @@ class ActiveSessionEngine(
      * A swap that could not be saved is undone: the loaded routine goes back to the swaps the
      * runtime document holds, so what the screen shows is what a restart would resume.
      */
-    private suspend fun revertToDurableSubstitutions() {
+    private suspend fun revertToDurableSubstitutions(expectedCurrent: List<ExerciseSubstitutionSnapshot>) {
         val routine = coordinator._loadedRoutine.value ?: return
         val durable = activeRuntimeDocument?.exerciseSubstitutions ?: return
         if (exerciseSubstitutionsOf(routine) == durable) return
         val reverted = withExerciseSubstitutions(routine.copy(exercises = routine.exercises.map { it.asPrescribed() }), durable)
         if (coordinator._workoutState.value !is WorkoutState.Resting) return
+        // A newer swap that landed while the saved exercises were looked up wins.
+        if (exerciseSubstitutionsOf(coordinator._loadedRoutine.value) != expectedCurrent) return
         coordinator._loadedRoutine.value = reverted
         val hasBodyweight = reverted.exercises.any { it.exercise.isBodyweight }
         coordinator._sessionBodyweightState.value.let { state ->

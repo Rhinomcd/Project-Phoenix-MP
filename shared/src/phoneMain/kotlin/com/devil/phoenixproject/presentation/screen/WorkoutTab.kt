@@ -690,12 +690,16 @@ fun WorkoutTab(
                     var swapAwaitingPause by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
                     LaunchedEffect(swapAwaitingPause, isRestPaused) {
                         if (!swapAwaitingPause) return@LaunchedEffect
-                        // Opens only once this request's pause is in effect; a pause that never
-                        // lands leaves the rest running and the sheet closed.
+                        // Opens only once this request's pause is in effect. A pause that does not
+                        // land soon is given up (the rest keeps running, the sheet stays closed and
+                        // Swap can be tapped again); a later manual pause never opens the sheet.
                         if (isRestPaused) {
                             swapAwaitingPause = false
                             swapPausedRest = true
                             showSwapSheet = true
+                        } else {
+                            kotlinx.coroutines.delay(3_000)
+                            swapAwaitingPause = false
                         }
                     }
                     fun closeSwapSheet() {

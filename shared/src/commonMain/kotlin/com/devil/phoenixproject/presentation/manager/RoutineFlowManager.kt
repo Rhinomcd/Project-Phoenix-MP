@@ -709,28 +709,53 @@ class RoutineFlowManager(
             if (upcomingIndex == exerciseIndex) {
                 val params = coordinator._workoutParameters.value
                 val nextSetIndex = if (resting != null) resting.currentSet else coordinator._currentSetIndex.value
-                coordinator._workoutParameters.value = if (classificationChanged && resting != null && !newExercise.isBodyweight) {
-                    // Rest never published cable parameters for a bodyweight successor: publish
-                    // this exercise's own set now, so no earlier set's load or reps carry over.
-                    coordinator._userAdjustedWeightDuringRest = false
-                    params.copy(
-                        weightPerCableKg = lifecycleDelegate.resolveOccurrenceSetWeight(swapped, nextSetIndex),
-                        reps = swapped.setReps.getOrNull(nextSetIndex) ?: 0,
-                        programMode = swapped.programMode,
-                        echoLevel = swapped.getEchoLevelForSet(nextSetIndex),
-                        eccentricLoad = swapped.eccentricLoad,
-                        progressionRegressionKg = swapped.progressionKg,
-                        selectedExerciseId = newExercise.id,
-                        isAMRAP = swapped.isAmrapSet(nextSetIndex),
-                        stallDetectionEnabled = swapped.stallDetectionEnabled,
-                        warmupReps = Constants.DEFAULT_WARMUP_REPS,
-                        stopAtTop = swapped.stopAtTop,
-                        repCountTiming = swapped.repCountTiming,
-                    )
-                } else if (params.selectedExerciseId == previousExercise.id || classificationChanged) {
-                    params.copy(selectedExerciseId = newExercise.id)
-                } else {
-                    params
+                coordinator._workoutParameters.value = when {
+                    classificationChanged && resting != null && !newExercise.isBodyweight -> {
+                        // Rest never published cable parameters for a bodyweight successor: publish
+                        // this exercise's own set now, so no earlier set's load or reps carry over.
+                        coordinator._userAdjustedWeightDuringRest = false
+                        params.copy(
+                            weightPerCableKg = lifecycleDelegate.resolveOccurrenceSetWeight(swapped, nextSetIndex),
+                            reps = swapped.setReps.getOrNull(nextSetIndex) ?: 0,
+                            programMode = swapped.programMode,
+                            echoLevel = swapped.getEchoLevelForSet(nextSetIndex),
+                            eccentricLoad = swapped.eccentricLoad,
+                            progressionRegressionKg = swapped.progressionKg,
+                            selectedExerciseId = newExercise.id,
+                            isAMRAP = swapped.isAmrapSet(nextSetIndex),
+                            stallDetectionEnabled = swapped.stallDetectionEnabled,
+                            warmupReps = Constants.DEFAULT_WARMUP_REPS,
+                            stopAtTop = swapped.stopAtTop,
+                            repCountTiming = swapped.repCountTiming,
+                        )
+                    }
+
+                    classificationChanged -> {
+                        // Cable <-> bodyweight in Set Ready, or cable -> bodyweight during rest:
+                        // the load and warm-up reps follow the exercise that will run (a
+                        // bodyweight set has no cable load or warm-up reps); reps, mode and Echo
+                        // settings the user set are kept.
+                        coordinator._userAdjustedWeightDuringRest = false
+                        params.copy(
+                            weightPerCableKg = lifecycleDelegate.resolveOccurrenceSetWeight(swapped, nextSetIndex),
+                            warmupReps = if (newExercise.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS,
+                            selectedExerciseId = newExercise.id,
+                        )
+                    }
+
+                    params.selectedExerciseId == previousExercise.id -> params.copy(selectedExerciseId = newExercise.id)
+
+                    else -> params
+                }
+                if (classificationChanged) {
+                    when (val flow = coordinator._routineFlowState.value) {
+                        is RoutineFlowState.SetReady -> if (flow.exerciseIndex == exerciseIndex) {
+                            coordinator._routineFlowState.value = flow.copy(
+                                adjustedWeight = coordinator._workoutParameters.value.weightPerCableKg,
+                            )
+                        }
+                        else -> Unit
+                    }
                 }
                 if (resting != null && !newExercise.isBodyweight && previousExercise.isBodyweight) {
                     applyDefaultRackSelectionForExercise(swapped)

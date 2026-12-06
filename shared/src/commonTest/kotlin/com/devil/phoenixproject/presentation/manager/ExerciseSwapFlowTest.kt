@@ -284,4 +284,31 @@ class ExerciseSwapFlowTest {
             harness.cleanup()
         }
     }
+
+    @Test
+    fun `swapping to bodyweight in Set Ready drops the cable load and warm-up reps but keeps the reps set`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            loadEchoDeadliftRoutine(harness)
+            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
+            harness.fakeExerciseRepo.addExercise(plank)
+            harness.dwsm.enterSetReady(0, 0)
+            harness.dwsm.updateSetReadyReps(5)
+            val repsBefore = harness.coordinator.workoutParameters.value.reps
+
+            assertTrue(harness.dwsm.swapExercise(0, plank))
+            val params = harness.coordinator.workoutParameters.value
+            assertEquals(0f, params.weightPerCableKg)
+            assertEquals(0, params.warmupReps)
+            assertEquals(repsBefore, params.reps, "reps set here are kept")
+            assertEquals(plank.id, params.selectedExerciseId)
+            assertEquals(0f, assertIs<RoutineFlowState.SetReady>(harness.coordinator.routineFlowState.value).adjustedWeight)
+
+            assertTrue(harness.dwsm.swapExercise(0, null))
+            assertEquals(40f, harness.coordinator.workoutParameters.value.weightPerCableKg)
+            assertEquals(com.devil.phoenixproject.util.Constants.DEFAULT_WARMUP_REPS, harness.coordinator.workoutParameters.value.warmupReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
 }

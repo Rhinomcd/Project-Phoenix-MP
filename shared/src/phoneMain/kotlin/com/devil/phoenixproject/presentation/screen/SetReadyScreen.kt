@@ -169,16 +169,9 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
             routineExercise = currentExercise,
             exerciseRepository = exerciseRepository,
             onSwap = { replacement ->
-                val wasBodyweight = currentExercise.exercise.isBodyweight
-                if (viewModel.swapExercise(setReadyState.exerciseIndex, replacement)) {
-                    showSwapSheet = false
-                    // Cable <-> bodyweight changes what this set runs: rebuild Set Ready for it.
-                    val nowBodyweight = viewModel.loadedRoutine.value
-                        ?.exercises?.getOrNull(setReadyState.exerciseIndex)?.exercise?.isBodyweight
-                    if (nowBodyweight != null && nowBodyweight != wasBodyweight) {
-                        viewModel.enterSetReady(setReadyState.exerciseIndex, setReadyState.setIndex)
-                    }
-                }
+                // The manager updates this set's load for the exercise that will run and keeps
+                // the reps and Echo settings already set here.
+                if (viewModel.swapExercise(setReadyState.exerciseIndex, replacement)) showSwapSheet = false
             },
             onDismiss = { showSwapSheet = false },
         )

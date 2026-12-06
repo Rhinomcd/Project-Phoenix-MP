@@ -262,7 +262,8 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
             viewModel.enterSetReadyWithAdjustments(
                 exerciseIndex = exerciseIndex,
                 setIndex = 0,
-                adjustedWeight = adjustments.weight,
+                // A bodyweight exercise (including a swapped-in one) runs no cable load.
+                adjustedWeight = if (exercise.exercise.isBodyweight) 0f else adjustments.weight,
                 adjustedReps = adjustments.reps,
                 adjustedEchoLevel = adjustments.echoLevel,
                 adjustedEccentricLoad = adjustments.eccentricLoad,

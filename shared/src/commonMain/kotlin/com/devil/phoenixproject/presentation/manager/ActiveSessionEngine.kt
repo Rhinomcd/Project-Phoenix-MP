@@ -6067,7 +6067,11 @@ class ActiveSessionEngine(
         selectBodyweightVariant(exerciseKey, selectedVariant)
 
         val currentSetIndex = coordinator._currentSetIndex.value
-        val plannedReps = currentExercise.setReps.getOrNull(currentSetIndex)?.coerceAtLeast(0) ?: 0
+        val routineReps = currentExercise.setReps.getOrNull(currentSetIndex)?.coerceAtLeast(0) ?: 0
+        // A set swapped in as bodyweight keeps the reps chosen for it before it started.
+        val plannedReps = coordinator._workoutParameters.value.reps
+            .takeIf { currentExercise.swappedFrom != null && it > 0 }
+            ?: routineReps
 
         coordinator._workoutState.value = WorkoutState.BodyweightRepEntry(
             exerciseKey = exerciseKey,

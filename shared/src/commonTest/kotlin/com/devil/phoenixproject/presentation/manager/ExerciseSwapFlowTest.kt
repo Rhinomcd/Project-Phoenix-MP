@@ -311,4 +311,51 @@ class ExerciseSwapFlowTest {
             harness.cleanup()
         }
     }
+
+    @Test
+    fun `a set swapped to bodyweight in Set Ready prefills rep entry with the reps chosen there`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            loadEchoDeadliftRoutine(harness)
+            val pushUp = Exercise(id = "push-up-001", name = "Push Up", muscleGroup = "Chest", isBodyweightOverride = true)
+            harness.fakeExerciseRepo.addExercise(pushUp)
+            harness.dwsm.enterSetReady(0, 0)
+            harness.dwsm.updateSetReadyReps(5)
+            assertTrue(harness.dwsm.swapExercise(0, pushUp))
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            harness.activeSessionEngine.handleSetCompletion(
+                harness.activeSessionEngine.currentExecutionLeaseForTest(),
+                SetEndReason.TARGET_REPS_REACHED,
+            )
+            runCurrent()
+            val entry = assertIs<WorkoutState.BodyweightRepEntry>(harness.coordinator.workoutState.value)
+            assertEquals(5, entry.plannedReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `starting a later exercise swapped to bodyweight in the overview runs no warm-up reps`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            val routine = createTestRoutine(exerciseCount = 2, setsPerExercise = 2)
+            routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
+            harness.fakeExerciseRepo.addExercise(plank)
+            harness.dwsm.enterRoutineOverview(routine)
+            advanceUntilIdle()
+
+            assertTrue(harness.dwsm.swapExercise(1, plank))
+            harness.dwsm.enterSetReady(1, 0)
+            assertEquals(0, harness.coordinator.workoutParameters.value.warmupReps)
+
+            harness.dwsm.enterSetReady(0, 0)
+            assertEquals(com.devil.phoenixproject.util.Constants.DEFAULT_WARMUP_REPS, harness.coordinator.workoutParameters.value.warmupReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
 }

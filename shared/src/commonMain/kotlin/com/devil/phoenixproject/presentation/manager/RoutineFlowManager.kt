@@ -1410,6 +1410,8 @@ class RoutineFlowManager(
             progressionRegressionKg = progressionKg,
             isJustLift = false,
             useAutoStart = false,
+            // A bodyweight set runs no warm-up reps (also what recovery validates).
+            warmupReps = if (exercise.exercise.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS,
         )
         lifecycleDelegate.mutateConfigurationInputs {
             coordinator._currentExerciseIndex.value = exerciseIndex
@@ -1493,6 +1495,8 @@ class RoutineFlowManager(
             progressionRegressionKg = progressionKg,
             isJustLift = false,
             useAutoStart = false,
+            // A bodyweight set runs no warm-up reps (also what recovery validates).
+            warmupReps = if (exercise.exercise.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS,
         )
         lifecycleDelegate.mutateConfigurationInputs {
             coordinator._currentExerciseIndex.value = exerciseIndex

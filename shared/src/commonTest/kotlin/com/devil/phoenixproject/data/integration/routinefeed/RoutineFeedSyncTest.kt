@@ -344,6 +344,35 @@ class RoutineFeedSyncTest {
     }
 
     @Test
+    fun interruptedLegacyPassRunsAgainUntilEveryFileIsClassified() = runTest {
+        val fixture = Fixture()
+        fixture.content = "not Phoenix CSV"
+        // A.csv (valid) sorts before Push.CSV (invalid).
+        fixture.extraEntries = """,{"name":"A.csv","path":"feed/A.csv","sha":"a","type":"file"}"""
+        fixture.goodPath = "/repos/owner/routines/contents/feed/A.csv"
+        fixture.settings.putString(
+            RoutineFeedSync.SETTINGS_KEY,
+            """{"default":{"feed/Push.CSV":"sha-one","feed/A.csv":"a"}}""",
+        )
+        // Fail the second outcome write, after A.csv is recorded and before Push.CSV is.
+        var rejectedWrites = 0
+        val failing = object : Settings by fixture.settings {
+            override fun putString(key: String, value: String) {
+                if (key == RoutineFeedSync.REJECTED_KEY && ++rejectedWrites == 2) throw IllegalStateException("disk full")
+                fixture.settings.putString(key, value)
+            }
+        }
+        fixture.sync(settings = failing).syncOnce()
+        assertFalse(fixture.settings.hasKey(RoutineFeedSync.CLASSIFIED_KEY))
+
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals(1, sync.status.value.rejectedFiles)
+        assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
+        fixture.client.close()
+    }
+
+    @Test
     fun withoutConfigStatusIsNotConfigured() = runTest {
         val fixture = Fixture()
         assertFalse(fixture.sync(config = null).status.value.configured)

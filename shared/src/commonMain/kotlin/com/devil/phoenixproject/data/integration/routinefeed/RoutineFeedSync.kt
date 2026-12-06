@@ -77,7 +77,8 @@ class RoutineFeedSync(
                 .toMutableMap()
             // Builds before rejection tracking recorded SHAs without an outcome. Re-check those
             // files once, classify only, so an earlier rejection isn't reported as up to date.
-            val legacyUnclassified = profileId !in recordedRejected
+            val classified = settings.getString(CLASSIFIED_KEY, "").split(',').filter { it.isNotEmpty() }.toSet()
+            val legacyUnclassified = profileId !in classified
             val pending = listing.filter { shaByPath[it.path] != it.sha || legacyUnclassified }.sortedBy { it.name }
             val fetched = pending.map { entry ->
                 val content = try {
@@ -130,8 +131,9 @@ class RoutineFeedSync(
                 settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
                 settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
             }
-            // Marks this profile as classified even when nothing was pending.
+            // Only a complete pass marks the profile classified; an interrupted one runs again.
             settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
+            if (legacyUnclassified) settings.putString(CLASSIFIED_KEY, (classified + profileId).joinToString(","))
             rejectedCount = rejectedByPath.size
             finished = true
         } catch (e: CancellationException) {
@@ -192,5 +194,6 @@ class RoutineFeedSync(
         const val KEY_ERROR = "routine_feed_last_error"
         const val KEY_REJECTED = "routine_feed_last_rejected_files"
         const val REJECTED_KEY = "routine_feed_rejected_sha_by_path"
+        const val CLASSIFIED_KEY = "routine_feed_rejections_classified_profiles"
     }
 }

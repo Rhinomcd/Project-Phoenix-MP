@@ -11,6 +11,16 @@ import kotlinx.serialization.json.JsonElement
  */
 fun Int.sanitizeEccentricLoad(): Int = this.coerceIn(0, 150)
 
+/**
+ * Whether restore may mark the row's Echo settings as recorded: the backup must say so
+ * and carry both settings, with an eccentric load that needed no clamping. A flag with a
+ * missing setting would vouch for the restore defaults (level 1, 100%).
+ */
+fun WorkoutSessionBackup.hasTrustedEchoSettings(): Boolean {
+    val load = eccentricLoad ?: return false
+    return echoSettingsRecorded && echoLevel != null && load == load.sanitizeEccentricLoad()
+}
+
 /** Clamp an imported per-rep progression to the machine's command limit (defense in depth next to the command path). */
 fun Float.sanitizeProgressionKg(): Float =
     if (isFinite()) coerceIn(-CommandLimits.MAX_PROGRESSION_KG, CommandLimits.MAX_PROGRESSION_KG) else 0f
@@ -42,8 +52,10 @@ data class WorkoutSessionBackup(
     val workingReps: Int,
     val isJustLift: Boolean,
     val stopAtTop: Boolean,
-    val eccentricLoad: Int = 100,
-    val echoLevel: Int = 1,
+    // Nullable so restore can tell a missing setting from a stored one; restore falls back
+    // to 100% / level 1 and only trusts [echoSettingsRecorded] when both are present.
+    val eccentricLoad: Int? = null,
+    val echoLevel: Int? = null,
     val exerciseId: String? = null,
     val exerciseName: String? = null,
     val routineSessionId: String? = null,

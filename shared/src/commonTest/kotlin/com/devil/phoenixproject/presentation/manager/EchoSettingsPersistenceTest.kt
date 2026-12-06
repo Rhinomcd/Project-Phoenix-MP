@@ -14,10 +14,13 @@ import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.TestFixtures
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -63,6 +66,114 @@ class EchoSettingsPersistenceTest {
             assertEquals("Echo EPIC, eccentric 130%", CsvExporter.formatSetNotes(session))
             val row = CsvExporter.generateStrongCsv(listOf(session), WeightUnit.KG).lines()[1]
             assertTrue(row.endsWith(",\"Echo EPIC, eccentric 130%\","), row)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    /**
+     * The parameter-update API accepts edits during an active set. They are meant for the
+     * next set; the row must keep the settings in the start frame the trainer received.
+     */
+    @Test
+    fun midSetEchoEditDoesNotRewriteTheRunningSetsSettings() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val exerciseId = requireNotNull(TestFixtures.benchPress.id)
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.fakeExerciseRepo.addExercise(TestFixtures.benchPress)
+            val started = WorkoutParameters(
+                programMode = ProgramMode.Echo,
+                reps = 8,
+                warmupReps = 0,
+                weightPerCableKg = 20f,
+                selectedExerciseId = exerciseId,
+                echoLevel = EchoLevel.EPIC,
+                eccentricLoad = EccentricLoad.LOAD_130,
+            )
+            harness.dwsm.updateWorkoutParameters(started)
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+
+            harness.dwsm.updateWorkoutParameters(
+                started.copy(echoLevel = EchoLevel.HARDEST, eccentricLoad = EccentricLoad.LOAD_100),
+            )
+            advanceUntilIdle()
+            assertEquals(
+                EchoLevel.HARDEST,
+                harness.coordinator._workoutParameters.value.echoLevel,
+                "precondition: the mid-set edit reached the coordinator",
+            )
+
+            harness.coordinator._repCount.value = RepCount(workingReps = 8, totalReps = 8, isWarmupComplete = true)
+            harness.activeSessionEngine.handleSetCompletion(
+                harness.activeSessionEngine.currentExecutionLeaseForTest(),
+                SetEndReason.TARGET_REPS_REACHED,
+            )
+            advanceUntilIdle()
+
+            val session = harness.fakeWorkoutRepo.allSessions().single()
+            assertEquals(EchoLevel.EPIC.levelValue, session.echoLevel)
+            assertEquals(130, session.eccentricLoad)
+            assertTrue(session.echoSettingsRecorded)
+            assertEquals("Echo EPIC, eccentric 130%", CsvExporter.formatSetNotes(session))
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    /**
+     * A routine CSV can put Echo on a bodyweight row. The engine sends no frame for a
+     * bodyweight set, so the row must never export an Echo level it did not run.
+     */
+    @Test
+    fun bodyweightSetInAnEchoRowNeverExportsAnEchoLevel() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val pushUp = Exercise(
+                id = "bw-echo",
+                name = "Push Up",
+                muscleGroup = "Chest",
+                muscleGroups = "Chest",
+                equipment = "",
+                isCustom = true,
+            )
+            val routine = Routine(
+                id = "bw-echo-routine",
+                name = "Bodyweight Echo",
+                exercises = listOf(
+                    RoutineExercise(
+                        id = "rex-bw-echo",
+                        exercise = pushUp,
+                        orderIndex = 0,
+                        setReps = listOf(10),
+                        weightPerCableKg = 0f,
+                        programMode = ProgramMode.Echo,
+                        echoLevel = EchoLevel.EPIC,
+                        eccentricLoad = EccentricLoad.LOAD_130,
+                        duration = 1,
+                    ),
+                ),
+            )
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.fakeExerciseRepo.addExercise(pushUp)
+            harness.dwsm.loadRoutine(routine)
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+            advanceTimeBy(1_500)
+            runCurrent()
+            val variant = com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+                .getDefaultVariantForExercise(pushUp.name)
+            harness.activeSessionEngine.confirmBodyweightSetResult(reps = 10, variant = variant)
+            advanceUntilIdle()
+
+            val session = harness.fakeWorkoutRepo.allSessions().single()
+            assertFalse(session.echoSettingsRecorded)
+            val notes = CsvExporter.formatSetNotes(session)
+            assertFalse(notes.startsWith("Echo "), "bodyweight set exported an Echo level: $notes")
         } finally {
             harness.cleanup()
         }
@@ -118,15 +229,15 @@ class EchoSettingsPersistenceTest {
             advanceUntilIdle()
 
             val sessions = harness.fakeWorkoutRepo.allSessions()
+            val completed = sessions.single { it.totalReps == 8 }
+            assertTrue(completed.echoSettingsRecorded)
+            assertEquals("Echo HARD, eccentric 120%", CsvExporter.formatSetNotes(completed))
+            // The no-lease Stop has no start frame for this set, so the coordinator's
+            // settings are not evidence of what ran: the row exports as plain Echo.
             val stopped = sessions.single { it.totalReps == 5 }
             assertEquals(ProgramMode.Echo.displayName, stopped.mode)
-            assertEquals(EchoLevel.HARD.levelValue, stopped.echoLevel)
-            assertEquals(120, stopped.eccentricLoad)
-            assertTrue(stopped.echoSettingsRecorded)
-            assertEquals("Echo HARD, eccentric 120%", CsvExporter.formatSetNotes(stopped))
-            sessions.forEach {
-                assertEquals(EchoLevel.HARD.levelValue, it.echoLevel, "every saved Echo set keeps its level")
-            }
+            assertFalse(stopped.echoSettingsRecorded)
+            assertEquals("Echo", CsvExporter.formatSetNotes(stopped))
         } finally {
             harness.cleanup()
         }

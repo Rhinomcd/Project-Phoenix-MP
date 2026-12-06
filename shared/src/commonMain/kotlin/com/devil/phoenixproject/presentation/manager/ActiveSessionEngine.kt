@@ -8950,10 +8950,14 @@ class ActiveSessionEngine(
                                 // normalization therefore did not change either value on the
                                 // trainer. Freeze the original start metadata so an active-set
                                 // edit intended for the next set cannot rewrite this completion.
+                                // The Echo level and eccentric load in this frame are what the
+                                // set ran with; the coordinator's copy can change mid-set.
                                 context.copy(
                                     completionFacts = context.completionFacts.copy(
                                         executedWeightPerCableKg = warmupOverrideParams.weightPerCableKg,
                                         executedProgressionKg = bleParams.progressionRegressionKg,
+                                        executedEchoLevel = commandParams.echoLevel,
+                                        executedEccentricLoad = commandParams.eccentricLoad,
                                     ),
                                 )
                             } else {
@@ -9506,11 +9510,15 @@ class ActiveSessionEngine(
             mode = if (swappedEchoToBodyweight) ProgramMode.OldSchool.displayName else params.programMode.displayName,
             reps = params.reps,
             weightPerCableKg = recordedWeightPerCableKg,
-            // The set's actual Echo settings; without these the row kept the model
-            // defaults (HARDEST, 100%) whatever level ran.
-            eccentricLoad = params.eccentricLoad.percentage,
-            echoLevel = params.echoLevel.levelValue,
-            echoSettingsRecorded = true,
+            // The Echo settings in the start frame the trainer accepted. The coordinator's
+            // params can be edited mid-set, so they are not what ran. With no Echo frame
+            // (bodyweight, or a set whose command never went out) the row keeps the model
+            // defaults and is not marked recorded, so exports write plain `Echo`.
+            eccentricLoad = (completion.executedEccentricLoad ?: params.eccentricLoad).percentage,
+            echoLevel = (completion.executedEchoLevel ?: params.echoLevel).levelValue,
+            echoSettingsRecorded = recordsAsEcho &&
+                completion.executedEchoLevel != null &&
+                completion.executedEccentricLoad != null,
             // The program frame carries progression verbatim (BlePacketFactory
             // 0x5C) and nothing bounds it, so the request IS the command here.
             progressionKg = executedParams.progressionRegressionKg,
@@ -11180,6 +11188,8 @@ class ActiveSessionEngine(
                     params,
                     legacyContext?.completionFacts?.executedWeightPerCableKg,
                 )
+                val legacyExecutedEchoLevel = legacyContext?.completionFacts?.executedEchoLevel
+                val legacyExecutedEccentricLoad = legacyContext?.completionFacts?.executedEccentricLoad
                 val legacyLogicalSetKey = legacyContext?.completionFacts?.routineIdentity?.logicalSetKey
                     ?: coordinator.currentRoutineSessionId?.let { routineSessionId ->
                         currentExercise?.let { exercise ->
@@ -11248,9 +11258,13 @@ class ActiveSessionEngine(
                     mode = params.programMode.displayName,
                     reps = params.reps,
                     weightPerCableKg = recordedWeightPerCableKg,
-                    eccentricLoad = params.eccentricLoad.percentage,
-                    echoLevel = params.echoLevel.levelValue,
-                    echoSettingsRecorded = true,
+                    // Only the start frame's Echo settings count as recorded; without a
+                    // frozen start frame for this set the row is saved as plain Echo.
+                    eccentricLoad = (legacyExecutedEccentricLoad ?: params.eccentricLoad).percentage,
+                    echoLevel = (legacyExecutedEchoLevel ?: params.echoLevel).levelValue,
+                    echoSettingsRecorded = params.isEchoMode &&
+                        legacyExecutedEchoLevel != null &&
+                        legacyExecutedEccentricLoad != null,
                     totalReps = repCount.totalReps,
                     workingReps = repCount.workingReps,
                     warmupReps = repCount.warmupReps,

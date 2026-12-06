@@ -1656,7 +1656,8 @@ abstract class BaseDataBackupManager(
                                                 optionalParentCompatible("routine", it) &&
                                                     queries.selectRoutineById(it).executeAsOneOrNull() != null
                                             }.also { if (session.routineId != null && it == null) repairedReferences++ }
-                                            val safeEccentricLoad = session.eccentricLoad.sanitizeEccentricLoad()
+                                            val safeEccentricLoad = (session.eccentricLoad ?: 100).sanitizeEccentricLoad()
+                                            val echoSettingsRecorded = session.hasTrustedEchoSettings()
                                             val resolvedRoutineSessionId = sanitizeRoutineSessionId(session.routineSessionId)
                                             val sanitizedRoutineName = LegacyLabelSanitizer.sanitizeRoutineName(session.routineName)
                                             val resolvedRoutineName = when {
@@ -1700,7 +1701,7 @@ abstract class BaseDataBackupManager(
 
                                             val existingSession = queries.selectSessionById(session.id).executeAsOneOrNull()
                                             if (existingSession == null) {
-                                                if (session.eccentricLoad != safeEccentricLoad) {
+                                                if (session.eccentricLoad != null && session.eccentricLoad != safeEccentricLoad) {
                                                     Logger.w { "Streaming import: session ${session.id} eccentricLoad ${session.eccentricLoad}% clamped to $safeEccentricLoad% (hardware limit)" }
                                                 }
 
@@ -1719,7 +1720,7 @@ abstract class BaseDataBackupManager(
                                                         isJustLift = if (session.isJustLift) 1L else 0L,
                                                         stopAtTop = if (session.stopAtTop) 1L else 0L,
                                                         eccentricLoad = safeEccentricLoad.toLong(),
-                                                        echoLevel = session.echoLevel.toLong(),
+                                                        echoLevel = (session.echoLevel ?: 1).toLong(),
                                                         exerciseId = sessionExerciseId,
                                                         exerciseName = session.exerciseName,
                                                         routineSessionId = resolvedRoutineSessionId,
@@ -1765,7 +1766,7 @@ abstract class BaseDataBackupManager(
                                                         // Imported backup records have no trusted load provenance.
                                                         routineModifierApplied = 1L,
                                                     )
-                                                    if (session.echoSettingsRecorded) {
+                                                    if (echoSettingsRecorded) {
                                                         queries.updateSessionEchoSettingsRecorded(
                                                             id = session.id,
                                                             echoSettingsRecorded = 1L,

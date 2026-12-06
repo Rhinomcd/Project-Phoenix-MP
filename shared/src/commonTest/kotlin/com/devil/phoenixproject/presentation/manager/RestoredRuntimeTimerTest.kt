@@ -2,6 +2,7 @@ package com.devil.phoenixproject.presentation.manager
 
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeDocument
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeResumeResult
+import com.devil.phoenixproject.data.repository.ExerciseSubstitutionSnapshot
 import com.devil.phoenixproject.data.repository.RestoredRetrySourceAuthoritySnapshot
 import com.devil.phoenixproject.data.repository.RestoredTeardownSeedSnapshot
 import com.devil.phoenixproject.data.repository.RestoredWorkoutCommandTemplateSnapshot
@@ -136,6 +137,40 @@ class RestoredRuntimeTimerTest {
             assertEquals(0, harness.dwsm.restTransitionNavigationLookupsForTest)
             assertEquals(restoredOwner, harness.activeSessionEngine.currentRestoredRestTimerOwnerForTest())
             assertEquals(40, harness.coordinator._restSecondsRemaining.value)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `a swap made after set 1 of the same exercise survives a restart and the restored rest refuses new swaps`() = runTest {
+        val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
+        try {
+            val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2, weightKg = 25f)
+            val prescribed = routine.exercises.first().exercise
+            val alternate = com.devil.phoenixproject.testutil.TestFixtures.squat
+            harness.fakeExerciseRepo.addExercise(prescribed)
+            harness.fakeExerciseRepo.addExercise(alternate)
+            // Set 1 ran (and recorded) the prescribed exercise; the remaining sets were swapped.
+            val installed = installTimerRuntime(
+                harness = harness,
+                routineSessionId = "restored-swap",
+                restDeadlineEpochMs = wallClockEpochMs + 30_000L,
+                routineOverride = routine,
+                exerciseSubstitutions = listOf(
+                    ExerciseSubstitutionSnapshot(routine.exercises.first().id, alternate.id, alternate.name),
+                ),
+            )
+
+            assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
+            runCurrent()
+
+            val restored = assertNotNull(harness.coordinator.loadedRoutine.value).exercises.first()
+            assertEquals(alternate.id, restored.exercise.id, "the restart keeps running the alternate")
+            assertEquals(prescribed.id, restored.swappedFrom?.id)
+            assertFalse(harness.dwsm.canSwapExercise(0), "a restored rest refuses new swaps")
+            assertFalse(harness.dwsm.swapExercise(0, null))
         } finally {
             harness.cleanup()
         }
@@ -782,6 +817,7 @@ class RestoredRuntimeTimerTest {
         isRestPaused: Boolean = false,
         planCase: TimerPlanCase = TimerPlanCase.NORMAL,
         routineOverride: Routine? = null,
+        exerciseSubstitutions: List<ExerciseSubstitutionSnapshot> = emptyList(),
     ): InstalledTimerRuntime {
         val routine = routineOverride ?: WorkoutStateFixtures.createTestRoutine(
             exerciseCount = 1,
@@ -807,7 +843,7 @@ class RestoredRuntimeTimerTest {
             pausedRestRemainingSeconds = pausedRestRemainingSeconds,
             isRestPaused = isRestPaused,
             planCase = planCase,
-        )
+        ).copy(exerciseSubstitutions = exerciseSubstitutions)
         harness.fakeCompletedSetRepo.setSessionRoutine(sourceStableSessionId, routineSessionId)
         harness.fakeCompletedSetRepo.insertCompletedSet(
             CompletedSet(

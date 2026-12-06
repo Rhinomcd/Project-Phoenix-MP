@@ -228,7 +228,7 @@ object RoutineCsvCodec {
             // travels by name and matches the importing device's own exercise of that name.
             val reference = alternate.exercise.id?.takeIf { it.isNotBlank() && !alternate.exercise.isCustom }
                 ?: alternate.exercise.name
-            "${alternate.direction.csvToken}:$reference"
+            "${alternate.direction.csvToken}:${escapeAlternate(reference)}"
         },
     )
 
@@ -532,7 +532,7 @@ object RoutineCsvCodec {
      */
     private fun parseAlternates(row: RawRow, issues: MutableList<RoutineCsvIssue>, layout: Layout): List<RoutineCsvAlternateDraft> {
         if (!layout.hasAlternates) return emptyList()
-        val entries = parsePipeList(row.text(COL_ALTERNATES)).map { it.trim() }.filter { it.isNotEmpty() }
+        val entries = splitAlternates(row.text(COL_ALTERNATES)).map { it.trim() }.filter { it.isNotEmpty() }
         if (entries.size > RoutineCsvFormat.MAX_ALTERNATES) {
             issues += RoutineCsvIssue(row.line, "alternates lists more than ${RoutineCsvFormat.MAX_ALTERNATES} exercises.")
             return emptyList()
@@ -795,6 +795,34 @@ object RoutineCsvCodec {
     }
 
     /** Pipe-separated opaque entries as written (trimmed per entry); blank means none. */
+    /** `\|` and `\\` keep a pipe or backslash inside an alternate's name. */
+    private fun escapeAlternate(reference: String): String = reference.replace("\\", "\\\\").replace("|", "\\|")
+
+    /** Split the alternates cell on unescaped pipes, unescaping `\|` and `\\`. */
+    private fun splitAlternates(cell: String): List<String> {
+        if (cell.isEmpty()) return emptyList()
+        val entries = mutableListOf<String>()
+        val current = StringBuilder()
+        var i = 0
+        while (i < cell.length) {
+            val c = cell[i]
+            when {
+                c == '\\' && i + 1 < cell.length && (cell[i + 1] == '|' || cell[i + 1] == '\\') -> {
+                    current.append(cell[i + 1])
+                    i++
+                }
+                c == '|' -> {
+                    entries += current.toString()
+                    current.clear()
+                }
+                else -> current.append(c)
+            }
+            i++
+        }
+        entries += current.toString()
+        return entries
+    }
+
     private fun parsePipeList(cell: String): List<String> =
         if (cell.isEmpty()) emptyList() else cell.split('|').map { it.trim() }
 

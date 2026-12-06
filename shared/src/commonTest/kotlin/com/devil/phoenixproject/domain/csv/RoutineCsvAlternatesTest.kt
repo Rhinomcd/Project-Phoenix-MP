@@ -166,6 +166,22 @@ class RoutineCsvAlternatesTest {
     }
 
     @Test
+    fun aPipeInsideANameSurvivesTheRoundTrip() {
+        val custom = Exercise(id = "custom_7", name = "Face Pull | Rope \\ v2", muscleGroup = "Back", isCustom = true)
+        val exported = assertIs<RoutineCsvExportResult.Exported>(
+            RoutineCsvCodec.encode(routine(listOf(ExerciseAlternate(custom, AlternateDirection.HARDER), ExerciseAlternate(goodMorning, AlternateDirection.EASIER))), null, null),
+        )
+        val draft = parsed(exported.content).single().exercises.single()
+        assertEquals(
+            listOf(
+                RoutineCsvAlternateDraft(AlternateDirection.HARDER, "Face Pull | Rope \\ v2"),
+                RoutineCsvAlternateDraft(AlternateDirection.EASIER, "Good_Morning"),
+            ),
+            draft.alternates,
+        )
+    }
+
+    @Test
     fun aSwapMadeDuringAWorkoutIsNeverExported() {
         val base = routine(listOf(ExerciseAlternate(conventional, AlternateDirection.HARDER)))
         val swapped = base.copy(exercises = base.exercises.map { it.swappedTo(conventional) })

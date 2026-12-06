@@ -671,7 +671,11 @@ class RoutineFlowManager(
         val target = routine.exercises.getOrNull(exerciseIndex) ?: return false
         if (!canSwapExercise(exerciseIndex)) return false
         val swapped = target.swappedTo(replacement)
-        if (swapped == target) return true
+        if (swapped == target) {
+            // Already running it: re-save, in case an earlier persistence attempt failed.
+            lifecycleDelegate.persistExerciseSubstitutions()
+            return true
+        }
         supersedeConfigurationInputIntent()
         val updated = routine.copy(
             exercises = routine.exercises.toMutableList().also { it[exerciseIndex] = swapped },
@@ -681,6 +685,14 @@ class RoutineFlowManager(
         val classificationChanged = previousExercise.isBodyweight != newExercise.isBodyweight
         lifecycleDelegate.mutateConfigurationInputs {
             coordinator._loadedRoutine.value = updated
+            // Keep the session bodyweight prompt in step with the exercises that will run;
+            // a body weight already entered this session is kept.
+            val hasBodyweight = updated.exercises.any { it.exercise.isBodyweight }
+            coordinator._sessionBodyweightState.value.let { state ->
+                if (state.routineHasBodyweight != hasBodyweight) {
+                    coordinator._sessionBodyweightState.value = state.copy(routineHasBodyweight = hasBodyweight)
+                }
+            }
             when (val flow = coordinator._routineFlowState.value) {
                 is RoutineFlowState.Overview -> coordinator._routineFlowState.value = flow.copy(routine = updated)
                 else -> Unit

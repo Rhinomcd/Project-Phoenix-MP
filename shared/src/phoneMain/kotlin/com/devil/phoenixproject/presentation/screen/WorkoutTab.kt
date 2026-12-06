@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -683,11 +684,13 @@ fun WorkoutTab(
                     // prescribed set mid-choice; closing it resumes the rest it paused.
                     var swapPausedRest by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
                     val swapIndex = workoutState.nextExerciseIndex
+                    val restPausedNow by rememberUpdatedState(isRestPaused)
                     fun closeSwapSheet() {
                         showSwapSheet = false
                         if (swapPausedRest) {
                             swapPausedRest = false
-                            onToggleRestPause()
+                            // Resume only a rest this sheet actually paused (a failed pause stays put).
+                            if (restPausedNow) onToggleRestPause()
                         }
                     }
                     if (showSwapSheet && nextExercise != null && swapIndex != null) {

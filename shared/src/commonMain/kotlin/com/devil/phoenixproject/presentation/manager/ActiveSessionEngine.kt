@@ -1364,7 +1364,9 @@ class ActiveSessionEngine(
             template.echoLevel == exercise.getEchoLevelForSet(preparation.sourceSetIndex) &&
             template.eccentricLoad == exercise.eccentricLoad &&
             sameMachineWeight(template.progressionRegressionKg, exercise.progressionKg) &&
-            template.selectedExerciseId == exercise.exercise.id &&
+            // A recorded swap may have changed this entry after its set ran (swap between sets
+            // of the same exercise): the set recorded the exercise it actually ran.
+            (template.selectedExerciseId == exercise.exercise.id || exercise.swappedFrom != null) &&
             template.stopAtTop == exercise.stopAtTop &&
             template.stallDetectionEnabled == exercise.stallDetectionEnabled &&
             template.repCountTiming == exercise.repCountTiming &&

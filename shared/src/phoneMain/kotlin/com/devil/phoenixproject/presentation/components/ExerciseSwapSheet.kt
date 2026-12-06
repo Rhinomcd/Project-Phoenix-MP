@@ -173,7 +173,7 @@ fun ExerciseSwapSheet(
                 items(alternates, key = { "alt:" + choiceKey(it.exercise) }) { choice ->
                     SwapRow(
                         title = choice.exercise.displayName,
-                        subtitle = listOfNotNull(choice.direction?.label, choice.exercise.muscleGroups.takeIf { it.isNotBlank() })
+                        subtitle = listOfNotNull(choice.direction?.label, muscleLine(choice.exercise).takeIf { it.isNotBlank() })
                             .joinToString(" · "),
                         icon = directionIcon(choice.direction),
                         selected = sameLibraryExercise(choice.exercise, current),
@@ -208,7 +208,7 @@ fun ExerciseSwapSheet(
             items(others, key = { "lib:" + choiceKey(it.exercise) }) { choice ->
                 SwapRow(
                     title = choice.exercise.displayName,
-                    subtitle = choice.exercise.muscleGroups,
+                    subtitle = muscleLine(choice.exercise),
                     icon = Icons.Default.SwapHoriz,
                     selected = sameLibraryExercise(choice.exercise, current),
                     onClick = { onSwap(choice.exercise) },
@@ -219,6 +219,10 @@ fun ExerciseSwapSheet(
 }
 
 private fun choiceKey(exercise: Exercise): String = exercise.id ?: exercise.name
+
+/** "Hamstrings, Lower Back" from the stored comma list. */
+private fun muscleLine(exercise: Exercise): String =
+    exercise.muscleGroups.split(",").map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
 
 /** Icon for an alternate's direction; a library pick has none. */
 fun directionIcon(direction: AlternateDirection?): ImageVector = when (direction) {

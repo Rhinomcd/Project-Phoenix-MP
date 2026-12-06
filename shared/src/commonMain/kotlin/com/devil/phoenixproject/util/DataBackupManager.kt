@@ -2110,6 +2110,21 @@ abstract class BaseDataBackupManager(
                                                     if (mapRoutineExerciseToBackup(existing).copy(alternates = emptyList()) ==
                                                         normalizedExercise.copy(alternates = emptyList())
                                                     ) {
+                                                        // A matching row without alternates takes the backup's;
+                                                        // alternates already on the device are kept as they are.
+                                                        if (exercise.alternates.isNotEmpty() &&
+                                                            queries.selectAlternatesForRoutineExercise(exercise.id).executeAsList().isEmpty()
+                                                        ) {
+                                                            exercise.alternates.forEachIndexed { order, alternate ->
+                                                                queries.insertRoutineExerciseAlternate(
+                                                                    routineExerciseId = exercise.id,
+                                                                    orderIndex = order.toLong(),
+                                                                    exerciseId = alternate.exerciseId,
+                                                                    exerciseName = alternate.exerciseName,
+                                                                    direction = alternate.direction,
+                                                                )
+                                                            }
+                                                        }
                                                         routineExercisesSkipped++
                                                         recordParent("routineExercise", exercise.id, BackupParentStatus.MATCHING)
                                                     } else {

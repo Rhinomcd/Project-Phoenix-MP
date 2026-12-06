@@ -474,6 +474,9 @@ fun NavGraph(
                 onNavigateToDiagnostics = {
                     navController.navigate(NavigationRoutes.Diagnostics.route)
                 },
+                onNavigateToLinkAccount = {
+                    navController.navigate(NavigationRoutes.LinkAccount.route)
+                },
                 onNavigateToIntegrations = {
                     navController.navigate(NavigationRoutes.Integrations.route)
                 },

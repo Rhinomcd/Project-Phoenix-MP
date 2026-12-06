@@ -163,6 +163,7 @@ class ProfileSettingsSeparationContractTest {
                 onDeleteAllWorkouts: (String) -> Unit,
                 onNavigateToConnectionLogs: () -> Unit,
                 onNavigateToDiagnostics: () -> Unit,
+                onNavigateToLinkAccount: () -> Unit,
                 onNavigateToIntegrations: () -> Unit,
                 connectionError: String?,
                 onClearConnectionError: () -> Unit,
@@ -244,7 +245,7 @@ class ProfileSettingsSeparationContractTest {
         assertInOrder(
             body,
             listOf(
-                "MyIntegrationsCard(onOpenIntegrations = onNavigateToIntegrations)",
+                "MyIntegrationsCard(",
                 "Res.string.settings_appearance",
                 "Res.string.settings_language",
                 "Res.string.settings_video_behavior",
@@ -254,6 +255,7 @@ class ProfileSettingsSeparationContractTest {
             ),
         )
         listOf(
+            "onNavigateToLinkAccount",
             "onNavigateToIntegrations",
             "autoBackupEnabled",
             "includeRawTelemetryInBackups",
@@ -388,6 +390,7 @@ class ProfileSettingsSeparationContractTest {
             "onDynamicColorEnabledChange = onDynamicColorEnabledChange",
             "onNavigateToConnectionLogs" to "NavigationRoutes.ConnectionLogs.route",
             "onNavigateToDiagnostics" to "NavigationRoutes.Diagnostics.route",
+            "onNavigateToLinkAccount" to "NavigationRoutes.LinkAccount.route",
             "onNavigateToIntegrations" to "NavigationRoutes.Integrations.route",
         ).forEach { contract ->
             when (contract) {

@@ -81,7 +81,11 @@ import org.koin.compose.koinInject
  * one status line each. Nothing here shows a host, repo or token.
  */
 @Composable
-fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modifier) {
+fun MyIntegrationsCard(
+    onOpenIntegrations: () -> Unit,
+    onOpenPortalAccount: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val koin = getKoin()
     val fitnessHub: FitnessHubSync = koinInject()
     val routineFeed: RoutineFeedSync = koinInject()
@@ -191,13 +195,17 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
                 StatusRow(title = "Apple Watch", line = line)
             }
             // The Portal card is gone, but a signed-in device can still latch a permanent sync
-            // error that blocks foreground sync. Keep the one way to clear it (issue #528).
+            // error that blocks foreground sync. Tapping clears it (issue #528) and opens the
+            // account screen, which owns re-login, retry and ownership-conflict recovery.
             if (portalSyncError) {
                 RowDivider()
                 StatusRow(
                     title = "Phoenix Portal",
-                    line = StatusLine("Sync failed · tap to dismiss", StatusTone.ERROR),
-                    onClick = syncTriggerManager::clearError,
+                    line = StatusLine("Sync failed · tap to fix", StatusTone.ERROR),
+                    onClick = {
+                        syncTriggerManager.clearError()
+                        onOpenPortalAccount()
+                    },
                 )
             }
 

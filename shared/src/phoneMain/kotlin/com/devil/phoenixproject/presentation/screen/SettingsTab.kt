@@ -277,6 +277,7 @@ fun SettingsTab(
     onDeleteAllWorkouts: (String) -> Unit,
     onNavigateToConnectionLogs: () -> Unit,
     onNavigateToDiagnostics: () -> Unit,
+    onNavigateToLinkAccount: () -> Unit,
     onNavigateToIntegrations: () -> Unit,
     connectionError: String?,
     onClearConnectionError: () -> Unit,
@@ -335,7 +336,10 @@ fun SettingsTab(
         ProfileRecoverySettingsSection()
 
         // Personal build: own integrations first; donate, Portal, Hevy and Liftosaur are not shown.
-        MyIntegrationsCard(onOpenIntegrations = onNavigateToIntegrations)
+        MyIntegrationsCard(
+            onOpenIntegrations = onNavigateToIntegrations,
+            onOpenPortalAccount = onNavigateToLinkAccount,
+        )
 
         val uriHandler = LocalUriHandler.current
 

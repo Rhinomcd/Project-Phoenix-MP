@@ -165,12 +165,15 @@ object CsvExporter {
     /**
      * Notes cell for a set: the mode it ran in. Echo adds level and eccentric load,
      * e.g. `Echo HARD, eccentric 100%`; other modes use their display name (`Old School`).
+     * An Echo row without [WorkoutSession.echoSettingsRecorded] writes just `Echo`.
      * Sessions store the display name, but older rows may hold the class name
      * (`OldSchool`) or the sync string (`OLD_SCHOOL`); all map to the display name.
      */
     internal fun formatSetNotes(session: WorkoutSession): String {
         val raw = session.mode.trim()
         if (EchoAchievedLoadResolver.isEcho(session)) {
+            // Rows saved before migration 66 hold default Echo settings, not the real ones.
+            if (!session.echoSettingsRecorded) return "Echo"
             val level = EchoLevel.entries.firstOrNull { it.levelValue == session.echoLevel }
             val levelText = level?.name ?: "level ${session.echoLevel}"
             return "Echo $levelText, eccentric ${session.eccentricLoad}%"

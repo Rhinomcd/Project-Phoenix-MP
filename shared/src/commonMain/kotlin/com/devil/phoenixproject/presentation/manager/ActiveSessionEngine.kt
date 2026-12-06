@@ -9506,6 +9506,11 @@ class ActiveSessionEngine(
             mode = if (swappedEchoToBodyweight) ProgramMode.OldSchool.displayName else params.programMode.displayName,
             reps = params.reps,
             weightPerCableKg = recordedWeightPerCableKg,
+            // The set's actual Echo settings; without these the row kept the model
+            // defaults (HARDEST, 100%) whatever level ran.
+            eccentricLoad = params.eccentricLoad.percentage,
+            echoLevel = params.echoLevel.levelValue,
+            echoSettingsRecorded = true,
             // The program frame carries progression verbatim (BlePacketFactory
             // 0x5C) and nothing bounds it, so the request IS the command here.
             progressionKg = executedParams.progressionRegressionKg,
@@ -11243,6 +11248,9 @@ class ActiveSessionEngine(
                     mode = params.programMode.displayName,
                     reps = params.reps,
                     weightPerCableKg = recordedWeightPerCableKg,
+                    eccentricLoad = params.eccentricLoad.percentage,
+                    echoLevel = params.echoLevel.levelValue,
+                    echoSettingsRecorded = true,
                     totalReps = repCount.totalReps,
                     workingReps = repCount.workingReps,
                     warmupReps = repCount.warmupReps,

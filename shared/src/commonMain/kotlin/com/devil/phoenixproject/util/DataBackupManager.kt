@@ -1765,6 +1765,12 @@ abstract class BaseDataBackupManager(
                                                         // Imported backup records have no trusted load provenance.
                                                         routineModifierApplied = 1L,
                                                     )
+                                                    if (session.echoSettingsRecorded) {
+                                                        queries.updateSessionEchoSettingsRecorded(
+                                                            id = session.id,
+                                                            echoSettingsRecorded = 1L,
+                                                        )
+                                                    }
                                                     sessionsImported++
                                                     resolvedRoutineSessionId?.let { groupId ->
                                                         restoredRoutineGroupIds.getOrPut(sessionProfileId) { linkedSetOf() } += groupId
@@ -3729,6 +3735,7 @@ abstract class BaseDataBackupManager(
             maxTorsoRollDeg = session.maxTorsoRollDeg?.toFloat(),
             baselineHeartRateBpm = session.baselineHeartRateBpm?.toInt(),
             routineModifierApplied = session.routineModifierApplied == 1L,
+            echoSettingsRecorded = session.echoSettingsRecorded == 1L,
         )
     }
 

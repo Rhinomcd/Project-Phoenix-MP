@@ -452,6 +452,7 @@ class CsvExporterTest {
             mode = "Echo",
             echoLevel = 0,
             eccentricLoad = 100,
+            echoSettingsRecorded = true,
             totalReps = 8,
             workingReps = 8,
             exerciseName = "Bench Press",
@@ -463,10 +464,29 @@ class CsvExporterTest {
 
     @Test
     fun notes_echoLevels_useEnumNames() {
-        val base = WorkoutSession(id = "e", mode = "Echo", eccentricLoad = 125)
+        val base = WorkoutSession(id = "e", mode = "Echo", eccentricLoad = 125, echoSettingsRecorded = true)
         assertEquals("Echo HARDER, eccentric 125%", CsvExporter.formatSetNotes(base.copy(echoLevel = 1)))
         assertEquals("Echo HARDEST, eccentric 125%", CsvExporter.formatSetNotes(base.copy(echoLevel = 2)))
         assertEquals("Echo EPIC, eccentric 125%", CsvExporter.formatSetNotes(base.copy(echoLevel = 3)))
+    }
+
+    @Test
+    fun notes_echoRowWithoutRecordedSettings_writesJustEcho() {
+        // Saved before migration 66: echoLevel/eccentricLoad are defaults, not what ran.
+        val legacy = WorkoutSession(
+            id = "echo-old",
+            timestamp = 1_700_000_000_000L,
+            mode = "Echo",
+            echoLevel = 2,
+            eccentricLoad = 100,
+            totalReps = 8,
+            workingReps = 8,
+            exerciseName = "Bench Press",
+        )
+        assertEquals("Echo", CsvExporter.formatSetNotes(legacy))
+        val fields = CsvExporter.generateStrongCsv(listOf(legacy), WeightUnit.KG).lines()[1].split(",")
+        assertEquals(11, fields.size)
+        assertEquals("Echo", fields[9])
     }
 
     @Test

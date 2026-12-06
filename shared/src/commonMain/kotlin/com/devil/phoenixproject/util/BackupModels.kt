@@ -108,6 +108,8 @@ data class WorkoutSessionBackup(
     val baselineHeartRateBpm: Int? = null,
     // Unknown legacy backups default to true so their rows are not treated as clean 1RM evidence.
     val routineModifierApplied: Boolean = true,
+    // Older backups default to false: their Echo level/eccentric load are untrusted defaults.
+    val echoSettingsRecorded: Boolean = false,
 )
 
 /**

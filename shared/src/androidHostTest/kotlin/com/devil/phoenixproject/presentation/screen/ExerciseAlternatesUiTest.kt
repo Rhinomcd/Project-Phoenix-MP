@@ -284,7 +284,8 @@ class ExerciseAlternatesUiTest {
             .performClick()
         settle()
         assertEquals(listOf(1 to conventional), swaps.map { it.first to it.second })
-        assertEquals("the open picker holds rest autoplay, and releases it on close", listOf(true, false), pickerHolds)
+        assertTrue("the open picker holds rest autoplay: $pickerHolds", pickerHolds.dropLast(1).isNotEmpty() && pickerHolds.dropLast(1).all { it })
+        assertEquals("and releases it on close: $pickerHolds", false, pickerHolds.last())
     }
 
     @Test

@@ -284,7 +284,10 @@ class RoutineCsvImportPlanner(
     ): List<ExerciseAlternate> {
         val resolved = draft.alternates.mapNotNull { alternate ->
             val exercise = byId[alternate.reference] ?: run {
-                val candidates = byName[normalizedName(alternate.reference)].orEmpty()
+                val allCandidates = byName[normalizedName(alternate.reference)].orEmpty()
+                // A custom exercise travels by name; when it shares the name with catalog
+                // exercises, the device's own (unique) custom exercise is the one meant.
+                val candidates = allCandidates.filter { it.isCustom }.takeIf { it.size == 1 } ?: allCandidates
                 when (candidates.size) {
                     1 -> candidates.single()
                     0 -> {

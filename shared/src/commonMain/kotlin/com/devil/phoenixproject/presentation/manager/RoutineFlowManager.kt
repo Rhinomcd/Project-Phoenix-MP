@@ -734,8 +734,8 @@ class RoutineFlowManager(
                         // Cable <-> bodyweight in Set Ready, or cable -> bodyweight during rest:
                         // the load and warm-up reps follow the exercise that will run (a
                         // bodyweight set has no cable load or warm-up reps); reps, mode and Echo
-                        // settings the user set are kept.
-                        coordinator._userAdjustedWeightDuringRest = false
+                        // settings the user set are kept (a rest edit flag stays, so edited reps
+                        // carry over; the load it would carry is now the new exercise's).
                         params.copy(
                             weightPerCableKg = lifecycleDelegate.resolveOccurrenceSetWeight(swapped, nextSetIndex),
                             warmupReps = if (newExercise.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS,
@@ -797,6 +797,10 @@ class RoutineFlowManager(
         }
         if (exerciseIndex in coordinator._completedExercises.value) {
             Logger.d { "SWAP: refused - exercise $exerciseIndex is already complete" }
+            return false
+        }
+        if (routine.id.startsWith(DefaultWorkoutSessionManager.TEMP_SINGLE_EXERCISE_PREFIX)) {
+            // Single Exercise and Just Lift run no routine; their saved defaults belong to one exercise.
             return false
         }
         if (!lifecycleDelegate.canSwapExerciseNow()) {

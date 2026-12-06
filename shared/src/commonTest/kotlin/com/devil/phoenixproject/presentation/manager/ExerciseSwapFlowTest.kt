@@ -358,4 +358,21 @@ class ExerciseSwapFlowTest {
             harness.cleanup()
         }
     }
+
+    @Test
+    fun `single exercise workouts offer no swap`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val source = createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
+            val single = source.copy(id = DefaultWorkoutSessionManager.TEMP_SINGLE_EXERCISE_PREFIX + "x")
+            single.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+            harness.fakeExerciseRepo.addExercise(alternate)
+            harness.dwsm.loadRoutine(single)
+            advanceUntilIdle()
+            assertFalse(harness.dwsm.canSwapExercise(0))
+            assertFalse(harness.dwsm.swapExercise(0, alternate))
+        } finally {
+            harness.cleanup()
+        }
+    }
 }

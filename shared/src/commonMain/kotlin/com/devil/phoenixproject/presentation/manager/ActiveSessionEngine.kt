@@ -6070,7 +6070,7 @@ class ActiveSessionEngine(
         val routineReps = currentExercise.setReps.getOrNull(currentSetIndex)?.coerceAtLeast(0) ?: 0
         // A set swapped in as bodyweight keeps the reps chosen for it before it started.
         val plannedReps = coordinator._workoutParameters.value.reps
-            .takeIf { currentExercise.swappedFrom != null && it > 0 }
+            .takeIf { currentExercise.swappedFrom != null && it > 0 && !currentExercise.isAmrapSet(currentSetIndex) }
             ?: routineReps
 
         coordinator._workoutState.value = WorkoutState.BodyweightRepEntry(
@@ -9484,6 +9484,10 @@ class ActiveSessionEngine(
         // the MAX_VOLUME PR (volumeWeightKg) keep the configured figure, and non-Echo and
         // bodyweight sets are unchanged. With no accepted measurement this is the existing
         // non-null 0 sentinel -> "Load unavailable", never the configured seed.
+        // An Echo entry swapped to a bodyweight alternate ran as a plain bodyweight set: it
+        // records as one (mode and load), not as an Echo set with no measured load.
+        val swappedEchoToBodyweight = lease.isBodyweight && params.isEchoMode && currentExercise?.swappedFrom != null
+        val recordsAsEcho = params.isEchoMode && !swappedEchoToBodyweight
         val completedSetWeightKg = when {
             lease.isBodyweight -> savedWeightKg
             params.isEchoMode -> EchoAchievedLoadResolver.fromSummary(summary) ?: 0f
@@ -9494,12 +9498,12 @@ class ActiveSessionEngine(
         // The fallback heaviest (warmup transient, or the configured seed for an empty
         // window) is not a measurement and must never be read back as achieved load.
         // Shared rule with the manual-stop path: [recordedHeaviestKg].
-        val recordedHeaviestKgPerCable = summary.recordedHeaviestKg(params.isEchoMode)
+        val recordedHeaviestKgPerCable = summary.recordedHeaviestKg(recordsAsEcho)
         val polarSummary = hrmBleManager?.freezeSessionRecording(lease.sessionId)
         val session = WorkoutSession(
             id = lease.sessionId,
             timestamp = timing.startMs,
-            mode = params.programMode.displayName,
+            mode = if (swappedEchoToBodyweight) ProgramMode.OldSchool.displayName else params.programMode.displayName,
             reps = params.reps,
             weightPerCableKg = recordedWeightPerCableKg,
             // The program frame carries progression verbatim (BlePacketFactory

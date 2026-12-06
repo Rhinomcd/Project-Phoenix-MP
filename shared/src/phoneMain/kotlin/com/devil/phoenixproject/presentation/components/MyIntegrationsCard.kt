@@ -58,6 +58,7 @@ import com.devil.phoenixproject.data.integration.fitnesshub.FitnessHubSync
 import com.devil.phoenixproject.data.integration.fitnesshub.FitnessHubWindow
 import com.devil.phoenixproject.data.integration.routinefeed.RoutineFeedSync
 import com.devil.phoenixproject.data.repository.UserProfileRepository
+import com.devil.phoenixproject.data.sync.SyncTriggerManager
 import com.devil.phoenixproject.domain.model.IntegrationProvider
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.devil.phoenixproject.isIosPlatform
@@ -68,7 +69,7 @@ import com.devil.phoenixproject.ui.theme.AccessibilityTheme
 import com.devil.phoenixproject.ui.theme.Spacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.TimeZone
@@ -89,6 +90,8 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
     val activityRepository: ExternalActivityRepository = koinInject()
     val profileRepository: UserProfileRepository = koinInject()
 
+    val syncTriggerManager: SyncTriggerManager = koinInject()
+    val portalSyncError by syncTriggerManager.hasPersistentError.collectAsState()
     val hubStatus by fitnessHub.status.collectAsState()
     val feedStatus by routineFeed.status.collectAsState()
     val watchState by remember { watchSource?.state ?: MutableStateFlow(WatchCompanionState.UNSUPPORTED) }.collectAsState()
@@ -96,7 +99,7 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
     val healthConnection by remember(activityRepository, profileRepository) {
         profileRepository.activeProfile
             .flatMapLatest { profile ->
-                profile?.let { activityRepository.getIntegrationStatus(healthProvider, it.id) } ?: emptyFlow()
+                profile?.let { activityRepository.getIntegrationStatus(healthProvider, it.id) } ?: flowOf(null)
             }
             .map { it?.status }
     }.collectAsState(initial = null)
@@ -186,6 +189,16 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
             MyIntegrationsStatus.watch(watchState)?.let { line ->
                 RowDivider()
                 StatusRow(title = "Apple Watch", line = line)
+            }
+            // The Portal card is gone, but a signed-in device can still latch a permanent sync
+            // error that blocks foreground sync. Keep the one way to clear it (issue #528).
+            if (portalSyncError) {
+                RowDivider()
+                StatusRow(
+                    title = "Phoenix Portal",
+                    line = StatusLine("Sync failed · tap to dismiss", StatusTone.ERROR),
+                    onClick = syncTriggerManager::clearError,
+                )
             }
 
             Spacer(modifier = Modifier.height(Spacing.small))

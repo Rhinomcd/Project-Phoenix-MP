@@ -319,6 +319,31 @@ class RoutineFeedSyncTest {
     }
 
     @Test
+    fun shaRecordedByOlderBuildIsClassifiedOnceWithoutReimport() = runTest {
+        val fixture = Fixture()
+        fixture.content = "not Phoenix CSV"
+        fixture.extraEntries = """,{"name":"Good.csv","path":"feed/Good.csv","sha":"good","type":"file"}"""
+        // As an older build left it: SHAs recorded, no rejection outcomes.
+        fixture.settings.putString(
+            RoutineFeedSync.SETTINGS_KEY,
+            """{"default":{"feed/Push.CSV":"sha-one","feed/Good.csv":"good"}}""",
+        )
+        fixture.goodPath = "/repos/owner/routines/contents/feed/Good.csv"
+        val sync = fixture.sync()
+        sync.syncOnce()
+
+        assertEquals(1, sync.status.value.rejectedFiles)
+        assertEquals(0, sync.status.value.routinesUpdated)
+        assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
+
+        fixture.requests.clear()
+        sync.syncOnce()
+        assertEquals(1, fixture.requests.size)
+        assertEquals(1, sync.status.value.rejectedFiles)
+        fixture.client.close()
+    }
+
+    @Test
     fun withoutConfigStatusIsNotConfigured() = runTest {
         val fixture = Fixture()
         assertFalse(fixture.sync(config = null).status.value.configured)
@@ -330,6 +355,7 @@ class RoutineFeedSyncTest {
         var fetchStarted: CompletableDeferred<Unit>? = null
         var failPath: String? = null
         var badPath: String? = null
+        var goodPath: String? = null
         val settings = MapSettings()
         val workouts = FakeWorkoutRepository()
         val profiles = FakeUserProfileRepository().apply { setActiveProfileForTest() }
@@ -352,7 +378,12 @@ class RoutineFeedSyncTest {
                 if (failFetch || request.url.encodedPath == failPath) throw IllegalStateException("connection lost")
                 fetchStarted?.complete(Unit)
                 fetchGate?.await()
-                respond(if (request.url.encodedPath == badPath) "not Phoenix CSV" else content, HttpStatusCode.OK)
+                val body = when (request.url.encodedPath) {
+                    badPath -> "not Phoenix CSV"
+                    goodPath -> csv()
+                    else -> content
+                }
+                respond(body, HttpStatusCode.OK)
             }
         })
 

@@ -75,7 +75,10 @@ class RoutineFeedSync(
             val rejectedByPath = recordedRejected[profileId].orEmpty()
                 .filter { (path, sha) -> listing.any { it.path == path && it.sha == sha } }
                 .toMutableMap()
-            val pending = listing.filter { shaByPath[it.path] != it.sha }.sortedBy { it.name }
+            // Builds before rejection tracking recorded SHAs without an outcome. Re-check those
+            // files once, classify only, so an earlier rejection isn't reported as up to date.
+            val legacyUnclassified = profileId !in recordedRejected
+            val pending = listing.filter { shaByPath[it.path] != it.sha || legacyUnclassified }.sortedBy { it.name }
             val fetched = pending.map { entry ->
                 val content = try {
                     client.fetch(config, entry)
@@ -88,6 +91,7 @@ class RoutineFeedSync(
             }
             for ((entry, content) in fetched) {
                 if (activeProfileId() != profileId) return
+                val classifyOnly = shaByPath[entry.path] == entry.sha
                 var imported = false
                 if (content != null) {
                     when (val parsed = RoutineCsvCodec.parse(content)) {
@@ -103,7 +107,9 @@ class RoutineFeedSync(
                                 nowMs = currentTimeMillis(),
                             )
                             if (activeProfileId() != profileId) return
-                            if (plan.canCommit) {
+                            if (plan.canCommit && classifyOnly) {
+                                imported = true
+                            } else if (plan.canCommit) {
                                 workoutRepository.commitRoutineCsvImport(
                                     profileId = profileId,
                                     newGroups = plan.newGroups,
@@ -120,9 +126,12 @@ class RoutineFeedSync(
                 }
                 if (imported) rejectedByPath.remove(entry.path) else rejectedByPath[entry.path] = entry.sha
                 shaByPath[entry.path] = entry.sha
-                settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
+                // Outcome first: if the SHA write fails, the file is simply processed again next time.
                 settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
+                settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
             }
+            // Marks this profile as classified even when nothing was pending.
+            settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
             rejectedCount = rejectedByPath.size
             finished = true
         } catch (e: CancellationException) {

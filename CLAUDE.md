@@ -85,7 +85,7 @@ Integrations → Fitness hub shows the last send, a failure line after two conse
 
 ### Settings in the personal build
 Settings opens with **My integrations** (`MyIntegrationsCard`): fitness hub, routine feed, Apple Health/Health Connect and, on iOS, the Apple Watch (`WatchCompanionStatusSource`, read from WatchConnectivity; Phoenix sends nothing over it, and WCSession allows one delegate per app, so route any future WatchConnectivity use through `IosWatchCompanionStatusSource`). Status copy lives in `MyIntegrationsStatus`.
-The donate card, Phoenix Portal link and the Hevy/Liftosaur cards are removed from the UI only; their code paths are untouched. CSV import/export and Health settings stay on the Integrations screen.
+The donate card, Phoenix Portal link and the Hevy/Liftosaur cards are removed from the UI only; their code paths are untouched. Two escape hatches stay: a Phoenix Portal row appears in My integrations only while `SyncTriggerManager.hasPersistentError` is set (tap clears it), and Integrations shows Disconnect for a Hevy/Liftosaur link that still exists. CSV import/export and Health settings stay on the Integrations screen.
 
 ### Apple Watch workout (iOS)
 `iosApp/PhoenixApp/PhoenixWatch` is a watchOS app embedded in the iOS app, bundle ID `$(PHOENIX_APP_BUNDLE_ID).watchkitapp`.

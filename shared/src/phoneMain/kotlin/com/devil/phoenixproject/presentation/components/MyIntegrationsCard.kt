@@ -89,7 +89,7 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
 
     val hubStatus by fitnessHub.status.collectAsState()
     val feedStatus by routineFeed.status.collectAsState()
-    val watchState by (watchSource?.state ?: remember { MutableStateFlow(WatchCompanionState.UNSUPPORTED) }).collectAsState()
+    val watchState by remember { watchSource?.state ?: MutableStateFlow(WatchCompanionState.UNSUPPORTED) }.collectAsState()
     val healthProvider = if (isIosPlatform) IntegrationProvider.APPLE_HEALTH else IntegrationProvider.GOOGLE_HEALTH
     val healthConnection by remember(activityRepository, profileRepository) {
         profileRepository.activeProfile

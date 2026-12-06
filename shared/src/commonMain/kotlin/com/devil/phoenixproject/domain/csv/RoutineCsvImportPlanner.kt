@@ -286,8 +286,18 @@ class RoutineCsvImportPlanner(
             val exercise = byId[alternate.reference] ?: run {
                 val allCandidates = byName[normalizedName(alternate.reference)].orEmpty()
                 // A custom exercise travels by name; when it shares the name with catalog
-                // exercises, the device's own (unique) custom exercise is the one meant.
-                val candidates = allCandidates.filter { it.isCustom }.takeIf { it.size == 1 } ?: allCandidates
+                // exercises, the device's own (unique) custom exercise is taken, with a warning
+                // naming the catalog ids so a file can say which one it meant.
+                val customMatch = allCandidates.filter { it.isCustom }.singleOrNull()?.takeIf { allCandidates.size > 1 }
+                if (customMatch != null) {
+                    warnings += RoutineCsvIssue(
+                        draft.line,
+                        "Alternate '${alternate.reference}' for '${draft.exerciseName}' matched your custom exercise; " +
+                            "use the id for the catalog one: " +
+                            allCandidates.filter { !it.isCustom }.mapNotNull { it.id }.joinToString(", ") + ".",
+                    )
+                }
+                val candidates = customMatch?.let { listOf(it) } ?: allCandidates
                 when (candidates.size) {
                     1 -> candidates.single()
                     0 -> {
@@ -307,7 +317,18 @@ class RoutineCsvImportPlanner(
                     }
                 }
             }
-            exercise?.let { ExerciseAlternate(it, alternate.direction) }
+            exercise?.let { resolvedExercise ->
+                if (resolvedExercise.isBodyweight != prescribed.isBodyweight) {
+                    warnings += RoutineCsvIssue(
+                        draft.line,
+                        "Alternate '${alternate.reference}' for '${draft.exerciseName}' is not the same type " +
+                            "(cable / bodyweight); skipped.",
+                    )
+                    null
+                } else {
+                    ExerciseAlternate(resolvedExercise, alternate.direction)
+                }
+            }
         }
         return normalizeAlternates(prescribed, resolved)
     }

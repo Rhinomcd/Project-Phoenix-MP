@@ -58,7 +58,10 @@ import com.devil.phoenixproject.util.Constants
  *   writes the catalog id, or the name for a custom exercise (its id is local to one device).
  * - A `|` inside a name is written `\|` (and a backslash `\\`).
  * - Example: `easier:Romanian Deadlift|harder:Barbell_Deadlift|equivalent:Trap Bar Deadlift`.
- * At most [MAX_ALTERNATES] entries; repeats and the row's own exercise are dropped. An entry
+ * An alternate must be the same type as the row's exercise (cable for cable, bodyweight for
+ * bodyweight) because the sets keep their settings; one of the other type is skipped with a
+ * warning. A name matching both a custom and catalog exercises takes the custom one, with a
+ * warning. At most [MAX_ALTERNATES] entries; repeats and the row's own exercise are dropped. An entry
  * whose exercise is not in the library (or names several) is skipped with a warning instead of
  * failing the routine, because an alternate is optional.
  *

@@ -58,6 +58,7 @@ fun ExerciseAlternatesEditor(
     onChange: (List<ExerciseAlternate>) -> Unit,
 ) {
     var showPicker by remember { mutableStateOf(false) }
+    var typeMismatch by remember { mutableStateOf<String?>(null) }
 
     Card(
         modifier = Modifier
@@ -83,7 +84,8 @@ fun ExerciseAlternatesEditor(
         ) {
             Text("Alternates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                "Exercises you can swap to during the workout. The sets keep their reps, load and mode.",
+                "Exercises you can swap to during the workout. The sets keep their reps, load and mode, " +
+                    "so alternates are the same type (${if (prescribed.isBodyweight) "bodyweight" else "cable"}).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -128,6 +130,14 @@ fun ExerciseAlternatesEditor(
                 }
             }
 
+            typeMismatch?.let { name ->
+                Text(
+                    "$name is ${if (prescribed.isBodyweight) "a cable" else "a bodyweight"} exercise. " +
+                        "Alternates must be the same type, so the sets keep their settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             if (alternates.size < MAX_ALTERNATES_PER_EXERCISE) {
                 OutlinedButton(
                     onClick = { showPicker = true },
@@ -148,7 +158,11 @@ fun ExerciseAlternatesEditor(
             onDismiss = { showPicker = false },
             onExerciseSelected = { picked ->
                 showPicker = false
-                onChange(normalizeAlternates(prescribed, alternates + ExerciseAlternate(picked, AlternateDirection.EQUIVALENT)))
+                if (picked.isBodyweight == prescribed.isBodyweight) {
+                    onChange(normalizeAlternates(prescribed, alternates + ExerciseAlternate(picked, AlternateDirection.EQUIVALENT)))
+                } else {
+                    typeMismatch = picked.displayName
+                }
             },
         )
     }

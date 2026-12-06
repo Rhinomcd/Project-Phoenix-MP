@@ -210,33 +210,6 @@ class ExerciseSwapFlowTest {
     }
 
     @Test
-    fun `swapping the first exercise to bodyweight before it starts clears its cable warm-ups`() = runTest {
-        val harness = DWSMTestHarness(this)
-        try {
-            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
-            harness.fakeExerciseRepo.addExercise(prescribed)
-            harness.fakeExerciseRepo.addExercise(plank)
-            val source = createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
-            val routine = source.copy(
-                exercises = source.exercises.map {
-                    it.copy(exercise = prescribed, warmupSets = listOf(WarmupSet(reps = 5, percentOfWorking = 50)))
-                },
-            )
-            harness.dwsm.enterRoutineOverview(routine)
-            advanceUntilIdle()
-            assertEquals(0, harness.coordinator.currentWarmupSetIndex.value, "precondition: overview armed the warm-ups")
-
-            assertTrue(harness.dwsm.swapExercise(0, plank))
-            assertEquals(-1, harness.coordinator.currentWarmupSetIndex.value, "a bodyweight alternate has no cable warm-ups")
-
-            assertTrue(harness.dwsm.swapExercise(0, null))
-            assertEquals(0, harness.coordinator.currentWarmupSetIndex.value, "swapping back re-arms them")
-        } finally {
-            harness.cleanup()
-        }
-    }
-
-    @Test
     fun `an open swap picker holds rest autoplay at zero until it closes`() = runTest {
         val harness = DWSMTestHarness(this)
         try {
@@ -267,99 +240,6 @@ class ExerciseSwapFlowTest {
     }
 
     @Test
-    fun `a cable set swapped to bodyweight runs with no cable load`() = runTest {
-        val harness = DWSMTestHarness(this)
-        try {
-            loadEchoDeadliftRoutine(harness)
-            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
-            harness.fakeExerciseRepo.addExercise(plank)
-            assertTrue(harness.dwsm.swapExercise(0, plank))
-            harness.dwsm.enterSetReady(0, 0)
-            assertEquals(0f, harness.coordinator.workoutParameters.value.weightPerCableKg)
-
-            assertTrue(harness.dwsm.swapExercise(0, null))
-            harness.dwsm.enterSetReady(0, 0)
-            assertEquals(40f, harness.coordinator.workoutParameters.value.weightPerCableKg, "swapping back restores the prescribed load")
-        } finally {
-            harness.cleanup()
-        }
-    }
-
-    @Test
-    fun `swapping to bodyweight in Set Ready drops the cable load and warm-up reps but keeps the reps set`() = runTest {
-        val harness = DWSMTestHarness(this)
-        try {
-            loadEchoDeadliftRoutine(harness)
-            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
-            harness.fakeExerciseRepo.addExercise(plank)
-            harness.dwsm.enterSetReady(0, 0)
-            harness.dwsm.updateSetReadyReps(5)
-            val repsBefore = harness.coordinator.workoutParameters.value.reps
-
-            assertTrue(harness.dwsm.swapExercise(0, plank))
-            val params = harness.coordinator.workoutParameters.value
-            assertEquals(0f, params.weightPerCableKg)
-            assertEquals(0, params.warmupReps)
-            assertEquals(repsBefore, params.reps, "reps set here are kept")
-            assertEquals(plank.id, params.selectedExerciseId)
-            assertEquals(0f, assertIs<RoutineFlowState.SetReady>(harness.coordinator.routineFlowState.value).adjustedWeight)
-
-            assertTrue(harness.dwsm.swapExercise(0, null))
-            assertEquals(40f, harness.coordinator.workoutParameters.value.weightPerCableKg)
-            assertEquals(com.devil.phoenixproject.util.Constants.DEFAULT_WARMUP_REPS, harness.coordinator.workoutParameters.value.warmupReps)
-        } finally {
-            harness.cleanup()
-        }
-    }
-
-    @Test
-    fun `a set swapped to bodyweight in Set Ready prefills rep entry with the reps chosen there`() = runTest {
-        val harness = DWSMTestHarness(this)
-        try {
-            loadEchoDeadliftRoutine(harness)
-            val pushUp = Exercise(id = "push-up-001", name = "Push Up", muscleGroup = "Chest", isBodyweightOverride = true)
-            harness.fakeExerciseRepo.addExercise(pushUp)
-            harness.dwsm.enterSetReady(0, 0)
-            harness.dwsm.updateSetReadyReps(5)
-            assertTrue(harness.dwsm.swapExercise(0, pushUp))
-            harness.dwsm.startWorkout(skipCountdown = true)
-            runCurrent()
-            harness.activeSessionEngine.handleSetCompletion(
-                harness.activeSessionEngine.currentExecutionLeaseForTest(),
-                SetEndReason.TARGET_REPS_REACHED,
-            )
-            runCurrent()
-            val entry = assertIs<WorkoutState.BodyweightRepEntry>(harness.coordinator.workoutState.value)
-            assertEquals(5, entry.plannedReps)
-        } finally {
-            harness.cleanup()
-        }
-    }
-
-    @Test
-    fun `starting a later exercise swapped to bodyweight in the overview runs no warm-up reps`() = runTest {
-        val harness = DWSMTestHarness(this)
-        try {
-            harness.fakeBleRepo.simulateConnect("Vee_Test")
-            val routine = createTestRoutine(exerciseCount = 2, setsPerExercise = 2)
-            routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
-            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
-            harness.fakeExerciseRepo.addExercise(plank)
-            harness.dwsm.enterRoutineOverview(routine)
-            advanceUntilIdle()
-
-            assertTrue(harness.dwsm.swapExercise(1, plank))
-            harness.dwsm.enterSetReady(1, 0)
-            assertEquals(0, harness.coordinator.workoutParameters.value.warmupReps)
-
-            harness.dwsm.enterSetReady(0, 0)
-            assertEquals(com.devil.phoenixproject.util.Constants.DEFAULT_WARMUP_REPS, harness.coordinator.workoutParameters.value.warmupReps)
-        } finally {
-            harness.cleanup()
-        }
-    }
-
-    @Test
     fun `single exercise workouts offer no swap`() = runTest {
         val harness = DWSMTestHarness(this)
         try {
@@ -371,6 +251,23 @@ class ExerciseSwapFlowTest {
             advanceUntilIdle()
             assertFalse(harness.dwsm.canSwapExercise(0))
             assertFalse(harness.dwsm.swapExercise(0, alternate))
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `a swap to a different exercise type is refused`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            loadEchoDeadliftRoutine(harness)
+            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
+            harness.fakeExerciseRepo.addExercise(plank)
+            val before = harness.coordinator.loadedRoutine.value
+
+            assertFalse(harness.dwsm.swapExercise(0, plank), "a cable set cannot become a bodyweight set")
+            assertEquals(before, harness.coordinator.loadedRoutine.value)
+            assertTrue(harness.dwsm.swapExercise(0, alternate), "cable to cable is fine")
         } finally {
             harness.cleanup()
         }

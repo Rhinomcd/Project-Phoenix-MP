@@ -29,6 +29,7 @@ import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.devil.phoenixproject.domain.model.generateUUID
 import com.devil.phoenixproject.domain.model.prescribedExercise
 import com.devil.phoenixproject.domain.model.swappedTo
+import com.devil.phoenixproject.domain.model.canSwapTo
 import com.devil.phoenixproject.domain.usecase.ApplyEquipmentRackLoadUseCase
 import com.devil.phoenixproject.domain.usecase.ApplyRoutineModifierUseCase
 import com.devil.phoenixproject.domain.usecase.ResolveRoutineWeightsUseCase
@@ -675,6 +676,10 @@ class RoutineFlowManager(
         val routine = coordinator._loadedRoutine.value ?: return false
         val target = routine.exercises.getOrNull(exerciseIndex) ?: return false
         if (!canSwapExercise(exerciseIndex)) return false
+        if (replacement != null && !target.canSwapTo(replacement)) {
+            Logger.d { "SWAP: refused - '${replacement.name}' is not the same exercise type as '${target.prescribedExercise.name}'" }
+            return false
+        }
         val swapped = target.swappedTo(replacement)
         if (swapped == target) {
             // Already running it: re-save, in case an earlier persistence attempt failed.

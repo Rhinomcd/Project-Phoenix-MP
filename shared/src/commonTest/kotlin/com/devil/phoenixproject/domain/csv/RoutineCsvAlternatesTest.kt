@@ -189,7 +189,18 @@ class RoutineCsvAlternatesTest {
         )
         val plan = planner.plan(parsed(exported.content), RoutineCsvImportMode.CREATE_NEW, "p1", emptyList(), emptyList(), library + custom, nowMs = 1L)
         assertEquals(listOf(ExerciseAlternate(custom, AlternateDirection.EASIER)), plan.writes.single().exercises.single().alternates)
-        assertEquals(emptyList(), plan.warnings)
+        assertTrue(plan.warnings.single().message.contains("custom exercise"), "the choice is not silent")
+    }
+
+    @Test
+    fun anAlternateOfTheOtherExerciseTypeIsSkippedWithAWarning() {
+        // The fixtures here have no equipment (bodyweight); a barbell lift is a cable exercise.
+        val cableLift = Exercise(id = "Cable_Lift", name = "Cable Lift", muscleGroup = "Back", equipment = "BAR")
+        val drafts = parsed(v2File("harder:Cable_Lift|easier:Good Morning"))
+        val plan = planner.plan(drafts, RoutineCsvImportMode.CREATE_NEW, "p1", emptyList(), emptyList(), library + cableLift, nowMs = 1L)
+        assertTrue(plan.canCommit, "issues: ${plan.issues}")
+        assertEquals(listOf(ExerciseAlternate(goodMorning, AlternateDirection.EASIER)), plan.writes.single().exercises.single().alternates)
+        assertTrue(plan.warnings.single().message.contains("same type"))
     }
 
     @Test

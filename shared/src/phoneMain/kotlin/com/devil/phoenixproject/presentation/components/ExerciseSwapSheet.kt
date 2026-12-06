@@ -49,6 +49,7 @@ import com.devil.phoenixproject.domain.model.AlternateDirection
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.RelatedExercises
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.canSwapTo
 import com.devil.phoenixproject.domain.model.isSwapped
 import com.devil.phoenixproject.domain.model.prescribedExercise
 import com.devil.phoenixproject.domain.model.sameLibraryExercise
@@ -80,18 +81,22 @@ internal fun swapChoices(
     searchLimit: Int = 40,
 ): Pair<List<SwapChoice>, List<SwapChoice>> {
     val prescribed = routineExercise.prescribedExercise
-    val alternates = routineExercise.alternates.map { SwapChoice(it.exercise, it.direction) }
+    // Only exercises of the same type (cable / bodyweight) can take over the set settings.
+    val alternates = routineExercise.alternates
+        .filter { routineExercise.canSwapTo(it.exercise) }
+        .map { SwapChoice(it.exercise, it.direction) }
+    val sameType = library.filter { routineExercise.canSwapTo(it) }
     val trimmed = query.trim()
     val others = if (trimmed.isEmpty()) {
         RelatedExercises.suggest(
             target = prescribed,
-            library = library,
+            library = sameType,
             exclude = routineExercise.alternates.map { it.exercise },
             limit = relatedLimit,
         )
     } else {
         val needle = trimmed.lowercase()
-        library.asSequence()
+        sameType.asSequence()
             .filter { !sameLibraryExercise(it, prescribed) }
             .filter { it.displayName.lowercase().contains(needle) || it.name.lowercase().contains(needle) }
             .sortedWith(
@@ -150,7 +155,8 @@ fun ExerciseSwapSheet(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        "Remaining sets of ${prescribed.displayName} keep their reps, load and mode.",
+                        "Remaining sets of ${prescribed.displayName} keep their reps, load and mode. " +
+                            if (prescribed.isBodyweight) "Bodyweight exercises only." else "Cable exercises only.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -58,6 +58,14 @@ fun RoutineExercise.swappedTo(replacement: Exercise?): RoutineExercise {
     }
 }
 
+/**
+ * Whether [candidate] can stand in for this routine exercise mid-workout: it must be the same
+ * type as the prescribed exercise (cable for cable, bodyweight for bodyweight), so every set
+ * setting — load, mode, Echo, warm-ups — still means the same thing.
+ */
+fun RoutineExercise.canSwapTo(candidate: Exercise): Boolean =
+    sameLibraryExercise(candidate, prescribedExercise) || candidate.isBodyweight == prescribedExercise.isBodyweight
+
 /** Routine exercise as the saved template has it: any swap made during a workout undone. */
 fun RoutineExercise.asPrescribed(): RoutineExercise =
     if (swappedFrom == null) this else copy(exercise = swappedFrom, swappedFrom = null)

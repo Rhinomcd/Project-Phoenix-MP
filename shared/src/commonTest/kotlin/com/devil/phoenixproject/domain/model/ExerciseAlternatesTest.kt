@@ -93,4 +93,12 @@ class ExerciseAlternatesTest {
     fun relatedIsEmptyWithoutMetadata() {
         assertEquals(emptyList(), RelatedExercises.suggest(Exercise(name = "", muscleGroup = ""), listOf(curl)))
     }
+
+    @Test
+    fun swapsKeepTheExerciseType() {
+        val cable = routineExercise.copy(exercise = rdl.copy(equipment = "BAR"))
+        assertTrue(cable.canSwapTo(conventional.copy(equipment = "BAR")))
+        assertFalse(cable.canSwapTo(Exercise(id = "plank", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)))
+        assertTrue(cable.swappedTo(conventional.copy(equipment = "BAR")).canSwapTo(rdl), "swapping back is always allowed")
+    }
 }

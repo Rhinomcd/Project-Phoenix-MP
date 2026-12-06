@@ -75,11 +75,14 @@ fun RoutineExercise.asPrescribed(): RoutineExercise =
  * at most [MAX_ALTERNATES_PER_EXERCISE], order kept.
  */
 fun normalizeAlternates(prescribed: Exercise, alternates: List<ExerciseAlternate>): List<ExerciseAlternate> {
-    val seen = mutableSetOf<String>()
-    return alternates
-        .filter { !sameLibraryExercise(it.exercise, prescribed) }
-        .filter { seen.add(alternateKey(it.exercise)) }
-        .take(MAX_ALTERNATES_PER_EXERCISE)
+    val kept = mutableListOf<ExerciseAlternate>()
+    for (alternate in alternates) {
+        if (kept.size == MAX_ALTERNATES_PER_EXERCISE) break
+        if (sameLibraryExercise(alternate.exercise, prescribed)) continue
+        if (kept.any { sameLibraryExercise(it.exercise, alternate.exercise) }) continue
+        kept += alternate
+    }
+    return kept
 }
 
 /** Same library exercise: equal ids when both have one, otherwise equal names ignoring case. */

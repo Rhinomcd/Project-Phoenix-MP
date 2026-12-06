@@ -82,6 +82,7 @@ import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.swappedTo
+import com.devil.phoenixproject.domain.model.canSwapTo
 import com.devil.phoenixproject.domain.model.asPrescribed
 import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.RoutineItem
@@ -13355,8 +13356,8 @@ class ActiveSessionEngine(
             val substitution = byRow[routineExercise.id] ?: return@map routineExercise
             val replacement = substitution.exerciseId?.let { exerciseRepository.getExerciseById(it) }
                 ?: exerciseRepository.findByName(substitution.exerciseName)
-            if (replacement == null) {
-                Logger.w { "SWAP: recovery could not resolve '${substitution.exerciseName}'; keeping the prescribed exercise" }
+            if (replacement == null || !routineExercise.canSwapTo(replacement)) {
+                Logger.w { "SWAP: recovery could not use '${substitution.exerciseName}'; keeping the prescribed exercise" }
                 routineExercise
             } else {
                 routineExercise.swappedTo(replacement)

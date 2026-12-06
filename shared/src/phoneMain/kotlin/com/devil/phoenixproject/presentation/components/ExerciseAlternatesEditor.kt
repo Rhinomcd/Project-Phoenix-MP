@@ -159,6 +159,7 @@ fun ExerciseAlternatesEditor(
             onExerciseSelected = { picked ->
                 showPicker = false
                 if (picked.isBodyweight == prescribed.isBodyweight) {
+                    typeMismatch = null
                     onChange(normalizeAlternates(prescribed, alternates + ExerciseAlternate(picked, AlternateDirection.EQUIVALENT)))
                 } else {
                     typeMismatch = picked.displayName

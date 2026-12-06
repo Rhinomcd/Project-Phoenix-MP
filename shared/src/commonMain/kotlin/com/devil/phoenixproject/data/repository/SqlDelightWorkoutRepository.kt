@@ -250,12 +250,9 @@ class SqlDelightWorkoutRepository(
      * gone from the library is left out. Callers dedupe against the resolved exercise.
      */
     private suspend fun loadRoutineAlternates(routineId: String): Map<String, List<ExerciseAlternate>> {
-        val rows = try {
-            queries.selectAlternatesByRoutine(routineId).executeAsList()
-        } catch (e: Exception) {
-            Logger.e(e) { "Failed to load exercise alternates for routine $routineId" }
-            return emptyMap()
-        }
+        // A read failure propagates: a routine loaded without its alternates must never be
+        // saved back (the writer would delete them).
+        val rows = queries.selectAlternatesByRoutine(routineId).executeAsList()
         if (rows.isEmpty()) return emptyMap()
         return rows.groupBy { it.routineExerciseId }.mapValues { (_, group) ->
             group.sortedBy { it.orderIndex }.mapNotNull { row ->

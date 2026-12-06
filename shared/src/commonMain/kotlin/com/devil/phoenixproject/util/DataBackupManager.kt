@@ -2115,11 +2115,11 @@ abstract class BaseDataBackupManager(
                                                         if (exercise.alternates.isNotEmpty() &&
                                                             queries.selectAlternatesForRoutineExercise(exercise.id).executeAsList().isEmpty()
                                                         ) {
-                                                            exercise.alternates.forEachIndexed { order, alternate ->
+                                                            exercise.alternates.take(com.devil.phoenixproject.domain.model.MAX_ALTERNATES_PER_EXERCISE).forEachIndexed { order, alternate ->
                                                                 queries.insertRoutineExerciseAlternate(
                                                                     routineExerciseId = exercise.id,
                                                                     orderIndex = order.toLong(),
-                                                                    exerciseId = alternate.exerciseId,
+                                                                    exerciseId = alternate.exerciseId?.let { translateLegacyCatalogueId(it, alternate.exerciseName) },
                                                                     exerciseName = alternate.exerciseName,
                                                                     direction = alternate.direction,
                                                                 )
@@ -2180,11 +2180,11 @@ abstract class BaseDataBackupManager(
                                                     )
                                                 }
                                                 if (inserted != null) {
-                                                    exercise.alternates.forEachIndexed { order, alternate ->
+                                                    exercise.alternates.take(com.devil.phoenixproject.domain.model.MAX_ALTERNATES_PER_EXERCISE).forEachIndexed { order, alternate ->
                                                         queries.insertRoutineExerciseAlternate(
                                                             routineExerciseId = exercise.id,
                                                             orderIndex = order.toLong(),
-                                                            exerciseId = alternate.exerciseId,
+                                                            exerciseId = alternate.exerciseId?.let { translateLegacyCatalogueId(it, alternate.exerciseName) },
                                                             exerciseName = alternate.exerciseName,
                                                             direction = alternate.direction,
                                                         )

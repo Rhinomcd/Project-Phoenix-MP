@@ -682,7 +682,9 @@ class RoutineFlowManager(
         }
         val swapped = target.swappedTo(replacement)
         if (swapped == target) {
-            // Already running it: re-save, in case an earlier persistence attempt failed.
+            // Already running it: re-save, in case an earlier persistence attempt failed. The
+            // generation advances so a pending rollback of that attempt stands down.
+            coordinator.exerciseSwapGeneration++
             lifecycleDelegate.persistExerciseSubstitutions()
             return true
         }

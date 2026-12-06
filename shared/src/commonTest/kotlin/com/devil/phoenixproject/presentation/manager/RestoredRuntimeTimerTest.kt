@@ -202,7 +202,7 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
-    fun `a restart after swapping the rest of a cable exercise to bodyweight restores the swap`() = runTest {
+    fun `a restart never restores a swap to another exercise type`() = runTest {
         val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
         val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
         try {
@@ -228,8 +228,10 @@ class RestoredRuntimeTimerTest {
             assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
             runCurrent()
 
-            assertEquals(plank.id, assertNotNull(harness.coordinator.loadedRoutine.value).exercises.first().exercise.id)
-            assertTrue(harness.coordinator.sessionBodyweightState.value.routineHasBodyweight)
+            // Live swaps keep the exercise type; a stored cross-type swap (older document, or a
+            // library entry whose type changed) is dropped and the prescribed exercise runs.
+            assertEquals(routine.exercises.first().exercise.id, assertNotNull(harness.coordinator.loadedRoutine.value).exercises.first().exercise.id)
+            assertFalse(harness.coordinator.sessionBodyweightState.value.routineHasBodyweight)
         } finally {
             harness.cleanup()
         }

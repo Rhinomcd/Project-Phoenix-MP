@@ -791,7 +791,11 @@ fun WorkoutTab(
                             {
                                 ExerciseSwapControl(
                                     routineExercise = nextExercise,
-                                    onClick = { showSwapSheet = true },
+                                    onClick = {
+                                        // Hold rest autoplay before the sheet even composes.
+                                        actions.onSwapPickerOpenChanged(true)
+                                        showSwapSheet = true
+                                    },
                                 )
                             }
                         } else {

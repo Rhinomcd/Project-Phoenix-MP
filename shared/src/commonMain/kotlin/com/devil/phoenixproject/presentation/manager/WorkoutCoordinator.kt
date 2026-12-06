@@ -305,6 +305,9 @@ class WorkoutCoordinator(
     internal var routineLaunchOrigin: RoutineLaunchOrigin? = null
 
     // Issue #600: once-per-session bodyweight prompt and resolved session override.
+    /** True once a routine exercise was swapped to an alternate (or back) in this routine session. */
+    internal var exerciseSwappedThisSession: Boolean = false
+
     internal val _sessionBodyweightState = MutableStateFlow(SessionBodyweightState())
     val sessionBodyweightState: StateFlow<SessionBodyweightState> = _sessionBodyweightState.asStateFlow()
 

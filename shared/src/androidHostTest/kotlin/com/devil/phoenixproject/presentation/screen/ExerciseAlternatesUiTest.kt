@@ -191,12 +191,12 @@ class ExerciseAlternatesUiTest {
     private fun exists(text: String, substring: Boolean = false) =
         rule.onAllNodes(hasText(text, substring = substring), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-    private fun renderRest(width: Dp, height: Dp, fontScale: Float, next: RoutineExercise) {
+    private fun renderRest(width: Dp, height: Dp, fontScale: Float, next: RoutineExercise, restPaused: Boolean = false) {
         rule.mainClock.autoAdvance = false
         rule.setContent {
             Host(width, height, fontScale) {
                 WorkoutTab(
-                    state = restState(next),
+                    state = restState(next).copy(isRestPaused = restPaused),
                     actions = actions(),
                     exerciseRepository = library(),
                     modifier = Modifier.fillMaxSize(),
@@ -266,10 +266,9 @@ class ExerciseAlternatesUiTest {
     @Test
     @Config(qualifiers = "w393dp-h852dp-port")
     fun swapSheetListsAlternatesThenRelatedAndSwapsInOneTap() {
-        renderRest(393.dp, 852.dp, 1f, rdlWithAlternates)
+        // The sheet opens once the rest is paused (here: already paused).
+        renderRest(393.dp, 852.dp, 1f, rdlWithAlternates, restPaused = true)
         rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())[0].performScrollTo().performClick()
-        // The test actions do not pause the rest, so the sheet opens after its pause wait.
-        rule.mainClock.advanceTimeBy(1_600)
         settle()
         settle()
         save("swap-sheet-393x852")
@@ -289,10 +288,8 @@ class ExerciseAlternatesUiTest {
     @Test
     @Config(qualifiers = "w393dp-h852dp-port")
     fun swapSheetOffersRelatedExercisesWithoutAlternates() {
-        renderRest(393.dp, 852.dp, 1f, rdlWithAlternates.copy(alternates = emptyList()))
+        renderRest(393.dp, 852.dp, 1f, rdlWithAlternates.copy(alternates = emptyList()), restPaused = true)
         rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())[0].performScrollTo().performClick()
-        // The test actions do not pause the rest, so the sheet opens after its pause wait.
-        rule.mainClock.advanceTimeBy(1_600)
         settle()
         settle()
         save("swap-sheet-related-only-393x852")

@@ -690,6 +690,7 @@ class RoutineFlowManager(
         val classificationChanged = previousExercise.isBodyweight != newExercise.isBodyweight
         lifecycleDelegate.mutateConfigurationInputs {
             coordinator._loadedRoutine.value = updated
+            coordinator.exerciseSwappedThisSession = true
             // Keep the session bodyweight prompt in step with the exercises that will run;
             // a body weight already entered this session is kept.
             val hasBodyweight = updated.exercises.any { it.exercise.isBodyweight }
@@ -1031,6 +1032,7 @@ class RoutineFlowManager(
      * Internal function to load a routine after weights have been resolved.
      */
     private fun resetSessionBodyweightStateForRoutine(routine: Routine) {
+        coordinator.exerciseSwappedThisSession = false
         coordinator._sessionBodyweightState.value = SessionBodyweightState(
             routineHasBodyweight = routine.exercises.any { it.exercise.isBodyweight },
             promptHandled = false,

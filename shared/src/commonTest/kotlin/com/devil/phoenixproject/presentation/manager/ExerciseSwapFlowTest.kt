@@ -147,6 +147,11 @@ class ExerciseSwapFlowTest {
             assertEquals(prescribed.name, rows[0].exerciseName)
             assertEquals(alternate.id, rows[1].exerciseId, "set 2 records the exercise actually performed")
             assertEquals(alternate.name, rows[1].exerciseName)
+            // The rest after the alternate's set records that it ran, for cold-recovery validation.
+            assertEquals(
+                listOf(ExerciseSubstitutionSnapshot(swapped.id, alternate.id, alternate.name)),
+                harness.activeSessionEngine.activeRuntimeDocumentForTest()?.performedAlternates,
+            )
 
             // The saved template is untouched.
             val stored = harness.fakeWorkoutRepo.getRoutineById(harness.coordinator.loadedRoutine.value!!.id)

@@ -919,7 +919,14 @@ class ActiveSessionEngine(
         } catch (_: Exception) {
             null
         }
-        val validationRoutine = withRecordedSourceExercise(substitutedRoutine, document.routineExerciseId, recordedSourceExercise)
+        // Only the prescribed exercise or an alternate a completed set of this session ran is
+        // accepted; anything else validates against the prescribed exercise (and fails).
+        val acceptedRecordedExercise = recordedSourceExercise?.takeIf { recorded ->
+            document.performedAlternates.any {
+                it.routineExerciseId == document.routineExerciseId && it.exerciseId == recorded.id
+            }
+        }
+        val validationRoutine = withRecordedSourceExercise(substitutedRoutine, document.routineExerciseId, acceptedRecordedExercise)
         val preparation = try {
             recoveryPreparationCallsForTest++
             flowDelegate?.prepareRoutineForRecovery(
@@ -1545,16 +1552,18 @@ class ActiveSessionEngine(
     private suspend fun resolveRestoredRestRackSelection(
         preparation: RoutineRecoveryPreparation,
     ): RoutineRackSelectionSnapshot {
+        // The successor runs as the routine will be published (with its current swap).
+        val publishedRoutine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
         val nextStep = flowDelegate?.getNextStepForRecovery(
-            preparation.resolvedRoutine,
+            publishedRoutine,
             preparation.sourceExerciseIndex,
             preparation.sourceSetIndex,
         ) ?: return preparation.rackSelection
-        val nextExercise = preparation.resolvedRoutine.exercises.getOrNull(nextStep.first)
+        val nextExercise = publishedRoutine.exercises.getOrNull(nextStep.first)
             ?: return preparation.rackSelection
         if (nextExercise.exercise.isBodyweight) return preparation.rackSelection
         return flowDelegate?.prepareRoutineForRecovery(
-            routine = preparation.resolvedRoutine,
+            routine = publishedRoutine,
             exerciseIndex = nextStep.first,
             setIndex = nextStep.second,
             launchOrigin = preparation.launchOrigin,
@@ -13217,6 +13226,13 @@ class ActiveSessionEngine(
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
             exerciseSubstitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value),
+            performedAlternates = (
+                prior?.performedAlternates.orEmpty() + listOfNotNull(
+                    sourceExercise.takeIf { it.swappedFrom != null }?.let {
+                        ExerciseSubstitutionSnapshot(it.id, it.exercise.id, it.exercise.name)
+                    },
+                )
+                ).distinct(),
         )
     }
 
@@ -13241,11 +13257,27 @@ class ActiveSessionEngine(
     internal fun persistExerciseSubstitutions() {
         if (coordinator._restTransitionPlan.value == null || activeRuntimeDocument == null) return
         val substitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value)
+        val receiptId = restControlReceiptSequence.incrementAndGet()
+        val ownerGeneration = restControlOwnerGeneration()
+        logRestControlReceipt(
+            receiptId = receiptId,
+            action = RestControlActions.SWAP_EXERCISE,
+            phase = "dispatch",
+            ownerGeneration = ownerGeneration,
+        )
         mutatePlanOwnedRest(
             action = RestControlActions.SWAP_EXERCISE,
-            receiptId = restControlReceiptSequence.incrementAndGet(),
-            ownerGeneration = restControlOwnerGeneration(),
-            onRejected = { revertToDurableSubstitutions() },
+            receiptId = receiptId,
+            ownerGeneration = ownerGeneration,
+            onRejected = { rejection ->
+                // Roll back only a write that certainly did not land, and only while this
+                // swap is still the latest one; an uncertain write is left for recovery.
+                if (rejection == RestControlRejection.PersistenceFailed &&
+                    exerciseSubstitutionsOf(coordinator._loadedRoutine.value) == substitutions
+                ) {
+                    revertToDurableSubstitutions()
+                }
+            },
         ) { document -> document.copy(exerciseSubstitutions = substitutions) to {} }
     }
 
@@ -13260,6 +13292,12 @@ class ActiveSessionEngine(
         val reverted = withExerciseSubstitutions(routine.copy(exercises = routine.exercises.map { it.asPrescribed() }), durable)
         if (coordinator._workoutState.value !is WorkoutState.Resting) return
         coordinator._loadedRoutine.value = reverted
+        val hasBodyweight = reverted.exercises.any { it.exercise.isBodyweight }
+        coordinator._sessionBodyweightState.value.let { state ->
+            if (state.routineHasBodyweight != hasBodyweight) {
+                coordinator._sessionBodyweightState.value = state.copy(routineHasBodyweight = hasBodyweight)
+            }
+        }
         val resting = coordinator._workoutState.value as? WorkoutState.Resting
         val next = resting?.nextExerciseIndex?.let { reverted.exercises.getOrNull(it) }
         if (resting != null && next != null) {
@@ -13553,7 +13591,7 @@ class ActiveSessionEngine(
             // A swap that brought bodyweight into the session: open Set Ready so the session
             // body weight prompt is answered before the set runs.
             val nextSetNeedsBodyweightPrompt = autoplayEnabled &&
-                nextExercise.swappedFrom != null &&
+                coordinator.exerciseSwappedThisSession &&
                 nextExercise.exercise.isBodyweight &&
                 coordinator._sessionBodyweightState.value.let { it.routineHasBodyweight && !it.promptHandled }
             val autoplay = autoplayEnabled && !nextSetWaitsForTrainer && !nextSetNeedsBodyweightPrompt
@@ -14340,7 +14378,7 @@ class ActiveSessionEngine(
         action: String,
         receiptId: Long,
         ownerGeneration: String,
-        onRejected: (suspend () -> Unit)? = null,
+        onRejected: (suspend (RestControlRejection) -> Unit)? = null,
         mutation: (ActiveWorkoutRuntimeDocument) -> Pair<ActiveWorkoutRuntimeDocument, () -> Unit>,
     ) {
         scope.launch {
@@ -14411,7 +14449,7 @@ class ActiveSessionEngine(
                 }
             }
             val finalRejection = rejection
-            if (finalRejection != null && onRejected != null) onRejected()
+            if (finalRejection != null && onRejected != null) onRejected(finalRejection)
             val outcome = if (finalRejection != null) {
                 RestControlOutcome.Rejected(finalRejection)
             } else {

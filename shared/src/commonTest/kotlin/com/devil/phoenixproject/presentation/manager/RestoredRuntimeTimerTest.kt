@@ -177,6 +177,31 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
+    fun `a restart rejects a recorded exercise this session never ran as an alternate`() = runTest {
+        val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
+        try {
+            val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2, weightKg = 25f)
+            val stale = com.devil.phoenixproject.testutil.TestFixtures.squat
+            harness.fakeExerciseRepo.addExercise(routine.exercises.first().exercise)
+            harness.fakeExerciseRepo.addExercise(stale)
+            // The recorded command names an exercise the template no longer prescribes and no
+            // set of this session ran as an alternate (e.g. the routine was edited).
+            val installed = installTimerRuntime(
+                harness = harness,
+                routineSessionId = "restored-stale",
+                restDeadlineEpochMs = wallClockEpochMs + 30_000L,
+                routineOverride = routine,
+                recordedExercise = stale,
+            )
+
+            assertFalse(harness.dwsm.resumeRoutine(installed.handle) is ActiveWorkoutRuntimeResumeResult.RestoredRest)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
     fun `a restart after swapping the rest of a cable exercise to bodyweight restores the swap`() = runTest {
         val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
         val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
@@ -227,6 +252,9 @@ class RestoredRuntimeTimerTest {
                 restDeadlineEpochMs = wallClockEpochMs + 30_000L,
                 routineOverride = routine,
                 recordedExercise = alternate,
+                performedAlternates = listOf(
+                    ExerciseSubstitutionSnapshot(routine.exercises.first().id, alternate.id, alternate.name),
+                ),
             )
 
             assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
@@ -883,6 +911,7 @@ class RestoredRuntimeTimerTest {
         routineOverride: Routine? = null,
         exerciseSubstitutions: List<ExerciseSubstitutionSnapshot> = emptyList(),
         recordedExercise: com.devil.phoenixproject.domain.model.Exercise? = null,
+        performedAlternates: List<ExerciseSubstitutionSnapshot> = emptyList(),
     ): InstalledTimerRuntime {
         val routine = routineOverride ?: WorkoutStateFixtures.createTestRoutine(
             exerciseCount = 1,
@@ -908,7 +937,7 @@ class RestoredRuntimeTimerTest {
             pausedRestRemainingSeconds = pausedRestRemainingSeconds,
             isRestPaused = isRestPaused,
             planCase = planCase,
-        ).copy(exerciseSubstitutions = exerciseSubstitutions)
+        ).copy(exerciseSubstitutions = exerciseSubstitutions, performedAlternates = performedAlternates)
         harness.fakeCompletedSetRepo.setSessionRoutine(sourceStableSessionId, routineSessionId)
         harness.fakeCompletedSetRepo.insertCompletedSet(
             CompletedSet(

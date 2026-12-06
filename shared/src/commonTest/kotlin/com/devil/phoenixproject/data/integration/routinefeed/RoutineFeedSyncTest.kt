@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -104,7 +106,7 @@ class RoutineFeedSyncTest {
         val fixture = Fixture()
         fixture.failFetch = true
         fixture.sync().syncOnce()
-        assertTrue(fixture.settings.keys.isEmpty())
+        assertFalse(fixture.settings.hasKey(RoutineFeedSync.SETTINGS_KEY))
         assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
         fixture.failFetch = false
 
@@ -138,7 +140,7 @@ class RoutineFeedSyncTest {
         fixture.sync().syncOnce()
 
         assertEquals(3, fixture.requests.size)
-        assertTrue(fixture.settings.keys.isEmpty())
+        assertFalse(fixture.settings.hasKey(RoutineFeedSync.SETTINGS_KEY))
         assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
         fixture.client.close()
     }
@@ -149,7 +151,7 @@ class RoutineFeedSyncTest {
         fixture.listStatus = HttpStatusCode.Unauthorized
         fixture.sync().syncOnce()
         assertEquals(1, fixture.requests.size)
-        assertTrue(fixture.settings.keys.isEmpty())
+        assertFalse(fixture.settings.hasKey(RoutineFeedSync.SETTINGS_KEY))
         assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
         fixture.listStatus = HttpStatusCode.OK
 
@@ -222,6 +224,51 @@ class RoutineFeedSyncTest {
         fixture.client.close()
     }
 
+    @Test
+    fun statusReportsRoutinesUpdatedAndSurvivesRestart() = runTest {
+        val fixture = Fixture()
+        assertNull(fixture.sync().status.value.lastCheckMs)
+
+        val sync = fixture.sync()
+        sync.syncOnce()
+
+        assertEquals(RoutineFeedStatus(configured = true, lastCheckMs = NOW, routinesUpdated = 1), sync.status.value)
+        assertEquals(sync.status.value, fixture.sync().status.value)
+
+        sync.syncOnce()
+        assertEquals(0, sync.status.value.routinesUpdated)
+        fixture.client.close()
+    }
+
+    @Test
+    fun statusSeparatesRejectedTokenFromOfflineAndClearsOnSuccess() = runTest {
+        val fixture = Fixture()
+        fixture.listStatus = HttpStatusCode.Unauthorized
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals(RoutineFeedError.CONFIGURATION, sync.status.value.lastError)
+        assertFalse(sync.status.value.syncing)
+
+        fixture.listStatus = HttpStatusCode.OK
+        fixture.failFetch = true
+        sync.syncOnce()
+        assertEquals(RoutineFeedError.OFFLINE_OR_GITHUB, sync.status.value.lastError)
+        assertEquals(RoutineFeedError.OFFLINE_OR_GITHUB, fixture.sync().status.value.lastError)
+
+        fixture.failFetch = false
+        sync.syncOnce()
+        assertNull(sync.status.value.lastError)
+        assertEquals(1, sync.status.value.routinesUpdated)
+        fixture.client.close()
+    }
+
+    @Test
+    fun withoutConfigStatusIsNotConfigured() = runTest {
+        val fixture = Fixture()
+        assertFalse(fixture.sync(config = null).status.value.configured)
+        fixture.client.close()
+    }
+
     private class Fixture {
         var fetchGate: CompletableDeferred<Unit>? = null
         var fetchStarted: CompletableDeferred<Unit>? = null
@@ -259,10 +306,12 @@ class RoutineFeedSyncTest {
             exerciseRepository = exercises,
             userProfileRepository = profiles,
             settings = settings,
+            nowMs = { NOW },
         )
     }
 
     private companion object {
+        const val NOW = 1_764_000_000_000L
         val bench = Exercise(id = "bench-id", name = "Bench Press", muscleGroup = "Chest")
 
         fun csv(reps: List<Int?> = listOf(8, 8)): String {

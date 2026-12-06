@@ -32,7 +32,6 @@ import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.isIosPlatform
 import com.devil.phoenixproject.presentation.viewmodel.IntegrationUiEvent
 import com.devil.phoenixproject.presentation.viewmodel.IntegrationsViewModel
-import com.devil.phoenixproject.presentation.components.DestructiveConfirmDialog
 import com.devil.phoenixproject.presentation.components.ExpressiveCard
 import com.devil.phoenixproject.presentation.components.LoadingIndicator
 import com.devil.phoenixproject.presentation.components.LoadingIndicatorSize
@@ -49,9 +48,6 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import projectphoenix.shared.generated.resources.Res
-import projectphoenix.shared.generated.resources.disconnect
-import projectphoenix.shared.generated.resources.disconnect_integration_message
-import projectphoenix.shared.generated.resources.disconnect_integration_title
 import projectphoenix.shared.generated.resources.intervals_screen_title
 import projectphoenix.shared.generated.resources.intervals_send_workouts_cd
 import projectphoenix.shared.generated.resources.intervals_send_workouts_subtitle
@@ -226,63 +222,6 @@ fun IntegrationsScreen(
         )
     }
 
-    // ── API Key dialogs ───────────────────────────────────────────────────────
-    var showHevyApiKeyDialog by remember { mutableStateOf(false) }
-    var showLiftosaurApiKeyDialog by remember { mutableStateOf(false) }
-    var apiKeyInput by remember { mutableStateOf("") }
-
-    if (showHevyApiKeyDialog) {
-        ApiKeyInputDialog(
-            title = "Connect Hevy",
-            hint = "Enter your Hevy API key",
-            value = apiKeyInput,
-            onValueChange = { apiKeyInput = it },
-            onConfirm = {
-                viewModel.connectProvider(IntegrationProvider.HEVY, apiKeyInput)
-                showHevyApiKeyDialog = false
-                apiKeyInput = ""
-            },
-            onDismiss = {
-                showHevyApiKeyDialog = false
-                apiKeyInput = ""
-            },
-        )
-    }
-
-    if (showLiftosaurApiKeyDialog) {
-        ApiKeyInputDialog(
-            title = "Connect Liftosaur",
-            hint = "Enter your Liftosaur API key",
-            value = apiKeyInput,
-            onValueChange = { apiKeyInput = it },
-            onConfirm = {
-                viewModel.connectProvider(IntegrationProvider.LIFTOSAUR, apiKeyInput)
-                showLiftosaurApiKeyDialog = false
-                apiKeyInput = ""
-            },
-            onDismiss = {
-                showLiftosaurApiKeyDialog = false
-                apiKeyInput = ""
-            },
-        )
-    }
-
-    // ── Integration disconnect confirmation ───────────────────────────────────
-    var disconnectTarget by remember { mutableStateOf<IntegrationProvider?>(null) }
-    disconnectTarget?.let { provider ->
-        DestructiveConfirmDialog(
-            title = stringResource(Res.string.disconnect_integration_title),
-            message = stringResource(Res.string.disconnect_integration_message, provider.displayName),
-            confirmText = stringResource(Res.string.disconnect),
-            onConfirm = {
-                viewModel.disconnectProvider(provider)
-                disconnectTarget = null
-            },
-            onDismiss = { disconnectTarget = null },
-            icon = Icons.Default.LinkOff,
-        )
-    }
-
     // ── Weight unit toggle for CSV export ─────────────────────────────────────
     var csvWeightUnit by remember { mutableStateOf(weightUnit) }
 
@@ -372,142 +311,11 @@ fun IntegrationsScreen(
                 },
             )
 
-            // ── Workout Trackers section ──────────────────────────────────────
+            // Personal build: Hevy and Liftosaur are not offered; CSV stays as the manual fallback.
             SectionHeader(
-                icon = Icons.Default.FitnessCenter,
-                title = "Workout Trackers",
+                icon = Icons.Default.TableChart,
+                title = "Import & export",
                 iconGradient = listOf(Color(0xFFFF6B35), Color(0xFFDC2626)),
-            )
-
-            // Hevy card
-            val hevyStatus = uiState.integrationStatuses[IntegrationProvider.HEVY]
-            val hevyConnected = hevyStatus?.status == ConnectionStatus.CONNECTED
-            val hevyEntitlement = uiState.entitlementStateByProvider[IntegrationProvider.HEVY]
-            val hevyBusy = uiState.operationLoading.any { it.startsWith("${IntegrationProvider.HEVY.key}:") }
-            IntegrationCard(
-                title = "Hevy",
-                subtitle = hevyEntitlement?.upgradeReason
-                    ?: hevyEntitlement?.providerPlanName?.let { "Plan: $it" }
-                    ?: "Workout history, routines, templates, and measurements",
-                statusConnected = hevyConnected,
-                badges = listOf(
-                    "${uiState.externalActivities.count { it.provider == IntegrationProvider.HEVY }} workouts",
-                    "${uiState.externalRoutines.count { it.provider == IntegrationProvider.HEVY }} routines",
-                    "${uiState.externalRoutineFolders.count { it.provider == IntegrationProvider.HEVY }} folders",
-                    "${uiState.externalExerciseTemplateCountByProvider[IntegrationProvider.HEVY] ?: 0} templates",
-                    "${uiState.externalMeasurements.count { it.provider == IntegrationProvider.HEVY }} measurements",
-                ),
-                trailingContent = {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (hevyConnected) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.syncProvider(IntegrationProvider.HEVY)
-                                    },
-                                    enabled = !hevyBusy,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier,
-                                ) {
-                                    if (hevyBusy) {
-                                        LoadingIndicator(LoadingIndicatorSize.Small)
-                                    } else {
-                                        Text("Sync", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = { disconnectTarget = IntegrationProvider.HEVY },
-                                    modifier = Modifier,
-                                ) {
-                                    Text(
-                                        "Disconnect",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    apiKeyInput = ""
-                                    showHevyApiKeyDialog = true
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier,
-                            ) {
-                                Text("Connect", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                },
-            )
-
-            // Liftosaur card
-            val liftosaurStatus = uiState.integrationStatuses[IntegrationProvider.LIFTOSAUR]
-            val liftosaurConnected = liftosaurStatus?.status == ConnectionStatus.CONNECTED
-            val liftosaurEntitlement = uiState.entitlementStateByProvider[IntegrationProvider.LIFTOSAUR]
-            val liftosaurBusy = uiState.operationLoading.any { it.startsWith("${IntegrationProvider.LIFTOSAUR.key}:") }
-            IntegrationCard(
-                title = "Liftosaur",
-                subtitle = liftosaurEntitlement?.upgradeReason
-                    ?: liftosaurEntitlement?.providerPlanName?.let { "Plan: $it" }
-                    ?: "History, programs, stats, and playground previews",
-                statusConnected = liftosaurConnected,
-                badges = listOf(
-                    "${uiState.externalActivities.count { it.provider == IntegrationProvider.LIFTOSAUR }} workouts",
-                    "${uiState.externalPrograms.count { it.provider == IntegrationProvider.LIFTOSAUR }} programs",
-                    if (uiState.activeProgram != null) "1 current" else "0 current",
-                    "${uiState.externalProgramStatsByProgramId.size} stats",
-                ),
-                trailingContent = {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (liftosaurConnected) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.syncProvider(IntegrationProvider.LIFTOSAUR)
-                                    },
-                                    enabled = !liftosaurBusy,
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier,
-                                ) {
-                                    if (liftosaurBusy) {
-                                        LoadingIndicator(LoadingIndicatorSize.Small)
-                                    } else {
-                                        Text("Sync", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = { disconnectTarget = IntegrationProvider.LIFTOSAUR },
-                                    modifier = Modifier,
-                                ) {
-                                    Text(
-                                        "Disconnect",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    apiKeyInput = ""
-                                    showLiftosaurApiKeyDialog = true
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier,
-                            ) {
-                                Text("Connect", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                },
             )
 
             // Strong / CSV card (no connection state — always available)
@@ -881,51 +689,6 @@ private fun IntegrationCard(
             trailingContent()
         }
     }
-}
-
-@Composable
-private fun ApiKeyInputDialog(
-    title: String,
-    hint: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
-                Text(
-                    "Enter your API key to enable automatic sync",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    label = { Text(hint) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.small,
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirm,
-                enabled = value.isNotBlank(),
-            ) {
-                Text("Connect")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
 }
 
 /** Only composed when a hub is configured. A failure shows after two consecutive misses so one offline open stays quiet. */

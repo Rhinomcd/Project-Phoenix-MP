@@ -159,7 +159,7 @@ class RoutineCsvAlternatesTest {
         val exported = assertIs<RoutineCsvExportResult.Exported>(
             RoutineCsvCodec.encode(routine(listOf(ExerciseAlternate(custom, AlternateDirection.EASIER))), null, null),
         )
-        assertTrue(exported.content.lines()[2].trim().endsWith("easier:My Cable Pull"), exported.content)
+        assertTrue(exported.content.lines()[2].trim().endsWith("easier:=My Cable Pull"), exported.content)
         val local = custom.copy(id = "custom_999")
         val plan = planner.plan(parsed(exported.content), RoutineCsvImportMode.CREATE_NEW, "p1", emptyList(), emptyList(), library + local, nowMs = 1L)
         assertEquals(listOf(ExerciseAlternate(local, AlternateDirection.EASIER)), plan.writes.single().exercises.single().alternates)
@@ -174,7 +174,7 @@ class RoutineCsvAlternatesTest {
         val draft = parsed(exported.content).single().exercises.single()
         assertEquals(
             listOf(
-                RoutineCsvAlternateDraft(AlternateDirection.HARDER, "Face Pull | Rope \\ v2"),
+                RoutineCsvAlternateDraft(AlternateDirection.HARDER, "=Face Pull | Rope \\ v2"),
                 RoutineCsvAlternateDraft(AlternateDirection.EASIER, "Good_Morning"),
             ),
             draft.alternates,
@@ -201,6 +201,18 @@ class RoutineCsvAlternatesTest {
         assertTrue(plan.canCommit, "issues: ${plan.issues}")
         assertEquals(listOf(ExerciseAlternate(goodMorning, AlternateDirection.EASIER)), plan.writes.single().exercises.single().alternates)
         assertTrue(plan.warnings.single().message.contains("same type"))
+    }
+
+    @Test
+    fun aCustomAlternateNamedLikeACatalogIdStaysTheCustomOne() {
+        // A custom exercise whose name equals a catalog id ("Good_Morning").
+        val custom = Exercise(id = "custom_9", name = "Good_Morning", muscleGroup = "Hamstrings", isCustom = true)
+        val exported = assertIs<RoutineCsvExportResult.Exported>(
+            RoutineCsvCodec.encode(routine(listOf(ExerciseAlternate(custom, AlternateDirection.EASIER))), null, null),
+        )
+        assertTrue(exported.content.lines()[2].trim().endsWith("easier:=Good_Morning"), exported.content)
+        val plan = planner.plan(parsed(exported.content), RoutineCsvImportMode.CREATE_NEW, "p1", emptyList(), emptyList(), library + custom, nowMs = 1L)
+        assertEquals(listOf(ExerciseAlternate(custom, AlternateDirection.EASIER)), plan.writes.single().exercises.single().alternates)
     }
 
     @Test

@@ -283,8 +283,10 @@ class RoutineCsvImportPlanner(
         warnings: MutableList<RoutineCsvIssue>,
     ): List<ExerciseAlternate> {
         val resolved = draft.alternates.mapNotNull { alternate ->
-            val exercise = byId[alternate.reference] ?: run {
-                val allCandidates = byName[normalizedName(alternate.reference)].orEmpty()
+            val nameOnly = alternate.reference.startsWith(RoutineCsvFormat.NAME_ONLY_PREFIX)
+            val reference = alternate.reference.removePrefix(RoutineCsvFormat.NAME_ONLY_PREFIX).trim()
+            val exercise = byId[reference].takeUnless { nameOnly } ?: run {
+                val allCandidates = byName[normalizedName(reference)].orEmpty()
                 // A custom exercise travels by name; when it shares the name with catalog
                 // exercises, the device's own (unique) custom exercise is taken, with a warning
                 // naming the catalog ids so a file can say which one it meant.

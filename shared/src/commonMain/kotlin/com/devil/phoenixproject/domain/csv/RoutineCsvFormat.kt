@@ -55,9 +55,10 @@ import com.devil.phoenixproject.util.Constants
  *   `equivalent` and the whole entry is the exercise.
  * - `exercise` is a library exercise id (for example `Barbell_Deadlift`) or its exact name, matched
  *   like `exercise_id` / `exercise_name`: id first, then the unique name ignoring case. Export
- *   writes the catalog id, or the name for a custom exercise (its id is local to one device).
+ *   writes the catalog id, or `=` and the name for a custom exercise (its id is local to one
+ *   device): a reference starting with `=` is matched by name only, never as an id.
  * - A `|` inside a name is written `\|` (and a backslash `\\`).
- * - Example: `easier:Romanian Deadlift|harder:Barbell_Deadlift|equivalent:Trap Bar Deadlift`.
+ * - Example: `easier:Romanian Deadlift|harder:Barbell_Deadlift|equivalent:=My Trap Bar Pull`.
  * An alternate must be the same type as the row's exercise (cable for cable, bodyweight for
  * bodyweight) because the sets keep their settings; one of the other type is skipped with a
  * warning. A name matching both a custom and catalog exercises takes the custom one, with a
@@ -133,6 +134,9 @@ object RoutineCsvFormat {
 
     /** The version 2 header with the optional [COLUMN_ALTERNATES] column. */
     val COLUMNS_V2_WITH_ALTERNATES = COLUMNS_V2 + COLUMN_ALTERNATES
+
+    /** An alternate reference starting with this is a name only, never an id (`easier:=My Plank`). */
+    const val NAME_ONLY_PREFIX = "="
 
     /** Most alternates one row may list. */
     const val MAX_ALTERNATES = com.devil.phoenixproject.domain.model.MAX_ALTERNATES_PER_EXERCISE

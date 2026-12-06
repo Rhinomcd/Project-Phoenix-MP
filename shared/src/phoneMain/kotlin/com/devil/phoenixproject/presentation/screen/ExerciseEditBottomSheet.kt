@@ -146,6 +146,8 @@ fun ExerciseEditBottomSheet(
     planningMaxWeightPerCableKg: Float = Constants.MAX_WEIGHT_PER_CABLE_KG,
     primaryActionEnabled: Boolean = true,
     primaryActionSupportingContent: (@Composable () -> Unit)? = null,
+    // Alternates belong to routines; Single Exercise has nothing to swap within.
+    showAlternates: Boolean = true,
 ) {
     // Create local ViewModel instance with repositories for PR and velocity-1RM lookups
     val velocityOneRepMaxRepository: VelocityOneRepMaxRepository = koinInject()
@@ -786,7 +788,7 @@ fun ExerciseEditBottomSheet(
                     )
                 }
 
-                ExerciseAlternatesEditor(
+                if (showAlternates) ExerciseAlternatesEditor(
                     prescribed = exercise.exercise,
                     alternates = alternates,
                     exerciseRepository = exerciseRepository,

@@ -227,7 +227,7 @@ object RoutineCsvCodec {
             // Catalog ids are the same on every device; a custom exercise's id is local, so it
             // travels by name and matches the importing device's own exercise of that name.
             val reference = alternate.exercise.id?.takeIf { it.isNotBlank() && !alternate.exercise.isCustom }
-                ?: alternate.exercise.name
+                ?: (RoutineCsvFormat.NAME_ONLY_PREFIX + alternate.exercise.name)
             "${alternate.direction.csvToken}:${escapeAlternate(reference)}"
         },
     )

@@ -52,6 +52,7 @@ import com.devil.phoenixproject.data.ble.HrmBleManager
 import com.devil.phoenixproject.data.repository.WorkoutRepository
 import com.devil.phoenixproject.presentation.components.SessionHeartRateCard
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -680,34 +681,16 @@ fun WorkoutTab(
                     val nextExercise = workoutState.nextExerciseIndex?.let { loadedRoutine?.exercises?.getOrNull(it) }
                     // Swap the upcoming exercise to an alternate before its set starts.
                     var showSwapSheet by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
-                    // Opening the picker pauses a running rest so autoplay cannot start the
-                    // prescribed set mid-choice; closing it resumes the rest it paused.
-                    var swapPausedRest by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
                     val swapIndex = workoutState.nextExerciseIndex
-                    val restPausedNow by rememberUpdatedState(isRestPaused)
-                    // Swap requested: the sheet opens once the rest pause has landed, so autoplay
-                    // cannot start the set mid-choice and dismissal never races a pending pause.
-                    var swapAwaitingPause by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
-                    LaunchedEffect(swapAwaitingPause, isRestPaused) {
-                        if (!swapAwaitingPause) return@LaunchedEffect
-                        // Opens only once this request's pause is in effect. A pause that does not
-                        // land soon is given up (the rest keeps running, the sheet stays closed and
-                        // Swap can be tapped again); a later manual pause never opens the sheet.
-                        if (isRestPaused) {
-                            swapAwaitingPause = false
-                            swapPausedRest = true
-                            showSwapSheet = true
-                        } else {
-                            kotlinx.coroutines.delay(3_000)
-                            swapAwaitingPause = false
-                        }
-                    }
                     fun closeSwapSheet() {
                         showSwapSheet = false
-                        if (swapPausedRest) {
-                            swapPausedRest = false
-                            // Resume only a rest this sheet actually paused (a failed pause stays put).
-                            if (restPausedNow) onToggleRestPause()
+                    }
+                    // While the picker is open, rest autoplay waits at 0 instead of starting the
+                    // prescribed set mid-choice; closing it (or leaving rest) releases the hold.
+                    if (showSwapSheet) {
+                        DisposableEffect(Unit) {
+                            actions.onSwapPickerOpenChanged(true)
+                            onDispose { actions.onSwapPickerOpenChanged(false) }
                         }
                     }
                     if (showSwapSheet && nextExercise != null && swapIndex != null) {
@@ -808,14 +791,7 @@ fun WorkoutTab(
                             {
                                 ExerciseSwapControl(
                                     routineExercise = nextExercise,
-                                    onClick = {
-                                        if (isRestPaused) {
-                                            showSwapSheet = true
-                                        } else if (!swapAwaitingPause) {
-                                            swapAwaitingPause = true
-                                            onToggleRestPause()
-                                        }
-                                    },
+                                    onClick = { showSwapSheet = true },
                                 )
                             }
                         } else {

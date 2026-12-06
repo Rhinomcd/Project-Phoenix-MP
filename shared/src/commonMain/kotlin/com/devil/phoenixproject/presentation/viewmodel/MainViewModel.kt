@@ -1076,6 +1076,9 @@ class MainViewModel(
     fun swapExercise(exerciseIndex: Int, replacement: com.devil.phoenixproject.domain.model.Exercise?): Boolean =
         workoutSessionManager.swapExercise(exerciseIndex, replacement)
 
+    /** The swap picker is open or closed: while open, rest autoplay waits at 0. */
+    fun setSwapPickerOpen(open: Boolean) = workoutSessionManager.setSwapPickerOpen(open)
+
     /** Whether routine exercise [exerciseIndex] can be swapped right now. */
     fun canSwapExercise(exerciseIndex: Int): Boolean = workoutSessionManager.canSwapExercise(exerciseIndex)
 

@@ -106,6 +106,7 @@ class ExerciseAlternatesUiTest {
     )
 
     private val swaps = mutableListOf<Pair<Int, Exercise?>>()
+    private val pickerHolds = mutableListOf<Boolean>()
 
     @After
     fun tearDown() {
@@ -163,6 +164,7 @@ class ExerciseAlternatesUiTest {
             true
         },
         canSwapExercise = { true },
+        onSwapPickerOpenChanged = { open -> pickerHolds += open },
     )
 
     @Composable
@@ -266,7 +268,6 @@ class ExerciseAlternatesUiTest {
     @Test
     @Config(qualifiers = "w393dp-h852dp-port")
     fun swapSheetListsAlternatesThenRelatedAndSwapsInOneTap() {
-        // The sheet opens once the rest is paused (here: already paused).
         renderRest(393.dp, 852.dp, 1f, rdlWithAlternates, restPaused = true)
         rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())[0].performScrollTo().performClick()
         settle()
@@ -283,6 +284,7 @@ class ExerciseAlternatesUiTest {
             .performClick()
         settle()
         assertEquals(listOf(1 to conventional), swaps.map { it.first to it.second })
+        assertEquals("the open picker holds rest autoplay, and releases it on close", listOf(true, false), pickerHolds)
     }
 
     @Test

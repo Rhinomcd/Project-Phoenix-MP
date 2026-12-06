@@ -215,6 +215,9 @@ interface WorkoutActions {
 
     /** Whether routine exercise [exerciseIndex] can be swapped right now (hides Swap when not). */
     fun canSwapExercise(exerciseIndex: Int): Boolean = false
+
+    /** The swap picker opened (true) or closed: while open, rest autoplay waits at 0. */
+    fun onSwapPickerOpenChanged(open: Boolean) {}
 }
 
 /**
@@ -255,6 +258,7 @@ fun workoutActions(
     onCancelSummaryAutoAdvance: () -> Unit = {},
     onSwapExercise: (Int, Exercise?) -> Boolean = { _, _ -> false },
     canSwapExercise: (Int) -> Boolean = { false },
+    onSwapPickerOpenChanged: (Boolean) -> Unit = {},
 ): WorkoutActions = object : WorkoutActions {
     override fun onScan() = onScan()
     override fun onRetryWorkoutTeardown() = onRetryWorkoutTeardown()
@@ -289,4 +293,5 @@ fun workoutActions(
     override fun onCancelSummaryAutoAdvance() = onCancelSummaryAutoAdvance()
     override fun onSwapExercise(exerciseIndex: Int, replacement: Exercise?) = onSwapExercise(exerciseIndex, replacement)
     override fun canSwapExercise(exerciseIndex: Int) = canSwapExercise(exerciseIndex)
+    override fun onSwapPickerOpenChanged(open: Boolean) = onSwapPickerOpenChanged(open)
 }

@@ -691,6 +691,7 @@ class RoutineFlowManager(
         lifecycleDelegate.mutateConfigurationInputs {
             coordinator._loadedRoutine.value = updated
             coordinator.exerciseSwappedThisSession = true
+            coordinator.exerciseSwapGeneration++
             // Keep the session bodyweight prompt in step with the exercises that will run;
             // a body weight already entered this session is kept.
             val hasBodyweight = updated.exercises.any { it.exercise.isBodyweight }

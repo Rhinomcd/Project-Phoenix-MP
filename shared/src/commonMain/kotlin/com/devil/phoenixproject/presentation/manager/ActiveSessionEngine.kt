@@ -911,7 +911,14 @@ class ActiveSessionEngine(
             ?: return deleteInvalidDiscoveredRuntime(handle, pending)
         // Swaps: the completed source set is validated as the exercise it actually ran (its
         // recorded command); the entry's current swap applies to the remaining sets afterwards.
-        val substitutedRoutine = withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions)
+        val substitutedRoutine = try {
+            withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // A library read failure is transient: never discard the runtime for it.
+            return ActiveWorkoutRuntimeResumeResult.RetryableFailure
+        }
         // Only the prescribed exercise or an alternate a completed set of this session ran is
         // accepted; anything else validates against the prescribed exercise (and fails).
         val recordedId = source.commandTemplate.selectedExerciseId
@@ -12749,7 +12756,10 @@ class ActiveSessionEngine(
 
                     val currentPlan = coordinator._restTransitionPlan.value
                     val blocksAutomaticAdvance = currentPlan is RestTransitionPlan.UnresolvedDropOffer
-                    if (remainingSeconds <= 0 && autoplay && !coordinator._isRestPaused.value && !blocksAutomaticAdvance) {
+                    // The open swap picker holds autoplay at 0 until the user picks or dismisses.
+                    if (remainingSeconds <= 0 && autoplay && !coordinator._isRestPaused.value && !blocksAutomaticAdvance &&
+                        !coordinator.swapPickerHoldsRest.value
+                    ) {
                         if (installedPlan != null) {
                             beforePersistedRestTimerActionForTest?.invoke()
                             if (dispatchPersistedRestTimerAction(
@@ -13261,6 +13271,7 @@ class ActiveSessionEngine(
     internal fun persistExerciseSubstitutions() {
         if (coordinator._restTransitionPlan.value == null || activeRuntimeDocument == null) return
         val substitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value)
+        val swapGeneration = coordinator.exerciseSwapGeneration
         val receiptId = restControlReceiptSequence.incrementAndGet()
         val ownerGeneration = restControlOwnerGeneration()
         logRestControlReceipt(
@@ -13277,9 +13288,9 @@ class ActiveSessionEngine(
                 // Roll back only a write that certainly did not land, and only while this
                 // swap is still the latest one; an uncertain write is left for recovery.
                 if (rejection == RestControlRejection.PersistenceFailed &&
-                    exerciseSubstitutionsOf(coordinator._loadedRoutine.value) == substitutions
+                    coordinator.exerciseSwapGeneration == swapGeneration
                 ) {
-                    revertToDurableSubstitutions(expectedCurrent = substitutions)
+                    revertToDurableSubstitutions(expectedGeneration = swapGeneration)
                 }
             },
         ) { document -> document.copy(exerciseSubstitutions = substitutions) to {} }
@@ -13289,14 +13300,14 @@ class ActiveSessionEngine(
      * A swap that could not be saved is undone: the loaded routine goes back to the swaps the
      * runtime document holds, so what the screen shows is what a restart would resume.
      */
-    private suspend fun revertToDurableSubstitutions(expectedCurrent: List<ExerciseSubstitutionSnapshot>) {
+    private suspend fun revertToDurableSubstitutions(expectedGeneration: Long) {
         val routine = coordinator._loadedRoutine.value ?: return
         val durable = activeRuntimeDocument?.exerciseSubstitutions ?: return
         if (exerciseSubstitutionsOf(routine) == durable) return
         val reverted = withExerciseSubstitutions(routine.copy(exercises = routine.exercises.map { it.asPrescribed() }), durable)
         if (coordinator._workoutState.value !is WorkoutState.Resting) return
         // A newer swap that landed while the saved exercises were looked up wins.
-        if (exerciseSubstitutionsOf(coordinator._loadedRoutine.value) != expectedCurrent) return
+        if (coordinator.exerciseSwapGeneration != expectedGeneration) return
         coordinator._loadedRoutine.value = reverted
         val hasBodyweight = reverted.exercises.any { it.exercise.isBodyweight }
         coordinator._sessionBodyweightState.value.let { state ->

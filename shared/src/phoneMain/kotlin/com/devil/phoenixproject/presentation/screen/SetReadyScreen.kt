@@ -78,6 +78,8 @@ import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+import com.devil.phoenixproject.presentation.components.ExerciseSwapControl
+import com.devil.phoenixproject.presentation.components.ExerciseSwapSheet
 import com.devil.phoenixproject.presentation.components.BackHandler
 import com.devil.phoenixproject.presentation.components.EccentricLoadSlider
 import com.devil.phoenixproject.presentation.components.EchoLevelPillSelector
@@ -159,6 +161,27 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     // If exercise is invalid, just return early
     if (currentExercise == null) {
         return
+    }
+
+    var showSwapSheet by remember(setReadyState.exerciseIndex) { mutableStateOf(false) }
+    if (showSwapSheet) {
+        ExerciseSwapSheet(
+            routineExercise = currentExercise,
+            exerciseRepository = exerciseRepository,
+            onSwap = { replacement ->
+                val wasBodyweight = currentExercise.exercise.isBodyweight
+                if (viewModel.swapExercise(setReadyState.exerciseIndex, replacement)) {
+                    showSwapSheet = false
+                    // Cable <-> bodyweight changes what this set runs: rebuild Set Ready for it.
+                    val nowBodyweight = viewModel.loadedRoutine.value
+                        ?.exercises?.getOrNull(setReadyState.exerciseIndex)?.exercise?.isBodyweight
+                    if (nowBodyweight != null && nowBodyweight != wasBodyweight) {
+                        viewModel.enterSetReady(setReadyState.exerciseIndex, setReadyState.setIndex)
+                    }
+                }
+            },
+            onDismiss = { showSwapSheet = false },
+        )
     }
 
     // Issue #671: Exercise history quick view
@@ -405,6 +428,13 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         textAlign = TextAlign.Center,
                     )
+                    // Swap this exercise to an alternate before its set starts.
+                    if (viewModel.canSwapExercise(setReadyState.exerciseIndex)) {
+                        ExerciseSwapControl(
+                            routineExercise = currentExercise,
+                            onClick = { showSwapSheet = true },
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

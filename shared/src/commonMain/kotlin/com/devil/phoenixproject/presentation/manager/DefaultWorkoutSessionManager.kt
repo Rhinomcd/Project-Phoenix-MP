@@ -1301,6 +1301,11 @@ class DefaultWorkoutSessionManager(
         return routineFlowManager.swapExercise(exerciseIndex, replacement)
     }
 
+    /** The swap picker is open (true) or closed: while open, rest autoplay waits at 0. */
+    fun setSwapPickerOpen(open: Boolean) {
+        coordinator.swapPickerHoldsRest.value = open
+    }
+
     /** Whether routine exercise [exerciseIndex] can be swapped right now (see [RoutineFlowManager.canSwapExercise]). */
     fun canSwapExercise(exerciseIndex: Int): Boolean =
         !coordinator.proceedFromSummaryInProgress.value && routineFlowManager.canSwapExercise(exerciseIndex)

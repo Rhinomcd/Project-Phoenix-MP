@@ -235,4 +235,53 @@ class ExerciseSwapFlowTest {
             harness.cleanup()
         }
     }
+
+    @Test
+    fun `an open swap picker holds rest autoplay at zero until it closes`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            loadEchoDeadliftRoutine(harness)
+            harness.dwsm.enterSetReady(0, 0)
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+            completeCurrentSet(harness)
+            assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
+
+            harness.dwsm.setSwapPickerOpen(true)
+            advanceTimeBy(70_000)
+            runCurrent()
+            assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value, "the picker holds the expired rest")
+            assertEquals(0, harness.coordinator.currentSetIndex.value)
+
+            // Swap while held, then close the picker: autoplay continues into the alternate.
+            assertTrue(harness.dwsm.swapExercise(0, alternate))
+            harness.dwsm.setSwapPickerOpen(false)
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertFalse(harness.coordinator.workoutState.value is WorkoutState.Resting, "released hold lets autoplay advance")
+            assertEquals(1, harness.coordinator.currentSetIndex.value)
+            assertEquals(alternate.id, harness.coordinator.workoutParameters.value.selectedExerciseId)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `a cable set swapped to bodyweight runs with no cable load`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            loadEchoDeadliftRoutine(harness)
+            val plank = Exercise(id = "plank-001", name = "Plank", muscleGroup = "Core", isBodyweightOverride = true)
+            harness.fakeExerciseRepo.addExercise(plank)
+            assertTrue(harness.dwsm.swapExercise(0, plank))
+            harness.dwsm.enterSetReady(0, 0)
+            assertEquals(0f, harness.coordinator.workoutParameters.value.weightPerCableKg)
+
+            assertTrue(harness.dwsm.swapExercise(0, null))
+            harness.dwsm.enterSetReady(0, 0)
+            assertEquals(40f, harness.coordinator.workoutParameters.value.weightPerCableKg, "swapping back restores the prescribed load")
+        } finally {
+            harness.cleanup()
+        }
+    }
 }

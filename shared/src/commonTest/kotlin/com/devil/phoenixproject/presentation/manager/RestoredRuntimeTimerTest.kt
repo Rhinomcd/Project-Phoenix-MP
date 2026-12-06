@@ -177,6 +177,70 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
+    fun `a restart after swapping the rest of a cable exercise to bodyweight restores the swap`() = runTest {
+        val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
+        try {
+            val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2, weightKg = 25f)
+            val plank = com.devil.phoenixproject.domain.model.Exercise(
+                id = "plank-001",
+                name = "Plank",
+                muscleGroup = "Core",
+                isBodyweightOverride = true,
+            )
+            harness.fakeExerciseRepo.addExercise(routine.exercises.first().exercise)
+            harness.fakeExerciseRepo.addExercise(plank)
+            val installed = installTimerRuntime(
+                harness = harness,
+                routineSessionId = "restored-swap-bodyweight",
+                restDeadlineEpochMs = wallClockEpochMs + 30_000L,
+                routineOverride = routine,
+                exerciseSubstitutions = listOf(
+                    ExerciseSubstitutionSnapshot(routine.exercises.first().id, plank.id, plank.name),
+                ),
+            )
+
+            assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
+            runCurrent()
+
+            assertEquals(plank.id, assertNotNull(harness.coordinator.loadedRoutine.value).exercises.first().exercise.id)
+            assertTrue(harness.coordinator.sessionBodyweightState.value.routineHasBodyweight)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `a restart after swapping back to the prescribed exercise validates the set that ran on the alternate`() = runTest {
+        val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
+        try {
+            val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2, weightKg = 25f)
+            val prescribed = routine.exercises.first().exercise
+            val alternate = com.devil.phoenixproject.testutil.TestFixtures.squat
+            harness.fakeExerciseRepo.addExercise(prescribed)
+            harness.fakeExerciseRepo.addExercise(alternate)
+            // Set 1 ran on the alternate; the user then swapped back (no substitution left).
+            val installed = installTimerRuntime(
+                harness = harness,
+                routineSessionId = "restored-swap-back",
+                restDeadlineEpochMs = wallClockEpochMs + 30_000L,
+                routineOverride = routine,
+                recordedExercise = alternate,
+            )
+
+            assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
+            runCurrent()
+
+            val restored = assertNotNull(harness.coordinator.loadedRoutine.value).exercises.first()
+            assertEquals(prescribed.id, restored.exercise.id, "the remaining sets run as prescribed")
+            assertNull(restored.swappedFrom)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
     fun `backward wall clock clamps once then the restored monotonic timer decreases`() = runTest {
         val frozenWallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
         val harness = DWSMTestHarness(this, wallClockMillisProvider = { frozenWallClockEpochMs })
@@ -818,6 +882,7 @@ class RestoredRuntimeTimerTest {
         planCase: TimerPlanCase = TimerPlanCase.NORMAL,
         routineOverride: Routine? = null,
         exerciseSubstitutions: List<ExerciseSubstitutionSnapshot> = emptyList(),
+        recordedExercise: com.devil.phoenixproject.domain.model.Exercise? = null,
     ): InstalledTimerRuntime {
         val routine = routineOverride ?: WorkoutStateFixtures.createTestRoutine(
             exerciseCount = 1,
@@ -836,7 +901,7 @@ class RestoredRuntimeTimerTest {
         val document = timerDocument(
             profileId = profileId,
             routine = routine,
-            sourceExercise = exercise,
+            sourceExercise = recordedExercise?.let { exercise.copy(exercise = it) } ?: exercise,
             sourceStableSessionId = sourceStableSessionId,
             logicalSetKey = logicalSetKey,
             restDeadlineEpochMs = restDeadlineEpochMs,

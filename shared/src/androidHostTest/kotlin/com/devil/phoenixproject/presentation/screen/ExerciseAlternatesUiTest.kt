@@ -268,6 +268,8 @@ class ExerciseAlternatesUiTest {
     fun swapSheetListsAlternatesThenRelatedAndSwapsInOneTap() {
         renderRest(393.dp, 852.dp, 1f, rdlWithAlternates)
         rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())[0].performScrollTo().performClick()
+        // The test actions do not pause the rest, so the sheet opens after its pause wait.
+        rule.mainClock.advanceTimeBy(1_600)
         settle()
         settle()
         save("swap-sheet-393x852")
@@ -289,6 +291,8 @@ class ExerciseAlternatesUiTest {
     fun swapSheetOffersRelatedExercisesWithoutAlternates() {
         renderRest(393.dp, 852.dp, 1f, rdlWithAlternates.copy(alternates = emptyList()))
         rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())[0].performScrollTo().performClick()
+        // The test actions do not pause the rest, so the sheet opens after its pause wait.
+        rule.mainClock.advanceTimeBy(1_600)
         settle()
         settle()
         save("swap-sheet-related-only-393x852")

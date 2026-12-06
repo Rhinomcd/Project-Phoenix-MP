@@ -61,6 +61,7 @@ import com.devil.phoenixproject.domain.model.DropSetCandidateResolution
 import com.devil.phoenixproject.domain.model.DropSetConfiguration
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
+import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
 import com.devil.phoenixproject.domain.model.FiveThreeOneRoutineDetector
 import com.devil.phoenixproject.domain.model.HapticEvent
@@ -81,6 +82,7 @@ import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.swappedTo
+import com.devil.phoenixproject.domain.model.asPrescribed
 import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.RoutineItem
 import com.devil.phoenixproject.domain.model.RoutineLaunchOrigin
@@ -907,10 +909,21 @@ class ActiveSessionEngine(
         }
         val source = validateRuntimeEnvelopeBeforePreparation(document, handle)
             ?: return deleteInvalidDiscoveredRuntime(handle, pending)
+        // Swaps: the completed source set is validated as the exercise it actually ran (its
+        // recorded command); the entry's current swap applies to the remaining sets afterwards.
+        val substitutedRoutine = withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions)
+        val recordedSourceExercise = try {
+            source.commandTemplate.selectedExerciseId?.let { exerciseRepository.getExerciseById(it) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        val validationRoutine = withRecordedSourceExercise(substitutedRoutine, document.routineExerciseId, recordedSourceExercise)
         val preparation = try {
             recoveryPreparationCallsForTest++
             flowDelegate?.prepareRoutineForRecovery(
-                routine = withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions),
+                routine = validationRoutine,
                 exerciseIndex = document.sourceExerciseIndex,
                 setIndex = document.sourceSetIndex,
                 launchOrigin = handle.launchOrigin,
@@ -921,6 +934,18 @@ class ActiveSessionEngine(
             throw error
         } catch (_: Exception) {
             return ActiveWorkoutRuntimeResumeResult.RetryableFailure
+        }?.let { prepared ->
+            val currentEntry = substitutedRoutine.exercises.firstOrNull { it.id == document.routineExerciseId }
+            val publishRoutine = prepared.resolvedRoutine.copy(
+                exercises = prepared.resolvedRoutine.exercises.map { entry ->
+                    if (currentEntry != null && entry.id == currentEntry.id) {
+                        entry.copy(exercise = currentEntry.exercise, swappedFrom = currentEntry.swappedFrom)
+                    } else {
+                        entry
+                    }
+                },
+            )
+            if (publishRoutine == prepared.resolvedRoutine) prepared else prepared.copy(postRestoreRoutine = publishRoutine)
         } ?: return deleteInvalidDiscoveredRuntime(handle, pending)
         currentCoroutineContext().ensureActive()
         if (!runtimeResumeAuthorityIsCurrent(handle, pending)) return ActiveWorkoutRuntimeResumeResult.Superseded
@@ -1364,9 +1389,7 @@ class ActiveSessionEngine(
             template.echoLevel == exercise.getEchoLevelForSet(preparation.sourceSetIndex) &&
             template.eccentricLoad == exercise.eccentricLoad &&
             sameMachineWeight(template.progressionRegressionKg, exercise.progressionKg) &&
-            // A recorded swap may have changed this entry after its set ran (swap between sets
-            // of the same exercise): the set recorded the exercise it actually ran.
-            (template.selectedExerciseId == exercise.exercise.id || exercise.swappedFrom != null) &&
+            template.selectedExerciseId == exercise.exercise.id &&
             template.stopAtTop == exercise.stopAtTop &&
             template.stallDetectionEnabled == exercise.stallDetectionEnabled &&
             template.repCountTiming == exercise.repCountTiming &&
@@ -1576,7 +1599,8 @@ class ActiveSessionEngine(
         coordinator._completedRoutineSetKeys.value = emptySet()
         coordinator._weightAdjustmentRecommendation.value = null
         coordinator._sessionBodyweightState.value = SessionBodyweightState(
-            routineHasBodyweight = preparation.resolvedRoutine.exercises.any { it.exercise.isBodyweight },
+            routineHasBodyweight = (preparation.postRestoreRoutine ?: preparation.resolvedRoutine)
+                .exercises.any { it.exercise.isBodyweight },
         )
         coordinator.bodyweightSetsCompletedInRoutine = 0
         coordinator._selectedBodyweightVariants.value = emptyMap()
@@ -1593,7 +1617,7 @@ class ActiveSessionEngine(
         coordinator._userAdjustedWeightDuringRest = false
         coordinator.pendingWeightChangeKg = null
 
-        coordinator._loadedRoutine.value = preparation.resolvedRoutine
+        coordinator._loadedRoutine.value = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
         coordinator._currentExerciseIndex.value = document.sourceExerciseIndex
         coordinator._currentSetIndex.value = document.sourceSetIndex
         coordinator._currentWarmupSetIndex.value = -1
@@ -1643,7 +1667,10 @@ class ActiveSessionEngine(
         restoredTeardownRetryOwner = guardOwner
         coordinator._workoutState.value = WorkoutState.Resting(
             restSecondsRemaining = remainingSeconds,
-            nextExerciseName = preparation.sourceExercise.exercise.displayName,
+            nextExerciseName = (
+                preparation.postRestoreRoutine?.exercises?.getOrNull(document.sourceExerciseIndex)
+                    ?: preparation.sourceExercise
+                ).exercise.displayName,
             isLastExercise = false,
             currentSet = document.sourceSetIndex + 1,
             totalSets = preparation.sourceExercise.setReps.size,
@@ -13218,8 +13245,41 @@ class ActiveSessionEngine(
             action = RestControlActions.SWAP_EXERCISE,
             receiptId = restControlReceiptSequence.incrementAndGet(),
             ownerGeneration = restControlOwnerGeneration(),
+            onRejected = { revertToDurableSubstitutions() },
         ) { document -> document.copy(exerciseSubstitutions = substitutions) to {} }
     }
+
+    /**
+     * A swap that could not be saved is undone: the loaded routine goes back to the swaps the
+     * runtime document holds, so what the screen shows is what a restart would resume.
+     */
+    private suspend fun revertToDurableSubstitutions() {
+        val routine = coordinator._loadedRoutine.value ?: return
+        val durable = activeRuntimeDocument?.exerciseSubstitutions ?: return
+        if (exerciseSubstitutionsOf(routine) == durable) return
+        val reverted = withExerciseSubstitutions(routine.copy(exercises = routine.exercises.map { it.asPrescribed() }), durable)
+        if (coordinator._workoutState.value !is WorkoutState.Resting) return
+        coordinator._loadedRoutine.value = reverted
+        val resting = coordinator._workoutState.value as? WorkoutState.Resting
+        val next = resting?.nextExerciseIndex?.let { reverted.exercises.getOrNull(it) }
+        if (resting != null && next != null) {
+            coordinator._workoutParameters.value =
+                coordinator._workoutParameters.value.copy(selectedExerciseId = next.exercise.id)
+            coordinator._workoutState.value = resting.copy(nextExerciseName = next.exercise.displayName)
+        }
+        Logger.w { "SWAP: the swap could not be saved; restored the last saved exercise choice" }
+    }
+
+    /**
+     * [routine] with entry [routineExerciseId] running [recorded] (the exercise its completed set
+     * recorded), or as prescribed when that is unknown.
+     */
+    private fun withRecordedSourceExercise(routine: Routine, routineExerciseId: String, recorded: Exercise?): Routine =
+        routine.copy(
+            exercises = routine.exercises.map { entry ->
+                if (entry.id != routineExerciseId) entry else entry.asPrescribed().swappedTo(recorded)
+            },
+        )
 
     /** [routine] with [substitutions] reapplied; an exercise no longer in the library is skipped. */
     private suspend fun withExerciseSubstitutions(
@@ -13490,7 +13550,13 @@ class ActiveSessionEngine(
             val nextSetWaitsForTrainer = autoplayEnabled &&
                 !nextExercise.exercise.isBodyweight &&
                 machineStartRejection() != null
-            val autoplay = autoplayEnabled && !nextSetWaitsForTrainer
+            // A swap that brought bodyweight into the session: open Set Ready so the session
+            // body weight prompt is answered before the set runs.
+            val nextSetNeedsBodyweightPrompt = autoplayEnabled &&
+                nextExercise.swappedFrom != null &&
+                nextExercise.exercise.isBodyweight &&
+                coordinator._sessionBodyweightState.value.let { it.routineHasBodyweight && !it.promptHandled }
+            val autoplay = autoplayEnabled && !nextSetWaitsForTrainer && !nextSetNeedsBodyweightPrompt
 
             val isChangingExercise = nextExIdx != coordinator._currentExerciseIndex.value
             // Issue #572: when getNextStep advances to the next entry but the new entry
@@ -14274,6 +14340,7 @@ class ActiveSessionEngine(
         action: String,
         receiptId: Long,
         ownerGeneration: String,
+        onRejected: (suspend () -> Unit)? = null,
         mutation: (ActiveWorkoutRuntimeDocument) -> Pair<ActiveWorkoutRuntimeDocument, () -> Unit>,
     ) {
         scope.launch {
@@ -14344,6 +14411,7 @@ class ActiveSessionEngine(
                 }
             }
             val finalRejection = rejection
+            if (finalRejection != null && onRejected != null) onRejected()
             val outcome = if (finalRejection != null) {
                 RestControlOutcome.Rejected(finalRejection)
             } else {

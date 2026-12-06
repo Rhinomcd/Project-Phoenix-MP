@@ -79,6 +79,11 @@ internal data class RoutineRecoveryPreparation(
     val launchOrigin: RoutineLaunchOrigin,
     val cycleId: String?,
     val cycleDayNumber: Int?,
+    /**
+     * The routine to publish after validation when it differs from [resolvedRoutine]: the
+     * source entry validated as the exercise its completed set ran, then its current swap.
+     */
+    val postRestoreRoutine: Routine? = null,
 )
 
 /**

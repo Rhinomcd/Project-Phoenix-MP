@@ -685,6 +685,24 @@ fun WorkoutTab(
                     var swapPausedRest by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
                     val swapIndex = workoutState.nextExerciseIndex
                     val restPausedNow by rememberUpdatedState(isRestPaused)
+                    // Swap requested: the sheet opens once the rest pause has landed, so autoplay
+                    // cannot start the set mid-choice and dismissal never races a pending pause.
+                    var swapAwaitingPause by remember(workoutState.nextExerciseIndex) { mutableStateOf(false) }
+                    LaunchedEffect(swapAwaitingPause, isRestPaused) {
+                        if (!swapAwaitingPause) return@LaunchedEffect
+                        if (isRestPaused) {
+                            swapAwaitingPause = false
+                            swapPausedRest = true
+                            showSwapSheet = true
+                        } else {
+                            // The pause was refused or is slow: open without owning the pause.
+                            kotlinx.coroutines.delay(1_500)
+                            if (swapAwaitingPause && !restPausedNow) {
+                                swapAwaitingPause = false
+                                showSwapSheet = true
+                            }
+                        }
+                    }
                     fun closeSwapSheet() {
                         showSwapSheet = false
                         if (swapPausedRest) {
@@ -792,11 +810,12 @@ fun WorkoutTab(
                                 ExerciseSwapControl(
                                     routineExercise = nextExercise,
                                     onClick = {
-                                        if (!isRestPaused) {
-                                            swapPausedRest = true
+                                        if (isRestPaused) {
+                                            showSwapSheet = true
+                                        } else if (!swapAwaitingPause) {
+                                            swapAwaitingPause = true
                                             onToggleRestPause()
                                         }
-                                        showSwapSheet = true
                                     },
                                 )
                             }

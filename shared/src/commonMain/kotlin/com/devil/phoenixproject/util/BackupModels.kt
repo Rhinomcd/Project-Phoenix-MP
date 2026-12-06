@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.util
 
+import com.devil.phoenixproject.domain.model.EchoLevel
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -11,14 +12,24 @@ import kotlinx.serialization.json.JsonElement
  */
 fun Int.sanitizeEccentricLoad(): Int = this.coerceIn(0, 150)
 
+/** Echo level restore writes when a backup session has none (the pre-nullable default). */
+const val DEFAULT_RESTORED_ECHO_LEVEL: Int = 1
+
+/** Eccentric load restore writes when a backup session has none (the pre-nullable default). */
+const val DEFAULT_RESTORED_ECCENTRIC_LOAD: Int = 100
+
 /**
  * Whether restore may mark the row's Echo settings as recorded: the backup must say so
- * and carry both settings, with an eccentric load that needed no clamping. A flag with a
- * missing setting would vouch for the restore defaults (level 1, 100%).
+ * and carry both settings, with a level the trainer has ([EchoLevel]) and an eccentric
+ * load that needed no clamping. A flag with a missing setting would vouch for the restore
+ * defaults (level 1, 100%); one with `echoLevel: 99` would export `Echo level 99`.
  */
 fun WorkoutSessionBackup.hasTrustedEchoSettings(): Boolean {
     val load = eccentricLoad ?: return false
-    return echoSettingsRecorded && echoLevel != null && load == load.sanitizeEccentricLoad()
+    val level = echoLevel ?: return false
+    return echoSettingsRecorded &&
+        EchoLevel.entries.any { it.levelValue == level } &&
+        load == load.sanitizeEccentricLoad()
 }
 
 /** Clamp an imported per-rep progression to the machine's command limit (defense in depth next to the command path). */

@@ -123,6 +123,86 @@ class EchoSettingsPersistenceTest {
     }
 
     /**
+     * A mid-set mode switch is for the next set: the row keeps the mode in the start frame
+     * the trainer received, finished by target reps or by Stop, in both directions.
+     */
+    @Test
+    fun midSetSwitchFromEchoToOldSchoolKeepsTheEchoSet() = runTest {
+        for (stop in listOf(false, true)) {
+            val session = runSetWithMidSetModeSwitch(
+                startMode = ProgramMode.Echo,
+                switchTo = ProgramMode.OldSchool,
+                finishWithStop = stop,
+            )
+            assertEquals(ProgramMode.Echo.displayName, session.mode, "stop=$stop")
+            assertTrue(session.echoSettingsRecorded, "stop=$stop")
+            assertEquals("Echo EPIC, eccentric 130%", CsvExporter.formatSetNotes(session), "stop=$stop")
+        }
+    }
+
+    @Test
+    fun midSetSwitchFromOldSchoolToEchoKeepsTheOldSchoolSet() = runTest {
+        for (stop in listOf(false, true)) {
+            val session = runSetWithMidSetModeSwitch(
+                startMode = ProgramMode.OldSchool,
+                switchTo = ProgramMode.Echo,
+                finishWithStop = stop,
+            )
+            assertEquals(ProgramMode.OldSchool.displayName, session.mode, "stop=$stop")
+            assertFalse(session.echoSettingsRecorded, "stop=$stop")
+            assertEquals("Old School", CsvExporter.formatSetNotes(session), "stop=$stop")
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.runSetWithMidSetModeSwitch(
+        startMode: ProgramMode,
+        switchTo: ProgramMode,
+        finishWithStop: Boolean,
+    ): com.devil.phoenixproject.domain.model.WorkoutSession {
+        val harness = DWSMTestHarness(this)
+        try {
+            val exerciseId = requireNotNull(TestFixtures.benchPress.id)
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.fakeExerciseRepo.addExercise(TestFixtures.benchPress)
+            val started = WorkoutParameters(
+                programMode = startMode,
+                reps = 8,
+                warmupReps = 0,
+                weightPerCableKg = 20f,
+                selectedExerciseId = exerciseId,
+                echoLevel = EchoLevel.EPIC,
+                eccentricLoad = EccentricLoad.LOAD_130,
+            )
+            harness.dwsm.updateWorkoutParameters(started)
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+
+            harness.dwsm.updateWorkoutParameters(started.copy(programMode = switchTo))
+            advanceUntilIdle()
+            assertEquals(
+                switchTo,
+                harness.coordinator._workoutParameters.value.programMode,
+                "precondition: the mid-set mode switch reached the coordinator",
+            )
+
+            harness.coordinator._repCount.value = RepCount(workingReps = 8, totalReps = 8, isWarmupComplete = true)
+            if (finishWithStop) {
+                harness.coordinator.workoutStartTime = harness.nowMs - 10_000
+                harness.dwsm.stopWorkout()
+            } else {
+                harness.activeSessionEngine.handleSetCompletion(
+                    harness.activeSessionEngine.currentExecutionLeaseForTest(),
+                    SetEndReason.TARGET_REPS_REACHED,
+                )
+            }
+            advanceUntilIdle()
+            return harness.fakeWorkoutRepo.allSessions().single()
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    /**
      * A routine CSV can put Echo on a bodyweight row. The engine sends no frame for a
      * bodyweight set, so the row must never export an Echo level it did not run.
      */

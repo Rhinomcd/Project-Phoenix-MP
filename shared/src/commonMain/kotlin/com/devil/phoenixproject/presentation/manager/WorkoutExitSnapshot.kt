@@ -53,7 +53,12 @@ internal data class SetExecutionCompletion(
     val executedEchoLevel: EchoLevel? = null,
     /** Eccentric load in the start command the trainer accepted; null when no Echo frame was sent. */
     val executedEccentricLoad: EccentricLoad? = null,
+    /** Mode of the start command the trainer accepted; null when no frame was sent. */
+    val executedProgramMode: ProgramMode? = null,
 ) {
+    /** The mode this set ran in: the accepted start frame's, else the mode frozen at set start. */
+    val recordedProgramMode: ProgramMode get() = executedProgramMode ?: programMode
+
     init {
         require(attemptNumber > 0)
         require(acceptedDropCount in 0..2)
@@ -212,7 +217,11 @@ internal data class SetExecutionActivationFacts(
     val executedProgressionKg: Float? = null,
     val executedEchoLevel: EchoLevel? = null,
     val executedEccentricLoad: EccentricLoad? = null,
+    val executedProgramMode: ProgramMode? = null,
 ) {
+    /** The mode this set ran in: the accepted start frame's, else the mode frozen at set start. */
+    val recordedProgramMode: ProgramMode get() = executedProgramMode ?: programMode
+
     fun complete(lease: ExecutionLease, reason: SetEndReason, actualReps: Int) = SetExecutionCompletion(
         lease = lease,
         reason = reason,
@@ -239,6 +248,7 @@ internal data class SetExecutionActivationFacts(
         executedProgressionKg = executedProgressionKg,
         executedEchoLevel = executedEchoLevel,
         executedEccentricLoad = executedEccentricLoad,
+        executedProgramMode = executedProgramMode,
     )
 }
 

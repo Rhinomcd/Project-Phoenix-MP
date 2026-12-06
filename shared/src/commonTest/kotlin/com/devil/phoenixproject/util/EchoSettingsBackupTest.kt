@@ -50,6 +50,19 @@ class EchoSettingsBackupTest {
     }
 
     @Test
+    fun echoLevelOutsideTheTrainersLevelsIsNotTrusted() {
+        assertFalse(session(""","eccentricLoad":130,"echoLevel":99,"echoSettingsRecorded":true""").hasTrustedEchoSettings())
+        assertFalse(session(""","eccentricLoad":130,"echoLevel":-1,"echoSettingsRecorded":true""").hasTrustedEchoSettings())
+        assertFalse(session(""","eccentricLoad":130,"echoLevel":4,"echoSettingsRecorded":true""").hasTrustedEchoSettings())
+        for (level in 0..3) {
+            assertTrue(
+                session(""","eccentricLoad":130,"echoLevel":$level,"echoSettingsRecorded":true""").hasTrustedEchoSettings(),
+                "level $level",
+            )
+        }
+    }
+
+    @Test
     fun legacyBackupWithoutTheFlagIsNotTrusted() {
         val backup = session(""","eccentricLoad":130,"echoLevel":3""")
         assertFalse(backup.echoSettingsRecorded)

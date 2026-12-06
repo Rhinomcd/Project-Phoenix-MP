@@ -1656,7 +1656,11 @@ abstract class BaseDataBackupManager(
                                                 optionalParentCompatible("routine", it) &&
                                                     queries.selectRoutineById(it).executeAsOneOrNull() != null
                                             }.also { if (session.routineId != null && it == null) repairedReferences++ }
-                                            val safeEccentricLoad = (session.eccentricLoad ?: 100).sanitizeEccentricLoad()
+                                            // Insert and the retry comparison below must see the same resolved
+                                            // Echo values: a missing setting restores as 100% / level 1, and the
+                                            // flag is stored only when the backup's settings can be trusted.
+                                            val safeEccentricLoad = (session.eccentricLoad ?: DEFAULT_RESTORED_ECCENTRIC_LOAD).sanitizeEccentricLoad()
+                                            val resolvedEchoLevel = session.echoLevel ?: DEFAULT_RESTORED_ECHO_LEVEL
                                             val echoSettingsRecorded = session.hasTrustedEchoSettings()
                                             val resolvedRoutineSessionId = sanitizeRoutineSessionId(session.routineSessionId)
                                             val sanitizedRoutineName = LegacyLabelSanitizer.sanitizeRoutineName(session.routineName)
@@ -1670,6 +1674,8 @@ abstract class BaseDataBackupManager(
                                             val safeProgressionKg = session.progressionKg.sanitizeProgressionKg()
                                             val normalizedSession = session.copy(
                                                 eccentricLoad = safeEccentricLoad,
+                                                echoLevel = resolvedEchoLevel,
+                                                echoSettingsRecorded = echoSettingsRecorded,
                                                 progressionKg = safeProgressionKg,
                                                 exerciseId = sessionExerciseId,
                                                 routineSessionId = resolvedRoutineSessionId,
@@ -1720,7 +1726,7 @@ abstract class BaseDataBackupManager(
                                                         isJustLift = if (session.isJustLift) 1L else 0L,
                                                         stopAtTop = if (session.stopAtTop) 1L else 0L,
                                                         eccentricLoad = safeEccentricLoad.toLong(),
-                                                        echoLevel = (session.echoLevel ?: 1).toLong(),
+                                                        echoLevel = resolvedEchoLevel.toLong(),
                                                         exerciseId = sessionExerciseId,
                                                         exerciseName = session.exerciseName,
                                                         routineSessionId = resolvedRoutineSessionId,

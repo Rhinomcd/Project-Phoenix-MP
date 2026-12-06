@@ -535,6 +535,8 @@ class DropSetCompletionCaptureTest {
                 .takeIf { isEcho && isCable && !isBodyweight },
             executedEccentricLoad = routine.exercises.single().eccentricLoad
                 .takeIf { isEcho && isCable && !isBodyweight },
+            // Every accepted start frame freezes the mode it sent.
+            executedProgramMode = mode.takeIf { isCable && !isBodyweight },
         )
     }
 

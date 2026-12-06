@@ -12,6 +12,10 @@ import com.devil.phoenixproject.domain.csv.RoutineCsvParseResult
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.russhwolf.settings.Settings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +29,8 @@ data class RoutineFeedStatus(
     val configured: Boolean = false,
     val lastCheckMs: Long? = null,
     val routinesUpdated: Int = 0,
+    /** Files still in the feed, unchanged since they were rejected (invalid, too large or unmatched). */
+    val rejectedFiles: Int = 0,
     val lastError: RoutineFeedError? = null,
     val syncing: Boolean = false,
 )
@@ -42,8 +48,14 @@ class RoutineFeedSync(
 ) {
     private val mutex = Mutex()
     private val planner = RoutineCsvImportPlanner()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<RoutineFeedStatus> = _status.asStateFlow()
+
+    /** For the Settings button: the check outlives the screen that started it. */
+    fun syncInBackground() {
+        scope.launch { syncOnce() }
+    }
 
     suspend fun syncOnce() {
         val config = config ?: return
@@ -51,12 +63,19 @@ class RoutineFeedSync(
         if (!mutex.tryLock()) return
         _status.value = _status.value.copy(syncing = true)
         var updated = 0
+        var rejectedCount = _status.value.rejectedFiles
         var error: RoutineFeedError? = null
         var finished = false
         try {
             val recorded = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(SETTINGS_KEY, "{}"))
             val shaByPath = recorded[profileId].orEmpty().toMutableMap()
-            val pending = client.list(config).filter { shaByPath[it.path] != it.sha }.sortedBy { it.name }
+            val recordedRejected = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(REJECTED_KEY, "{}"))
+            val listing = client.list(config)
+            // A rejected file stays rejected until it changes or leaves the feed.
+            val rejectedByPath = recordedRejected[profileId].orEmpty()
+                .filter { (path, sha) -> listing.any { it.path == path && it.sha == sha } }
+                .toMutableMap()
+            val pending = listing.filter { shaByPath[it.path] != it.sha }.sortedBy { it.name }
             val fetched = pending.map { entry ->
                 val content = try {
                     client.fetch(config, entry)
@@ -69,6 +88,7 @@ class RoutineFeedSync(
             }
             for ((entry, content) in fetched) {
                 if (activeProfileId() != profileId) return
+                var imported = false
                 if (content != null) {
                     when (val parsed = RoutineCsvCodec.parse(content)) {
                         is RoutineCsvParseResult.Invalid -> Logger.w { "Routine feed ${entry.name}: ${parsed.issues}" }
@@ -91,15 +111,19 @@ class RoutineFeedSync(
                                     overwriteRoutineIds = plan.overwriteRoutineIds,
                                 )
                                 updated += plan.writes.size
+                                imported = true
                             } else {
                                 Logger.w { "Routine feed ${entry.name}: ${plan.issues}" }
                             }
                         }
                     }
                 }
+                if (imported) rejectedByPath.remove(entry.path) else rejectedByPath[entry.path] = entry.sha
                 shaByPath[entry.path] = entry.sha
                 settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
+                settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
             }
+            rejectedCount = rejectedByPath.size
             finished = true
         } catch (e: CancellationException) {
             throw e
@@ -112,24 +136,40 @@ class RoutineFeedSync(
             error = RoutineFeedError.FAILED
             finished = true
         } finally {
-            // A profile switch mid-run is not a result; keep the previous one on screen.
-            _status.value = if (finished) recordStatus(updated, error) else _status.value.copy(syncing = false)
-            mutex.unlock()
+            try {
+                // A profile switch mid-run is not a result; keep the previous one on screen.
+                _status.value = if (finished) recordStatus(updated, rejectedCount, error) else _status.value.copy(syncing = false)
+            } finally {
+                mutex.unlock()
+            }
         }
     }
 
-    private fun recordStatus(updated: Int, error: RoutineFeedError?): RoutineFeedStatus {
-        val now = nowMs()
-        settings.putLong(KEY_LAST_CHECK, now)
-        settings.putInt(KEY_UPDATED, updated)
-        settings.putString(KEY_ERROR, error?.name.orEmpty())
-        return RoutineFeedStatus(configured = true, lastCheckMs = now, routinesUpdated = updated, lastError = error)
+    private fun recordStatus(updated: Int, rejected: Int, error: RoutineFeedError?): RoutineFeedStatus {
+        val status = RoutineFeedStatus(
+            configured = true,
+            lastCheckMs = nowMs(),
+            routinesUpdated = updated,
+            rejectedFiles = rejected,
+            lastError = error,
+        )
+        try {
+            settings.putLong(KEY_LAST_CHECK, status.lastCheckMs ?: 0L)
+            settings.putInt(KEY_UPDATED, updated)
+            settings.putInt(KEY_REJECTED, rejected)
+            settings.putString(KEY_ERROR, error?.name.orEmpty())
+        } catch (e: Exception) {
+            // The on-screen status still updates; only a relaunch would show the older one.
+            Logger.w(e) { "Routine feed status not saved" }
+        }
+        return status
     }
 
     private fun loadStatus() = RoutineFeedStatus(
         configured = config != null,
         lastCheckMs = settings.getLong(KEY_LAST_CHECK, 0L).takeIf { it > 0 },
         routinesUpdated = settings.getInt(KEY_UPDATED, 0),
+        rejectedFiles = settings.getInt(KEY_REJECTED, 0),
         lastError = settings.getString(KEY_ERROR, "").let { name -> RoutineFeedError.entries.firstOrNull { it.name == name } },
     )
 
@@ -141,5 +181,7 @@ class RoutineFeedSync(
         const val KEY_LAST_CHECK = "routine_feed_last_check_ms"
         const val KEY_UPDATED = "routine_feed_last_routines_updated"
         const val KEY_ERROR = "routine_feed_last_error"
+        const val KEY_REJECTED = "routine_feed_last_rejected_files"
+        const val REJECTED_KEY = "routine_feed_rejected_sha_by_path"
     }
 }

@@ -19,7 +19,16 @@ internal class IosWatchCompanionStatusSource : WatchCompanionStatusSource {
     private val _state = MutableStateFlow(WatchCompanionState.CHECKING)
     override val state: StateFlow<WatchCompanionState> = _state.asStateFlow()
 
-    private val delegate = Delegate { session -> _state.value = read(session) }
+    private val delegate = Delegate(
+        onActivated = { session, error ->
+            _state.value = if (error != null || session.activationState != WCSessionActivationStateActivated) {
+                WatchCompanionState.UNAVAILABLE
+            } else {
+                read(session)
+            }
+        },
+        onChange = { session -> _state.value = read(session) },
+    )
 
     init {
         if (!WCSession.isSupported()) {
@@ -31,12 +40,15 @@ internal class IosWatchCompanionStatusSource : WatchCompanionStatusSource {
         }
     }
 
-    private class Delegate(private val onChange: (WCSession) -> Unit) : NSObject(), WCSessionDelegateProtocol {
+    private class Delegate(
+        private val onActivated: (WCSession, NSError?) -> Unit,
+        private val onChange: (WCSession) -> Unit,
+    ) : NSObject(), WCSessionDelegateProtocol {
         override fun session(
             session: WCSession,
             activationDidCompleteWithState: WCSessionActivationState,
             error: NSError?,
-        ) = onChange(session)
+        ) = onActivated(session, error)
 
         override fun sessionWatchStateDidChange(session: WCSession) = onChange(session)
 

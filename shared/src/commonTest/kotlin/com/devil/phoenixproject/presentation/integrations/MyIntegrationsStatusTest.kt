@@ -60,13 +60,21 @@ class MyIntegrationsStatusTest {
         )
         assertEquals(StatusTone.ERROR, line(checked.copy(lastError = RoutineFeedError.CONFIGURATION)).tone)
         assertEquals("Checking…", line(checked.copy(syncing = true)).text)
+        assertEquals(
+            StatusLine("Checked 5 min ago · 1 file couldn't be imported", StatusTone.WARNING),
+            line(checked.copy(routinesUpdated = 2, rejectedFiles = 1)),
+        )
+        assertEquals("Checked 5 min ago · 2 files couldn't be imported", line(checked.copy(rejectedFiles = 2)).text)
+        // A failed check outranks an earlier rejection.
+        assertEquals(StatusTone.ERROR, line(checked.copy(rejectedFiles = 1, lastError = RoutineFeedError.FAILED)).tone)
     }
 
     @Test
     fun health() {
         assertEquals("Off", MyIntegrationsStatus.health(null, null).text)
         assertEquals("Off", MyIntegrationsStatus.health(ConnectionStatus.DISCONNECTED, true).text)
-        assertEquals(StatusTone.OK, MyIntegrationsStatus.health(ConnectionStatus.CONNECTED, null).tone)
+        // Not "on" until the OS confirms write access.
+        assertEquals("Checking…", MyIntegrationsStatus.health(ConnectionStatus.CONNECTED, null).text)
         assertEquals(StatusTone.OK, MyIntegrationsStatus.health(ConnectionStatus.CONNECTED, true).tone)
         assertEquals(StatusTone.WARNING, MyIntegrationsStatus.health(ConnectionStatus.CONNECTED, false).tone)
         assertEquals(StatusTone.WARNING, MyIntegrationsStatus.health(ConnectionStatus.ERROR, true).tone)
@@ -76,6 +84,7 @@ class MyIntegrationsStatusTest {
     fun watch() {
         assertNull(MyIntegrationsStatus.watch(WatchCompanionState.UNSUPPORTED))
         assertEquals("No watch paired", MyIntegrationsStatus.watch(WatchCompanionState.NO_WATCH)?.text)
+        assertEquals(StatusTone.WARNING, MyIntegrationsStatus.watch(WatchCompanionState.UNAVAILABLE)?.tone)
         assertEquals(StatusTone.WARNING, MyIntegrationsStatus.watch(WatchCompanionState.APP_NOT_INSTALLED)?.tone)
         assertEquals(StatusTone.OK, MyIntegrationsStatus.watch(WatchCompanionState.READY)?.tone)
     }

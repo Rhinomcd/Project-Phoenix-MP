@@ -39,6 +39,9 @@ object MyIntegrationsStatus {
             RoutineFeedError.CONFIGURATION -> StatusLine("GitHub rejected the token or repo", StatusTone.ERROR)
             RoutineFeedError.OFFLINE_OR_GITHUB -> StatusLine("Couldn't reach GitHub $at", StatusTone.WARNING)
             RoutineFeedError.FAILED -> StatusLine("Sync failed $at", StatusTone.ERROR)
+            null if status.rejectedFiles == 1 -> StatusLine("Checked $at · 1 file couldn't be imported", StatusTone.WARNING)
+            null if status.rejectedFiles > 1 ->
+                StatusLine("Checked $at · ${status.rejectedFiles} files couldn't be imported", StatusTone.WARNING)
             null -> when (status.routinesUpdated) {
                 0 -> StatusLine("Checked $at · up to date", StatusTone.OK)
                 1 -> StatusLine("Checked $at · 1 routine updated", StatusTone.OK)
@@ -51,6 +54,7 @@ object MyIntegrationsStatus {
     fun health(connection: ConnectionStatus?, hasWritePermission: Boolean?): StatusLine = when {
         connection == ConnectionStatus.ERROR -> StatusLine("Needs attention", StatusTone.WARNING)
         connection != ConnectionStatus.CONNECTED -> StatusLine("Off", StatusTone.NEUTRAL)
+        hasWritePermission == null -> StatusLine("Checking…", StatusTone.NEUTRAL)
         hasWritePermission == false -> StatusLine("On · permission missing", StatusTone.WARNING)
         else -> StatusLine("On · workouts saved to Health", StatusTone.OK)
     }
@@ -59,6 +63,7 @@ object MyIntegrationsStatus {
     fun watch(state: WatchCompanionState): StatusLine? = when (state) {
         WatchCompanionState.UNSUPPORTED -> null
         WatchCompanionState.CHECKING -> StatusLine("Checking…", StatusTone.NEUTRAL)
+        WatchCompanionState.UNAVAILABLE -> StatusLine("Couldn't check the watch", StatusTone.WARNING)
         WatchCompanionState.NO_WATCH -> StatusLine("No watch paired", StatusTone.NEUTRAL)
         WatchCompanionState.APP_NOT_INSTALLED -> StatusLine("Paired · Phoenix not installed on watch", StatusTone.WARNING)
         WatchCompanionState.READY -> StatusLine("Paired · starts with each workout", StatusTone.OK)

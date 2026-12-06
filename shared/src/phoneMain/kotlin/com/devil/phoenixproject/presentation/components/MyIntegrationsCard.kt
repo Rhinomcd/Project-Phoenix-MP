@@ -34,7 +34,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -45,6 +47,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.devil.phoenixproject.data.integration.ExternalActivityRepository
 import com.devil.phoenixproject.data.integration.HealthIntegration
 import com.devil.phoenixproject.data.integration.WatchCompanionState
@@ -61,13 +66,11 @@ import com.devil.phoenixproject.presentation.integrations.StatusLine
 import com.devil.phoenixproject.presentation.integrations.StatusTone
 import com.devil.phoenixproject.ui.theme.AccessibilityTheme
 import com.devil.phoenixproject.ui.theme.Spacing
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import org.koin.compose.getKoin
 import org.koin.compose.koinInject
@@ -85,7 +88,6 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
     val watchSource = remember { koin.getOrNull<WatchCompanionStatusSource>() }
     val activityRepository: ExternalActivityRepository = koinInject()
     val profileRepository: UserProfileRepository = koinInject()
-    val scope = rememberCoroutineScope()
 
     val hubStatus by fitnessHub.status.collectAsState()
     val feedStatus by routineFeed.status.collectAsState()
@@ -98,7 +100,18 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
             }
             .map { it?.status }
     }.collectAsState(initial = null)
-    val healthPermission by produceState<Boolean?>(null, healthConnection) {
+    // Re-checked on every resume: permission can change in the system Settings app.
+    var resumeCount by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeCount++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val healthPermission by produceState<Boolean?>(null, healthConnection, resumeCount) {
+        value = null
         value = healthIntegration?.let { runCatching { it.hasPermissions() }.getOrNull() }
     }
     // Re-render relative times ("5 min ago") while Settings stays open.
@@ -154,7 +167,7 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
                 line = MyIntegrationsStatus.fitnessHub(hubStatus, nowMs, zone),
                 actionLabel = "Send now".takeIf { hubStatus.configured },
                 actionEnabled = !hubStatus.sending,
-                onAction = { scope.launch(Dispatchers.Default) { fitnessHub.resend(FitnessHubWindow.RECENT) } },
+                onAction = { fitnessHub.resendInBackground(FitnessHubWindow.RECENT) },
             )
             RowDivider()
             StatusRow(
@@ -162,7 +175,7 @@ fun MyIntegrationsCard(onOpenIntegrations: () -> Unit, modifier: Modifier = Modi
                 line = MyIntegrationsStatus.routineFeed(feedStatus, nowMs, zone),
                 actionLabel = "Sync now".takeIf { feedStatus.configured },
                 actionEnabled = !feedStatus.syncing,
-                onAction = { scope.launch(Dispatchers.Default) { routineFeed.syncOnce() } },
+                onAction = { routineFeed.syncInBackground() },
             )
             RowDivider()
             StatusRow(

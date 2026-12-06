@@ -72,7 +72,7 @@ Android uses `routine.feed.repo`, `routine.feed.path`, and `routine.feed.token` 
 iOS uses `ROUTINE_FEED_REPO`, `ROUTINE_FEED_PATH`, and `ROUTINE_FEED_TOKEN` in the ignored `iosApp/PhoenixApp/Config/RoutineFeed.xcconfig`; copy the adjacent example.
 The feed is compiled into every build and stays inert unless all three values are non-blank. tvOS always disables it.
 The last processed SHA of each file path persists per profile; any change to a file, including a revert, re-imports it.
-`RoutineFeedSync.status` keeps the last check time, routines updated and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now.
+`RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; reported until the file changes or leaves the feed) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
 
 ### Fitness hub push (personal builds)
 

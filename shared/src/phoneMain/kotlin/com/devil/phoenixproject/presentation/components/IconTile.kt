@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,6 @@ fun IconTile(
             .border(1.dp, color.copy(alpha = 0.32f), shape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = color, modifier = Modifier.size(size / 2))
+        Icon(icon, contentDescription = contentDescription, tint = lerp(color, MaterialTheme.colorScheme.onSurface, 0.35f), modifier = Modifier.size(size / 2))
     }
 }

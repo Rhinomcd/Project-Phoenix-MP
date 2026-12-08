@@ -214,7 +214,7 @@ private fun StreakWidget(streakInfo: StreakInfo, totalWorkouts: Int, totalBadges
                     Icon(
                         imageVector = Icons.Default.LocalFireDepartment,
                         contentDescription = null,
-                        tint = if (streakInfo.currentStreak > 0 && fireColor.luminance() > 0.4f) Slate900 else Slate50,
+                        tint = if (streakInfo.currentStreak > 0 && fireColor.luminance() > 0.18f) Slate900 else Slate50,
                         modifier = Modifier.size(32.dp),
                     )
                 }

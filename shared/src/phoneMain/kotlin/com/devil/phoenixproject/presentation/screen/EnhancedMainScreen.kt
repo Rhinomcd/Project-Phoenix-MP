@@ -986,17 +986,6 @@ private fun ConnectionStatusIndicator(
         connectionState is ConnectionState.Scanning
     val isError = connectionState is ConnectionState.Error
 
-    val infiniteTransition = rememberInfiniteTransition(label = "connecting")
-    val connectingPulse by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "connectingPulse",
-    )
-
     val buttonText = if (compact) {
         when {
             isConnected -> "Connected"
@@ -1045,18 +1034,11 @@ private fun ConnectionStatusIndicator(
             modifier = Modifier
                 .heightIn(min = 32.dp)
                 .clip(MaterialTheme.shapes.medium)
-                .then(
-                    if (isConnecting) {
-                        Modifier.background(blueColor.copy(alpha = 0.55f + 0.45f * connectingPulse))
-                    } else {
-                        // Static background for other states
-                        Modifier.background(
-                            color = when {
-                                isConnected -> greenColor
-                                isError -> redColor
-                                else -> blueColor
-                            },
-                        )
+                .background(
+                    when {
+                        isConnected -> greenColor
+                        isError -> redColor
+                        else -> blueColor
                     },
                 )
                 .padding(horizontal = if (compact) 8.dp else 10.dp),

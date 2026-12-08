@@ -18,6 +18,7 @@ class WatchWorkoutTrackerTest {
     private class Harness(scope: CoroutineScope) {
         var clock = 1_000_000L
         val launched = mutableListOf<Long>()
+        val automaticLaunches = mutableListOf<Int>()
         val sent = mutableListOf<Pair<String, WatchWorkoutMessage>>()
         val heartRates = mutableListOf<Int>()
         var heartRateEnded = 0
@@ -26,7 +27,10 @@ class WatchWorkoutTrackerTest {
         val tracker = WatchWorkoutTracker<Session>(
             scope = scope,
             now = { clock },
-            launch = { id, _ -> launched += id },
+            launch = { id, attempt, automatic ->
+                launched += id
+                if (automatic) automaticLaunches += attempt
+            },
             send = { session, message -> sent += session.name to message },
             onHeartRate = {
                 heartRates += it
@@ -38,7 +42,7 @@ class WatchWorkoutTrackerTest {
 
         fun warnings() = logs.filter { it.first == WatchLogLevel.WARNING }.map { it.second }
 
-        fun started(id: Long) = WatchWorkoutMessage(workoutId = id, started = true)
+        fun started(id: Long, heartbeat: Boolean = true) = WatchWorkoutMessage(workoutId = id, started = true, heartbeat = heartbeat)
 
         fun heartRate(id: Long, bpm: Double, ageMs: Long = 0L) =
             WatchWorkoutMessage(workoutId = id, heartRate = bpm, timeMs = clock - ageMs)
@@ -184,9 +188,12 @@ class WatchWorkoutTrackerTest {
         h.tracker.detach(watch, "disconnected")
 
         h.tracker.workoutEnded(1L)
-        h.tracker.receive(watch, h.heartRate(1L, 99.0))
+        h.tracker.receive(watch, h.heartRate(1L, 99.0)) // queued on the invalidated object: ignored
+        assertTrue(h.ends().isEmpty())
 
-        assertEquals(listOf("watch" to 1L), h.ends())
+        // HealthKit hands over a new object on reconnection.
+        h.tracker.handedOff(Session("reconnected"))
+        assertEquals(listOf("reconnected" to 1L), h.ends())
     }
 
     @Test
@@ -624,15 +631,150 @@ class WatchWorkoutTrackerTest {
     fun aSessionThatReconnectsBeforeTheRelaunchIsKept() = runTest {
         val h = harness()
         val watch = Session("watch")
+        val reconnected = Session("reconnected")
         h.tracker.workoutStarted(1L)
         h.tracker.receive(watch, h.started(1L))
 
         h.tracker.detach(watch, "disconnected: out of range")
-        h.tracker.receive(watch, h.heartRate(1L, 110.0))
+        h.tracker.handedOff(reconnected)
+        h.tracker.receive(reconnected, h.heartRate(1L, 110.0))
         afterRelaunchDelay()
 
         assertEquals(WatchLinkState.Connected, h.tracker.state.value)
         assertEquals(listOf(1L), h.launched)
+    }
+
+    @Test
+    fun aQueuedSampleOnADisconnectedSessionDoesNotCancelTheRelaunch() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+
+        h.tracker.detach(watch, "disconnected")
+        h.tracker.receive(watch, h.heartRate(1L, 110.0))
+        h.tracker.receive(watch, h.alive(1L))
+        assertIs<WatchLinkState.Failed>(h.tracker.state.value)
+        afterRelaunchDelay()
+        assertEquals(listOf(1L, 1L), h.launched)
+
+        // The still-recording watch answers the relaunch on that object: it is connected again.
+        h.tracker.receive(watch, h.started(1L))
+        assertEquals(WatchLinkState.Connected, h.tracker.state.value)
+    }
+
+    @Test
+    fun theUsersEndReportedAfterTheSessionEndedStillCancelsTheRelaunch() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+
+        h.tracker.detach(watch, "ended", final = true) // HealthKit's state change overtook the report
+        h.tracker.receive(watch, h.endedOnWatch(1L, WATCH_ENDED_BY_USER))
+        afterRelaunchDelay()
+
+        assertEquals(WatchLinkState.Failed("ended on the watch"), h.tracker.state.value)
+        assertEquals(listOf(1L), h.launched)
+    }
+
+    @Test
+    fun theUsersEndCancelsARelaunchQueuedBySilence() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+        advanceTimeBy(WATCH_SILENCE_MS + 1)
+        runCurrent()
+
+        h.tracker.receive(watch, h.endedOnWatch(1L, WATCH_ENDED_BY_USER))
+        afterRelaunchDelay()
+
+        assertEquals(listOf(1L), h.launched)
+        assertEquals(WatchLinkState.Failed("ended on the watch"), h.tracker.state.value)
+    }
+
+    @Test
+    fun aLateEndReportFromAnEarlierSessionLeavesTheReplacementRecording() = runTest {
+        val h = harness()
+        val old = Session("old")
+        val replacement = Session("replacement")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(old, h.started(1L))
+        h.tracker.detach(old, "failed: interrupted", final = true)
+        afterRelaunchDelay()
+        h.tracker.handedOff(replacement)
+        h.tracker.receive(replacement, h.started(1L))
+
+        h.tracker.receive(old, h.endedOnWatch(1L, "failed: interrupted"))
+
+        assertEquals(WatchLinkState.Connected, h.tracker.state.value)
+        // The replacement is still watched for silence.
+        advanceTimeBy(WATCH_SILENCE_MS + 1)
+        runCurrent()
+        assertEquals(WatchLinkState.Failed("watch stopped responding"), h.tracker.state.value)
+    }
+
+    @Test
+    fun relaunchesArePhoenixsOwnOnlyWhenAutomatic() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+        h.tracker.detach(watch, "ended", final = true)
+        afterRelaunchDelay()
+        assertEquals(listOf(2), h.automaticLaunches)
+
+        h.tracker.relaunch()
+        assertEquals(listOf(2), h.automaticLaunches, "Retry is the user's")
+    }
+
+    @Test
+    fun anAutomaticRelaunchStillWaitingForTheWatchIsDroppedWhenTheRecoveryStarts() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+        h.tracker.detach(watch, "ended", final = true)
+        afterRelaunchDelay()
+        val automatic = h.automaticLaunches.single()
+        assertTrue(h.tracker.isCurrentAttempt(1L, automatic))
+
+        h.tracker.workoutRecovering(1L, endsAtMs = h.clock + 360_000L)
+
+        assertFalse(h.tracker.isCurrentAttempt(1L, automatic), "checked again before the watch is launched")
+        assertIs<WatchLinkState.Failed>(h.tracker.state.value)
+    }
+
+    @Test
+    fun aRelaunchQueuedJustBeforeEndDoesNotFireDuringTheRecovery() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L))
+        h.tracker.detach(watch, "disconnected")
+
+        h.tracker.workoutRecovering(1L, endsAtMs = h.clock + 360_000L)
+        afterRelaunchDelay()
+
+        assertEquals(listOf(1L), h.launched)
+    }
+
+    @Test
+    fun anOlderWatchAppWithoutHeartbeatsIsNeitherTimedOutNorRelaunched() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, h.started(1L, heartbeat = false))
+
+        advanceTimeBy(WATCH_SILENCE_MS * 3)
+        runCurrent()
+        assertEquals(WatchLinkState.Connected, h.tracker.state.value, "a heart-rate pause is not silence for it")
+
+        h.tracker.detach(watch, "ended", final = true)
+        afterRelaunchDelay()
+        assertIs<WatchLinkState.Failed>(h.tracker.state.value)
+        assertEquals(listOf(1L), h.launched, "it cannot say whether the user ended it: Retry only")
     }
 
     @Test

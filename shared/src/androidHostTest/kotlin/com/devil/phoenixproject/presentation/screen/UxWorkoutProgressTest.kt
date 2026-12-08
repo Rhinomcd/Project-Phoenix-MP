@@ -1,0 +1,268 @@
+package com.devil.phoenixproject.presentation.screen
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import com.devil.phoenixproject.domain.model.ConnectionState
+import com.devil.phoenixproject.domain.model.Exercise
+import com.devil.phoenixproject.domain.model.PhoenixModel
+import com.devil.phoenixproject.domain.model.ProgramMode
+import com.devil.phoenixproject.domain.model.RepCount
+import com.devil.phoenixproject.domain.model.Routine
+import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.WeightUnit
+import com.devil.phoenixproject.domain.model.WorkoutMetric
+import com.devil.phoenixproject.domain.model.WorkoutParameters
+import com.devil.phoenixproject.domain.model.WorkoutState
+import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
+import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
+import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
+import com.devil.phoenixproject.testutil.FakeExerciseRepository
+import com.devil.phoenixproject.ui.theme.PhoenixTheme
+import com.devil.phoenixproject.ui.theme.ThemeMode
+import com.devil.phoenixproject.util.format
+import java.io.File
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * The routine progress line ("Ex 4/6 · 8 sets left") on the active-set HUD and the rest
+ * screen, its Up next sheet, and the labelled HUD tabs. Renders the production WorkoutTab.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class UxWorkoutProgressTest {
+
+    @get:Rule
+    val rule: AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity> =
+        createAndroidComposeRule()
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun activeSetShowsWhatIsLeftAndLabelledTabs() {
+        show(393, 852, 1f, active())
+        save("hud-progress-393x852-fs1")
+        val failures = mutableListOf<String>()
+        // Exercise 4 of 6 on its second set: 2 + 3 + 3 = 8 sets left.
+        val line = "Ex 4/6 · 8 sets left"
+        checkWhole(line, failures)
+        checkInside(line, rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot(), "top bar", failures)
+        for (tab in listOf("Set", "Demo", "Stats")) {
+            checkWhole(tab, failures)
+            checkInside(tab, rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot(), "bottom bar", failures)
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w375dp-h667dp-port")
+    fun progressLineFitsSmallPhoneAtLargeText() {
+        val failures = mutableListOf<String>()
+        for (scale in listOf(1.5f, 2f)) {
+            show(375, 667, scale, active())
+            save("hud-progress-375x667-fs$scale")
+            checkWhole("Ex 4/6 · 8 sets left", failures, "fs$scale")
+            checkInside("Ex 4/6 · 8 sets left", rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot(), "top bar fs$scale", failures)
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w852dp-h393dp-land")
+    fun progressLineFitsLandscape() {
+        show(852, 393, 1.5f, active())
+        save("hud-progress-852x393-fs1.5")
+        val failures = mutableListOf<String>()
+        checkWhole("Ex 4/6 · 8 sets left", failures)
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun tappingTheLineListsEveryExerciseLeft() {
+        show(393, 852, 1f, active())
+        rule.onNode(hasText("Ex 4/6", substring = true)).performClick()
+        rule.waitForIdle()
+        save("hud-up-next-sheet-393x852")
+        val failures = mutableListOf<String>()
+        checkWhole("Exercise 4 of 6 · 8 sets left", failures)
+        for (name in listOf("Overhead Press", "Lateral Raise", "Triceps Pushdown")) checkWhole(name, failures)
+        for (done in listOf("Bench Press", "Incline Press", "Chest Fly")) {
+            if (exists(done)) failures += "Up next lists the finished $done"
+        }
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun restScreenCountsFromTheNextSet() {
+        // Resting after set 2 of exercise 4: the next set is its third (index 2), so 1 + 3 + 3 = 7.
+        show(
+            393,
+            852,
+            1f,
+            active().copy(
+                workoutState = WorkoutState.Resting(
+                    restSecondsRemaining = 75,
+                    nextExerciseName = "Overhead Press",
+                    isLastExercise = false,
+                    currentSet = 2,
+                    totalSets = 3,
+                    nextExerciseIndex = 3,
+                ),
+            ),
+        )
+        save("rest-progress-393x852")
+        val failures = mutableListOf<String>()
+        checkWhole("Exercise 4 of 6 · 7 sets left", failures)
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun restBeforeTheNextExerciseCountsTheFinishedOneAsDone() {
+        // Rest after the last set of exercise 4, before exercise 5: 3 + 3 = 6 sets left.
+        show(
+            393,
+            852,
+            1f,
+            active().copy(
+                currentSetIndex = 2,
+                workoutState = WorkoutState.Resting(
+                    restSecondsRemaining = 90,
+                    nextExerciseName = "Lateral Raise",
+                    isLastExercise = false,
+                    currentSet = 0,
+                    totalSets = 3,
+                    nextExerciseIndex = 4,
+                ),
+            ),
+        )
+        val failures = mutableListOf<String>()
+        checkWhole("Exercise 5 of 6 · 6 sets left", failures)
+        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    private fun show(width: Int, height: Int, scale: Float, state: WorkoutUiState) {
+        rule.setContent {
+            CompositionLocalProvider(
+                LocalWindowSizeClass provides calculateWindowSizeClass(width.dp, height.dp),
+                LocalDensity provides Density(LocalDensity.current.density, scale),
+            ) {
+                PhoenixTheme(themeMode = ThemeMode.LIGHT) {
+                    WorkoutTab(
+                        state = state,
+                        actions = actions,
+                        exerciseRepository = FakeExerciseRepository(),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun exists(text: String) = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Shown with exactly this text, and not ellipsized or clipped by its own layout. */
+    private fun checkWhole(text: String, failures: MutableList<String>, label: String = "") {
+        val nodes = rule.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes()
+        if (nodes.isEmpty()) {
+            failures += "$label '$text' is not shown"
+            return
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        nodes.first().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        if (layouts.any { it.hasVisualOverflow }) failures += "$label '$text' is cut off"
+    }
+
+    private fun checkInside(text: String, area: DpRect, name: String, failures: MutableList<String>) {
+        val nodes = rule.onAllNodes(hasText(text), useUnmergedTree = true)
+        if (nodes.fetchSemanticsNodes().isEmpty()) return
+        val b = nodes[0].getUnclippedBoundsInRoot()
+        val inside = b.left >= area.left - 0.5.dp && b.right <= area.right + 0.5.dp &&
+            b.top >= area.top - 0.5.dp && b.bottom <= area.bottom + 0.5.dp
+        if (!inside) failures += "'$text' ($b) is outside the $name ($area)"
+    }
+
+    private fun save(name: String) {
+        val dir = File("build/reports/ux-fix").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use {
+            // With the Up next sheet open its window is the last root.
+            rule.onAllNodes(isRoot()).fetchSemanticsNodes().size.let { rule.onAllNodes(isRoot())[it - 1] }.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    private fun active(): WorkoutUiState {
+        val names = listOf("Bench Press", "Incline Press", "Chest Fly", "Overhead Press", "Lateral Raise", "Triceps Pushdown")
+        val routine = Routine(
+            id = "progress-routine",
+            name = "Push",
+            exercises = names.mapIndexed { i, name ->
+                RoutineExercise(
+                    id = "re$i",
+                    exercise = Exercise(id = "e$i", name = name, muscleGroup = "Shoulders"),
+                    orderIndex = i,
+                    setReps = listOf(10, 10, 10),
+                    weightPerCableKg = 20f,
+                )
+            },
+        )
+        return WorkoutUiState(
+            connectionState = ConnectionState.Connected("Vee_ux", "00:00:00:00:00:01", PhoenixModel.VFormTrainer),
+            workoutState = WorkoutState.Active,
+            currentMetric = WorkoutMetric(loadA = 20f, loadB = 20f, positionA = 300f, positionB = 280f),
+            workoutParameters = WorkoutParameters(programMode = ProgramMode.OldSchool, reps = 10, weightPerCableKg = 20f),
+            repCount = RepCount(workingReps = 4, isWarmupComplete = true),
+            weightUnit = WeightUnit.LB,
+            enableVideoPlayback = false,
+            loadedRoutine = routine,
+            currentExerciseIndex = 3,
+            currentSetIndex = 1,
+            completedExercises = setOf(0, 1, 2),
+        )
+    }
+
+    private val actions = workoutActions(
+        onScan = {},
+        onStopWorkout = {},
+        onSkipRest = {},
+        onSkipCountdown = {},
+        onProceedFromSummary = {},
+        onRpeLogged = {},
+        onResetForNewWorkout = {},
+        onStartNextExercise = {},
+        onJumpToExercise = {},
+        onUpdateParameters = {},
+        kgToDisplay = WeightDisplayFormatter::toDisplayWeight,
+        displayToKg = { weight, _ -> weight },
+        formatWeight = { kg, unit ->
+            "${WeightDisplayFormatter.toDisplayWeight(kg, unit).format(2).trimEnd('0').trimEnd('.')} ${unit.name.lowercase()}"
+        },
+    )
+}

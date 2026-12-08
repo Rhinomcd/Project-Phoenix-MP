@@ -645,6 +645,9 @@
     <string name="hud_page_workout">Training</string>
     <string name="hud_page_demo">Oefeningdemo</string>
     <string name="hud_page_stats">Live statistieken</string>
+    <string name="hud_tab_set">Set</string>
+    <string name="hud_tab_demo">Demo</string>
+    <string name="hud_tab_stats">Stats</string>
 
     <string name="nav_profile">Profiel</string>
     <string name="cd_profile">Profiel</string>

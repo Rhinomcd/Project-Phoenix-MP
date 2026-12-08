@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.screen
 
+import com.devil.phoenixproject.presentation.components.rememberWorkoutProgress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeIn
@@ -236,6 +237,20 @@ fun WorkoutTab(
         !isCurrentExerciseBodyweight
     }
 
+    // What's left of a loaded routine. While resting, count from the set that comes next:
+    // Resting.currentSet is its 0-based index and nextExerciseIndex its exercise.
+    val restingState = workoutState as? WorkoutState.Resting
+    val progressExerciseIndex = restingState?.nextExerciseIndex ?: currentExerciseIndex
+    val leavingExercise = restingState != null && progressExerciseIndex != currentExerciseIndex && !restingState.isSupersetTransition
+    val workoutProgress = rememberWorkoutProgress(
+        routine = loadedRoutine,
+        exerciseIndex = progressExerciseIndex,
+        setIndex = restingState?.currentSet ?: currentSetIndex,
+        completedExercises = if (leavingExercise) completedExercises + currentExerciseIndex else completedExercises,
+        skippedExercises = skippedExercises,
+        warmupSetIndex = if (restingState != null) -1 else currentWarmupSetIndex,
+    )
+
     // HUD LAYOUT FOR ACTIVE WORKOUT
     if (workoutState is WorkoutState.Active && machineReadyFor(setNeedsMachine, connectionState)) {
         Box(modifier = modifier) {
@@ -269,6 +284,7 @@ fun WorkoutTab(
                 rackLoadAdjustment = rackLoadAdjustment,
                 currentWarmupSetIndex = currentWarmupSetIndex,
                 autoStopState = autoStopState,
+                workoutProgress = workoutProgress,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -723,6 +739,7 @@ fun WorkoutTab(
                         onRackBehaviorOverrideChange = onUpdateRackBehaviorOverrides,
                         currentExerciseIndex = if (loadedRoutine != null) currentExerciseIndex else null,
                         totalExercises = loadedRoutine?.exercises?.size,
+                        workoutProgress = workoutProgress,
                         weightUnit = weightUnit,
                         formatWeightWithUnit = formatWeight,
                         weightStepKg = weightStepKg, // Issue #266/#410

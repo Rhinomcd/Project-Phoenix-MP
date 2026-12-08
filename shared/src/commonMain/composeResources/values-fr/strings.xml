@@ -667,6 +667,9 @@
     <string name="hud_page_workout">Entraînement</string>
     <string name="hud_page_demo">Démo de l'exercice</string>
     <string name="hud_page_stats">Statistiques en direct</string>
+    <string name="hud_tab_set">Série</string>
+    <string name="hud_tab_demo">Démo</string>
+    <string name="hud_tab_stats">Stats</string>
 
     <string name="nav_profile">Profil</string>
     <string name="cd_profile">Profil</string>

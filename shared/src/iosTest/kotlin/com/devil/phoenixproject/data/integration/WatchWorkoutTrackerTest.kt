@@ -47,7 +47,7 @@ class WatchWorkoutTrackerTest {
         fun heartRate(id: Long, bpm: Double, ageMs: Long = 0L) =
             WatchWorkoutMessage(workoutId = id, heartRate = bpm, timeMs = clock - ageMs)
 
-        fun alive(id: Long) = WatchWorkoutMessage(workoutId = id, alive = true)
+        fun alive(id: Long) = WatchWorkoutMessage(workoutId = id, alive = true, heartbeat = true)
 
         fun endedOnWatch(id: Long, reason: String) = WatchWorkoutMessage(workoutId = id, endedOnWatch = reason)
 
@@ -658,9 +658,44 @@ class WatchWorkoutTrackerTest {
         afterRelaunchDelay()
         assertEquals(listOf(1L, 1L), h.launched)
 
-        // The still-recording watch answers the relaunch on that object: it is connected again.
+        // Even a delayed `started` on the invalidated object is ignored; HealthKit hands it over again on reconnection.
+        h.tracker.receive(watch, h.started(1L))
+        assertIs<WatchLinkState.Connecting>(h.tracker.state.value)
+        h.tracker.handedOff(watch)
         h.tracker.receive(watch, h.started(1L))
         assertEquals(WatchLinkState.Connected, h.tracker.state.value)
+    }
+
+    @Test
+    fun aLateUserEndFromTheOriginalSessionDoesNotStopTheReplacementsRelaunch() = runTest {
+        val h = harness()
+        val original = Session("original")
+        val replacement = Session("replacement")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(original, h.started(1L))
+        h.tracker.detach(original, "failed: interrupted", final = true)
+        afterRelaunchDelay()
+        h.tracker.handedOff(replacement)
+        h.tracker.receive(replacement, h.started(1L))
+        h.tracker.detach(replacement, "disconnected") // no mirror now
+
+        h.tracker.receive(original, h.endedOnWatch(1L, WATCH_ENDED_BY_USER))
+        afterRelaunchDelay()
+
+        assertEquals(listOf(1L, 1L, 1L), h.launched, "the replacement is still relaunched")
+    }
+
+    @Test
+    fun aHeartbeatTellsThePhoneTheWatchReportsItsStateWhenStartedWasLost() = runTest {
+        val h = harness()
+        val watch = Session("watch")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(watch, WatchWorkoutMessage(workoutId = 1L, alive = true, heartbeat = true))
+        assertEquals(WatchLinkState.Connected, h.tracker.state.value)
+
+        advanceTimeBy(WATCH_SILENCE_MS + 1)
+        runCurrent()
+        assertEquals(WatchLinkState.Failed("watch stopped responding"), h.tracker.state.value)
     }
 
     @Test

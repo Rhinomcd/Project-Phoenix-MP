@@ -69,6 +69,8 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var isFinishing = false
     /// The next Phoenix workout, launched while the current one was still running.
     private var pendingWorkoutId: Int64?
+    /// The pending launch was Phoenix's automatic relaunch, so the user's End still vetoes it.
+    private var pendingAutomatic = false
     private var durationCap: Task<Void, Never>?
     /// Ends a recovering workout at the time Phoenix sent, in case Phoenix is suspended and its `end` never comes.
     private var recoveryEnd: Task<Void, Never>?
@@ -77,8 +79,17 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var endReason: String?
     /// Phoenix sent `end` (or its recovery deadline passed), so the watch reports nothing back.
     private var endedByPhone = false
+    private static let userEndedWorkoutIdKey = "PhoenixUserEndedWorkoutId"
+
     /// The workout the user ended with End. Phoenix's own relaunches of it are ignored; Retry is not.
-    private var userEndedWorkoutId: Int64?
+    /// Persisted: watchOS may relaunch the app for Phoenix's relaunch after terminating it.
+    private var userEndedWorkoutId: Int64? {
+        get { (UserDefaults.standard.object(forKey: Self.userEndedWorkoutIdKey) as? NSNumber)?.int64Value }
+        set {
+            if let newValue { UserDefaults.standard.set(NSNumber(value: newValue), forKey: Self.userEndedWorkoutIdKey) }
+            else { UserDefaults.standard.removeObject(forKey: Self.userEndedWorkoutIdKey) }
+        }
+    }
     /// Recovered sessions being saved while another workout runs, each waiting for its stop to take effect.
     private var stopWaiters: [ObjectIdentifier: CheckedContinuation<Date, Never>] = [:]
     /// The raw lap length of the current launch, reported to Phoenix with `started`.
@@ -142,14 +153,18 @@ final class WorkoutManager: NSObject, ObservableObject {
                 // HealthKit already stopped it and its callback is still on the way: record it again once saved.
                 logger.info("Phoenix relaunched workout \(id) after it stopped; restarting it once saved")
                 pendingWorkoutId = id
+                pendingAutomatic = automatic
                 return
             }
             // Phoenix launched again for the same workout (Connect watch, or it lost touch): announce it again.
             logger.info("Already recording Phoenix workout \(id); announcing it again")
             let started = WatchWorkoutMessage(workoutId: id, started: true, lapLength: launchLapLength, heartbeat: true)
             if await send(started, over: session) { return }
-            // Phoenix cannot hear this session: mirror it again, then announce it.
-            guard await mirrorToPhone(session, while: { self.session === session && !self.isEnding }) else { return }
+            // Phoenix cannot hear this session: mirror it again, then announce it, unless it stopped meanwhile.
+            let stillRecording = {
+                self.session === session && !self.isEnding && (session.state == .running || session.state == .paused)
+            }
+            guard stillRecording(), await mirrorToPhone(session, while: stillRecording), stillRecording() else { return }
             await send(started, over: session)
             return
         }
@@ -158,12 +173,14 @@ final class WorkoutManager: NSObject, ObservableObject {
             // Phoenix relaunched the workout the watch is ending by itself: record it again once this one is saved.
             logger.info("Phoenix relaunched workout \(id) while it ends; restarting it once saved")
             pendingWorkoutId = id
+            pendingAutomatic = automatic
             return
         }
         if id == workoutId { return }
         launchLapLength = configuration.lapLength?.doubleValue(for: .meter())
         if isStarting || session != nil {
             pendingWorkoutId = id
+            pendingAutomatic = automatic
             // Phoenix ended the current workout before starting this one.
             endedByPhone = true
             end(reason: nil)
@@ -355,7 +372,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.heartbeatInterval)
                 guard !Task.isCancelled, let self, self.session === session, self.isRunning, !self.isEnding else { return }
-                await self.send(WatchWorkoutMessage(workoutId: self.workoutId, alive: true), over: session)
+                await self.send(WatchWorkoutMessage(workoutId: self.workoutId, alive: true, heartbeat: true), over: session)
             }
         }
     }
@@ -397,6 +414,13 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func startPending() async {
         guard let id = pendingWorkoutId else { return }
         pendingWorkoutId = nil
+        let automatic = pendingAutomatic
+        pendingAutomatic = false
+        if automatic, id == userEndedWorkoutId {
+            // Queued before the user confirmed End: honour End.
+            logger.info("Dropping Phoenix's queued automatic relaunch of workout \(id): it was ended on the watch")
+            return
+        }
         await run(id)
     }
 

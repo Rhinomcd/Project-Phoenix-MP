@@ -98,15 +98,17 @@ internal class WatchWorkoutTracker<S : Any>(
     private var autoRelaunches = 0
     /** The launch attempt Phoenix made by itself, if the latest one is. */
     private var automaticAttempt: Int? = null
-    /** The current watch sends heartbeats and end reports (it said so in `started`). */
+    /** The current watch sends heartbeats and end reports (it says so in `started` and every heartbeat). */
     private var watchReportsLiveness = false
+    /** The session the current workout was last heard on; end reports from earlier sessions are stale. */
+    private var latestRecording: S? = null
     /** The user ended the watch workout on the watch: only Retry launches it again. */
     private var endedByUserOnWatch = false
     /** Sessions that ended or failed. They can never record again, so a late message must not revive one. */
     private val deadSessions = ArrayDeque<S>()
     /**
-     * Sessions that disconnected. HealthKit invalidates the object and hands over a new one on reconnection,
-     * so a queued sample from it must not revive it; only a fresh `started` on it does.
+     * Sessions that disconnected. HealthKit invalidates the object and hands it over again ([handedOff]) on
+     * reconnection, so nothing queued on it (not even `started`) revives it before that.
      */
     private val disconnectedSessions = ArrayDeque<S>()
     /** Every mirrored session handed to the phone, held from handoff until it ends or disconnects. */
@@ -131,6 +133,7 @@ internal class WatchWorkoutTracker<S : Any>(
         autoRelaunches = 0
         watchReportsLiveness = false
         endedByUserOnWatch = false
+        latestRecording = null
         log(WatchLogLevel.INFO, "Phoenix workout $workoutId started; launching the Apple Watch workout")
         launchCurrent(workoutId)
     }
@@ -239,10 +242,7 @@ internal class WatchWorkoutTracker<S : Any>(
 
     /** A message from a mirrored watch session, new or reconnected. Its id decides where it belongs. */
     fun receive(session: S, message: WatchWorkoutMessage) {
-        val dead = isDead(session)
-        // A watch that answered a relaunch on a disconnected object is connected again.
-        if (!dead && message.started == true) disconnectedSessions.removeAll { it === session }
-        val usable = !dead && !isDisconnected(session)
+        val usable = !isDead(session) && !isDisconnected(session)
         if (usable) retain(session)
         message.watchError?.let { error ->
             log(WatchLogLevel.WARNING, "Apple Watch (workout ${message.workoutId}): $error")
@@ -279,8 +279,11 @@ internal class WatchWorkoutTracker<S : Any>(
             _state.value = WatchLinkState.Connected
             log(WatchLogLevel.INFO, "Apple Watch workout $workoutId is recording" + (message.lapLength?.let { " (lapLength $it)" } ?: ""))
         }
+        // A heartbeat also carries the flag, in case `started` was lost.
+        if (message.heartbeat == true) watchReportsLiveness = true
         if (message.alive == true) _state.value = WatchLinkState.Connected
         mirror = session
+        latestRecording = session
         heard(session, workoutId)
         sendRecoveryDeadline(session)
         forwardHeartRate(workoutId, message)
@@ -304,7 +307,9 @@ internal class WatchWorkoutTracker<S : Any>(
     private fun endedOnWatch(session: S, workoutId: Long, reason: String) {
         markDead(session)
         if (workoutId != currentId) return
-        if (mirror != null && mirror !== session) {
+        // The mirror may be gone (a disconnect), but a newer recording still outranks this report.
+        val current = latestRecording
+        if (current != null && current !== session) {
             // Late news from an earlier session: a newer one is already recording this workout.
             log(WatchLogLevel.INFO, "An earlier Apple Watch session of workout $workoutId reported it ended ($reason)")
             return

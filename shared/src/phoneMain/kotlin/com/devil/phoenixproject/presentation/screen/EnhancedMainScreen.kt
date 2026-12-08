@@ -64,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -416,12 +415,7 @@ fun EnhancedMainScreen(
                                     Text(
                                         text = "Project Phoenix",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            brush = Brush.linearGradient(
-                                                colors = listOf(
-                                                    Color(0xFFF97316),
-                                                    Color(0xFFEF4444),
-                                                ),
-                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Medium,
                                         ),
                                     )
@@ -992,16 +986,15 @@ private fun ConnectionStatusIndicator(
         connectionState is ConnectionState.Scanning
     val isError = connectionState is ConnectionState.Error
 
-    // Animated gradient offset for connecting state
     val infiniteTransition = rememberInfiniteTransition(label = "connecting")
-    val gradientOffset by infiniteTransition.animateFloat(
+    val connectingPulse by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "gradientOffset",
+        label = "connectingPulse",
     )
 
     val buttonText = if (compact) {
@@ -1054,20 +1047,7 @@ private fun ConnectionStatusIndicator(
                 .clip(MaterialTheme.shapes.medium)
                 .then(
                     if (isConnecting) {
-                        // Animated gradient background for connecting state
-                        Modifier.background(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    blueColor,
-                                    greenColor,
-                                    blueColor,
-                                    greenColor,
-                                    blueColor,
-                                ),
-                                startX = -200f + (gradientOffset * 600f),
-                                endX = 200f + (gradientOffset * 600f),
-                            ),
-                        )
+                        Modifier.background(blueColor.copy(alpha = 0.55f + 0.45f * connectingPulse))
                     } else {
                         // Static background for other states
                         Modifier.background(

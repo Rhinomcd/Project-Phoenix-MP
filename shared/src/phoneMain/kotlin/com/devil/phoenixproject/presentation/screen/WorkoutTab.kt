@@ -249,6 +249,7 @@ fun WorkoutTab(
         completedExercises = if (leavingExercise) completedExercises + currentExerciseIndex else completedExercises,
         skippedExercises = skippedExercises,
         warmupSetIndex = if (restingState != null) -1 else currentWarmupSetIndex,
+        estimateSeconds = actions::estimateRemainingSeconds,
     )
 
     // HUD LAYOUT FOR ACTIVE WORKOUT

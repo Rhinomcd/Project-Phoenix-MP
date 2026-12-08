@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
@@ -107,7 +108,7 @@ class UxWorkoutProgressTest {
     fun tappingTheLineListsEveryExerciseLeft() {
         show(393, 852, 1f, active())
         rule.onNode(hasText("Ex 4/6", substring = true)).performClick()
-        rule.waitForIdle()
+        settle(1_000) // let the sheet finish opening
         save("hud-up-next-sheet-393x852")
         val failures = mutableListOf<String>()
         checkWhole("Exercise 4 of 6 · 8 sets left", failures)
@@ -168,11 +169,24 @@ class UxWorkoutProgressTest {
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
+    private val fontScale = mutableFloatStateOf(1f)
+    private var shown = false
+
+    /** Renders once per test; later calls only change the text scale. */
     private fun show(width: Int, height: Int, scale: Float, state: WorkoutUiState) {
+        fontScale.floatValue = scale
+        if (shown) {
+            settle()
+            return
+        }
+        shown = true
+        // The rest screen animates without end, so waitForIdle never returns on an
+        // auto-advancing clock (same as UxBetweenSetsLayoutTest).
+        rule.mainClock.autoAdvance = false
         rule.setContent {
             CompositionLocalProvider(
                 LocalWindowSizeClass provides calculateWindowSizeClass(width.dp, height.dp),
-                LocalDensity provides Density(LocalDensity.current.density, scale),
+                LocalDensity provides Density(LocalDensity.current.density, fontScale.floatValue),
             ) {
                 PhoenixTheme(themeMode = ThemeMode.LIGHT) {
                     WorkoutTab(
@@ -184,6 +198,11 @@ class UxWorkoutProgressTest {
                 }
             }
         }
+        settle()
+    }
+
+    private fun settle(ms: Long = 300) {
+        rule.mainClock.advanceTimeBy(ms)
         rule.waitForIdle()
     }
 

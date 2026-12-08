@@ -40,20 +40,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.WeightUnit
-import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
 import com.devil.phoenixproject.domain.usecase.WorkoutProgress
 import com.devil.phoenixproject.domain.usecase.WorkoutProgressCalculator
-import org.koin.mp.KoinPlatformTools
 
 /** Progress through the loaded routine plus a remaining-time estimate (null until estimated). */
 data class WorkoutProgressState(val progress: WorkoutProgress, val minutesLeft: Int?)
 
 /**
- * Null for a single exercise or Just Lift. The estimate reuses [RoutineTimeEstimator] (history
- * when there is enough, configured rest and set times otherwise) on just the remaining work.
+ * Null without a loaded routine. The app estimates with RoutineTimeEstimator (history when there
+ * is enough, configured rest and set times otherwise) on just the remaining work.
  */
 @Composable
 fun rememberWorkoutProgress(
@@ -63,22 +60,15 @@ fun rememberWorkoutProgress(
     completedExercises: Set<Int>,
     skippedExercises: Set<Int>,
     warmupSetIndex: Int = -1,
+    /** Seconds for the remaining work, or null for no estimate. Supplied by the app wiring. */
+    estimateSeconds: suspend (Routine) -> Int? = { null },
 ): WorkoutProgressState? {
     if (routine == null || routine.exercises.size < 1) return null
     val progress = remember(routine, exerciseIndex, setIndex, completedExercises, skippedExercises, warmupSetIndex) {
         WorkoutProgressCalculator.compute(routine, exerciseIndex, setIndex, completedExercises, skippedExercises, warmupSetIndex)
     }
-    // Looked up without koinInject so the screen still renders where Koin isn't started
-    // (UI tests); the line then simply has no time estimate.
-    val koin = remember { KoinPlatformTools.defaultContext().getOrNull() }
-    val estimator = remember(koin) { koin?.getOrNull<RoutineTimeEstimator>() }
-    val profiles = remember(koin) { koin?.getOrNull<UserProfileRepository>() }
-    val minutesLeft by produceState<Int?>(null, progress, estimator) {
-        if (estimator == null) return@produceState
-        val profileId = profiles?.activeProfile?.value?.id ?: routine.profileId
-        value = runCatching { estimator.estimateRoutineDuration(progress.remainingRoutine, profileId) }
-            .getOrNull()
-            ?.let { (it.totalSeconds + 59) / 60 }
+    val minutesLeft by produceState<Int?>(null, progress) {
+        value = runCatching { estimateSeconds(progress.remainingRoutine) }.getOrNull()?.let { (it + 59) / 60 }
     }
     return WorkoutProgressState(progress, minutesLeft)
 }

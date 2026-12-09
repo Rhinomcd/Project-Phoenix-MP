@@ -138,6 +138,53 @@ class RoutineFeedDatabaseTest {
     }
 
     @Test
+    fun anUndatedFileOverwritingADatedRoutineClearsItsDate() = runTest {
+        val database = createTestDatabase()
+        val exercises = FakeExerciseRepository().apply {
+            addExercise(Exercise(id = "bench-id", name = "Bench Press", muscleGroup = "Chest", equipment = "BAR"))
+        }
+        database.phoenixDatabaseQueries.insertExercise(
+            id = "bench-id", name = "Bench Press", displayName = null, description = null, created = 0L,
+            muscleGroup = "Chest", muscleGroups = "Chest", muscles = null, equipment = "BAR", movement = null,
+            sidedness = null, grip = null, gripWidth = null, minRepRange = null, popularity = 0.0, archived = 0L,
+            isFavorite = 0L, isCustom = 0L, timesPerformed = 0L, lastPerformed = null, aliases = null,
+            defaultCableConfig = "DOUBLE", one_rep_max_kg = null, mvtOverrideMs = null, isBodyweight = null,
+        )
+        database.phoenixDatabaseQueries.insertProfile("feed-profile", "Lifter", 0L, 1L, 1L)
+        val workouts = SqlDelightWorkoutRepository(database, exercises)
+        val profiles = FakeUserProfileRepository().apply { setActiveProfileForTest(id = "feed-profile") }
+        var fileName = "2026-12-09-push.csv"
+        val client = RoutineFeedClient(MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/contents/feed")) {
+                respond(
+                    """[{"name":"$fileName","path":"feed/$fileName","type":"file","sha":"$fileName"}]""",
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            } else {
+                respond(
+                    listOf(
+                        RoutineCsvFormat.VERSION_LINE,
+                        RoutineCsvFormat.COLUMNS.joinToString(","),
+                        ",Push,,,,bench-id,Bench Press,0,,,,,8|8,20|20,90,OLD_SCHOOL,false,",
+                    ).joinToString("\n"),
+                )
+            }
+        })
+        try {
+            val sync = RoutineFeedSync(RoutineFeedConfig("owner/routines", "feed", "test-token"), client, workouts, exercises, profiles, MapSettings())
+            sync.syncOnce()
+            assertEquals(1, sync.scheduledDates.value["feed-profile"]?.size)
+
+            fileName = "push.csv"
+            sync.syncOnce()
+
+            assertEquals(emptyMap(), sync.scheduledDates.value["feed-profile"])
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun scheduledDateComesFromTheFileNamePrefix() {
         assertEquals(LocalDate(2026, 12, 9), RoutineFeedSync.scheduledDateOf("2026-12-09-full-body.csv"))
         assertNull(RoutineFeedSync.scheduledDateOf("full-body.csv"))

@@ -122,8 +122,9 @@ class RoutineFeedSync(
                                 Logger.w { "Routine feed ${entry.name}: ${plan.warnings}" }
                             }
                             if (plan.canCommit) {
-                                scheduledDateOf(entry.name)?.let { date ->
-                                    plan.writes.forEach { dateByRoutineId[it.id] = date.toString() }
+                                val date = scheduledDateOf(entry.name)
+                                plan.writes.forEach { routine ->
+                                    if (date != null) dateByRoutineId[routine.id] = date.toString() else dateByRoutineId.remove(routine.id)
                                 }
                             }
                             if (plan.canCommit && classifyOnly) {

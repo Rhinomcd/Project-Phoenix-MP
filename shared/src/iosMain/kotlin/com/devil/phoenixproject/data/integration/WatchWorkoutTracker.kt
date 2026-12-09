@@ -46,6 +46,7 @@ internal enum class WatchLogLevel { INFO, WARNING }
  * [heartRate] measured at [timeMs], an [alive] heartbeat, [watchError] for each failure on the watch, and
  * [endedOnWatch] (the reason) when the watch ends the workout without being told to. [heartbeat] in
  * `started` says the watch sends heartbeats and end reports; only such a watch is relaunched automatically.
+ * `started` also names the watch ([watchModel], [watchOs]) and its Phoenix app build ([watchAppBuild]).
  * Phone → watch: [end], or [endAtMs] (wall clock) for a workout recording its recovery, so the watch ends
  * it even if the phone is suspended.
  */
@@ -62,7 +63,15 @@ internal data class WatchWorkoutMessage(
     val alive: Boolean? = null,
     val endedOnWatch: String? = null,
     val heartbeat: Boolean? = null,
-)
+    val watchModel: String? = null,
+    val watchOs: String? = null,
+    val watchAppBuild: String? = null,
+) {
+    /** "Watch7,1, watchOS 11.2, app build 202612091200", from whichever parts the watch sent. */
+    val watchDescription: String?
+        get() = listOfNotNull(watchModel, watchOs?.let { "watchOS $it" }, watchAppBuild?.let { "app build $it" })
+            .takeIf { it.isNotEmpty() }?.joinToString()
+}
 
 /**
  * Pairs each Phoenix workout with the watch workout launched for it, by workout id.
@@ -277,7 +286,11 @@ internal class WatchWorkoutTracker<S : Any>(
         if (message.started == true) {
             watchReportsLiveness = message.heartbeat == true
             _state.value = WatchLinkState.Connected
-            log(WatchLogLevel.INFO, "Apple Watch workout $workoutId is recording" + (message.lapLength?.let { " (lapLength $it)" } ?: ""))
+            val details = listOfNotNull(message.lapLength?.let { "lapLength $it" }, message.watchDescription)
+            log(
+                WatchLogLevel.INFO,
+                "Apple Watch workout $workoutId is recording" + (details.takeIf { it.isNotEmpty() }?.joinToString(prefix = " (", postfix = ")") ?: ""),
+            )
         }
         // A heartbeat also carries the flag, in case `started` was lost.
         if (message.heartbeat == true) watchReportsLiveness = true

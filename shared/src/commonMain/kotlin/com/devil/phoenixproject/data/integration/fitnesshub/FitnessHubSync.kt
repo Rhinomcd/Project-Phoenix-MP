@@ -5,6 +5,7 @@ import com.devil.phoenixproject.data.integration.CsvExporter
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.data.repository.WorkoutRepository
+import com.devil.phoenixproject.data.telemetry.Tracing
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.russhwolf.settings.Settings
@@ -82,12 +83,14 @@ class FitnessHubSync(
 
     private suspend fun push(config: FitnessHubConfig, profileId: String, window: FitnessHubWindow) {
         setStatus(_status.value.copy(sending = true))
+        val span = Tracing.start("fitness_hub.push", attributes = mapOf("window" to window.name))
         try {
             val windowStartMs = recentWindowStartMs()
             val sessions = workoutRepository.getAllSessions(profileId).first()
                 .filter { it.workingReps > 0 || it.totalReps > 0 }
                 .filter { window == FitnessHubWindow.ALL || it.timestamp >= windowStartMs }
                 .sortedBy { it.timestamp }
+            span.set("sessions", sessions.size)
             if (sessions.isEmpty()) {
                 setStatus(_status.value.copy(sending = false))
                 return
@@ -104,6 +107,7 @@ class FitnessHubSync(
         } catch (e: Exception) {
             val message = (e as? FitnessHubException)?.failure?.message ?: "Hub send failed"
             Logger.w(e) { "Fitness hub push failed: $message" }
+            span.fail(message)
             setStatus(
                 _status.value.copy(
                     sending = false,
@@ -111,6 +115,8 @@ class FitnessHubSync(
                     lastError = message,
                 ),
             )
+        } finally {
+            span.end()
         }
     }
 

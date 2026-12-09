@@ -117,6 +117,11 @@ class DailyRoutinesPlanUiTest {
         saveScreenshot("daily-routines-past-day.png")
         rule.onNodeWithText("Today").performClick()
         rule.onNodeWithText("Today · Wed, Dec 9").assertIsDisplayed()
+
+        rule.onNodeWithContentDescription("Next week").performClick()
+        rule.onNodeWithContentDescription("Mon, Dec 14, nothing planned").assertIsDisplayed()
+        rule.onNodeWithText("Today").performClick()
+        rule.onNodeWithContentDescription("Wed, Dec 9, planned").assertIsDisplayed()
     }
 
     private fun saveScreenshot(name: String) {

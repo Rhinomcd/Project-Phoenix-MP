@@ -235,6 +235,10 @@ fun RoutinesTab(
     var selectedDay by remember(today) { mutableStateOf(today) }
     var weekStart by remember(today) { mutableStateOf(today?.let(::weekStartOf)) }
     val plan = remember(routines, scheduledDates, selectedDay) { RoutinePlan.of(routines, scheduledDates, selectedDay) }
+    val liveScheduledDates = remember(routines, scheduledDates) {
+        val ids = routines.mapTo(HashSet()) { it.id }
+        scheduledDates.filterKeys { it in ids }
+    }
     var showPastPlans by remember { mutableStateOf(false) }
 
     // Library routines: ungrouped first, then by known group.
@@ -330,7 +334,7 @@ fun RoutinesTab(
                     if (plan.isDated && today != null && shownDay != null && shownWeek != null) {
                         item(key = "week_strip") {
                             PlanWeekStrip(
-                                days = planWeek(shownWeek, today, scheduledDates, loggedByDay),
+                                days = planWeek(shownWeek, today, liveScheduledDates, loggedByDay),
                                 today = today,
                                 selected = shownDay,
                                 onSelect = { selectedDay = it },
@@ -341,7 +345,7 @@ fun RoutinesTab(
                         item(key = "section_today") {
                             RoutineSectionHeader(
                                 title = if (shownDay == today) "Today · ${formatPlanDay(today)}" else formatPlanDay(shownDay),
-                                action = if (shownDay == today) {
+                                action = if (shownDay == today && shownWeek == weekStartOf(today)) {
                                     null
                                 } else {
                                     {

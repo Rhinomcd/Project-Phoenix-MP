@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
@@ -278,12 +280,14 @@ private fun PlanDayCell(
         )
         Spacer(Modifier.height(4.dp))
         val dot = Modifier.size(8.dp)
-        when (day.status) {
-            PlanDayStatus.NONE -> Spacer(dot)
-            PlanDayStatus.PLANNED -> Box(dot.border(1.5.dp, colors.primary, CircleShape))
-            PlanDayStatus.DONE -> Box(dot.background(colors.primary, CircleShape))
-            PlanDayStatus.LOGGED -> Box(dot.background(colors.tertiary, CircleShape))
-            PlanDayStatus.MISSED -> Box(dot.border(1.5.dp, colors.outline, CircleShape))
+        Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
+            when (day.status) {
+                PlanDayStatus.NONE -> Spacer(dot)
+                PlanDayStatus.PLANNED -> Box(dot.border(1.5.dp, colors.primary, CircleShape))
+                PlanDayStatus.DONE -> Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary, modifier = Modifier.size(12.dp))
+                PlanDayStatus.LOGGED -> Box(dot.background(colors.tertiary, CircleShape))
+                PlanDayStatus.MISSED -> Icon(Icons.Default.Close, contentDescription = null, tint = colors.outline, modifier = Modifier.size(12.dp))
+            }
         }
     }
 }

@@ -21,7 +21,11 @@ import com.devil.phoenixproject.presentation.viewmodel.RoutineResumeEntryPoint
 import com.devil.phoenixproject.util.BoundedUriContent
 import com.devil.phoenixproject.util.readUriContentUpTo
 import com.devil.phoenixproject.util.rememberFilePicker
+import com.devil.phoenixproject.data.integration.routinefeed.RoutineFeedSync
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -48,6 +52,9 @@ fun DailyRoutinesScreen(
     val profiles by profileRepository.allProfiles.collectAsState()
     val activeProfile by profileRepository.activeProfile.collectAsState()
     val routineResume = rememberRoutineResumeLauncher()
+    val routineFeed: RoutineFeedSync = koinInject()
+    val scheduledDates by routineFeed.scheduledDates.collectAsState()
+    val today = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
     val scope = rememberCoroutineScope()
 
     // Issue #130: Block routine editing during active workout
@@ -128,6 +135,8 @@ fun DailyRoutinesScreen(
                         pickRoutineCsv = true
                     }
                 },
+                scheduledDates = scheduledDates[activeProfile?.id ?: "default"].orEmpty(),
+                today = today,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }

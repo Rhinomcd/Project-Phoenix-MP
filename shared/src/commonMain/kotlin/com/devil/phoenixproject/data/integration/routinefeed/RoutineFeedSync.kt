@@ -122,9 +122,14 @@ class RoutineFeedSync(
                                 Logger.w { "Routine feed ${entry.name}: ${plan.warnings}" }
                             }
                             if (plan.canCommit) {
-                                val date = scheduledDateOf(entry.name)
+                                val date = scheduledDateOf(entry.name)?.toString()
+                                // A classify-only pass wrote nothing, so it may only fill in a date, never replace or clear one.
+                                val wroteNothingBefore = rejectedByPath[entry.path] == entry.sha
                                 plan.writes.forEach { routine ->
-                                    if (date != null) dateByRoutineId[routine.id] = date.toString() else dateByRoutineId.remove(routine.id)
+                                    when {
+                                        !classifyOnly -> if (date != null) dateByRoutineId[routine.id] = date else dateByRoutineId.remove(routine.id)
+                                        date != null && !wroteNothingBefore -> dateByRoutineId.getOrPut(routine.id) { date }
+                                    }
                                 }
                             }
                             if (plan.canCommit && classifyOnly) {

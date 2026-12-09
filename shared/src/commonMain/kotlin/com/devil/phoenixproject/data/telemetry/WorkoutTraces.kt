@@ -16,6 +16,8 @@ internal class WorkoutTraces {
     private var set: Span? = null
     private var setNumber = 0
     private var active = false
+    /** A set during the recovery starts the next workout; it belongs to that one, not this. */
+    private var recovering = false
 
     suspend fun follow(events: Flow<PhoenixWorkoutEvent>, states: Flow<WorkoutState>) = coroutineScope {
         launch { events.collect(::onEvent) }
@@ -29,6 +31,7 @@ internal class WorkoutTraces {
                 endWorkout()
                 workoutId = event.workoutId
                 setNumber = 0
+                recovering = false
                 workout = Tracing.start(
                     "phoenix.workout",
                     attributes = mapOf("workout.id" to event.workoutId),
@@ -37,8 +40,10 @@ internal class WorkoutTraces {
                 // The engine turns Active before it reports the set that started this workout.
                 if (active) startSet()
             }
-            is PhoenixWorkoutEvent.Recovering ->
-                if (event.workoutId == workoutId) workout?.event("recovery started", mapOf("ends_at_ms" to event.endsAtMs))
+            is PhoenixWorkoutEvent.Recovering -> if (event.workoutId == workoutId) {
+                recovering = true
+                workout?.event("recovery started", mapOf("ends_at_ms" to event.endsAtMs))
+            }
             is PhoenixWorkoutEvent.Ended -> if (event.workoutId == workoutId) endWorkout()
         }
     }
@@ -60,6 +65,7 @@ internal class WorkoutTraces {
     }
 
     private fun startSet() {
+        if (recovering) return
         val parent = workout ?: return
         set = Tracing.start("phoenix.set", parent.context, mapOf("set.number" to ++setNumber))
     }
@@ -70,5 +76,6 @@ internal class WorkoutTraces {
         workout?.set("sets", setNumber)?.end()
         workout = null
         workoutId = null
+        recovering = false
     }
 }

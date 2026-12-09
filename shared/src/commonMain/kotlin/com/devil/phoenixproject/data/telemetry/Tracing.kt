@@ -90,8 +90,8 @@ object Tracing {
     }
 
     /** A zero-length span holding one event, for something that happened outside any open span. */
-    fun record(name: String, event: String, attributes: Map<String, Any?> = emptyMap()) {
-        val span = start(name)
+    fun record(name: String, event: String, attributes: Map<String, Any?> = emptyMap(), parent: SpanContext? = null) {
+        val span = start(name, parent)
         span.event(event, attributes)
         span.end()
     }

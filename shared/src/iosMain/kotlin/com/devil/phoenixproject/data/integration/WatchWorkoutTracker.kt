@@ -90,8 +90,11 @@ internal class WatchWorkoutTracker<S : Any>(
     /** Returns false when Phoenix ignored the sample (a strap is connected). */
     private val onHeartRate: (Int) -> Boolean,
     private val onHeartRateEnded: () -> Unit,
-    private val log: (WatchLogLevel, String) -> Unit = { _, _ -> },
+    /** A Connection Logs line and the workout it is about, if any. */
+    private val logLine: (WatchLogLevel, String, Long?) -> Unit = { _, _, _ -> },
 ) {
+    private fun log(level: WatchLogLevel, message: String, workoutId: Long? = currentId) = logLine(level, message, workoutId)
+
     private var currentId: Long? = null
     private var mirror: S? = null
     private var heardFromWatch = false
@@ -227,6 +230,7 @@ internal class WatchWorkoutTracker<S : Any>(
             WatchLogLevel.INFO,
             if (mirror != null) "Phoenix workout $workoutId ended; sending end to the Apple Watch"
             else "Phoenix workout $workoutId ended with no mirrored watch session; end queued for the next handoff",
+            workoutId,
         )
         mirror?.let { send(it, endMessage(workoutId)) }
         // Queued even when sent: the send may fail, or there was no mirror (watch out of reach or not
@@ -254,7 +258,7 @@ internal class WatchWorkoutTracker<S : Any>(
         val usable = !isDead(session) && !isDisconnected(session)
         if (usable) retain(session)
         message.watchError?.let { error ->
-            log(WatchLogLevel.WARNING, "Apple Watch (workout ${message.workoutId}): $error")
+            log(WatchLogLevel.WARNING, "Apple Watch (workout ${message.workoutId}): $error", message.workoutId)
             if (message.workoutId == currentId) {
                 heardFromWatch = true
                 _state.value = WatchLinkState.Failed(error)

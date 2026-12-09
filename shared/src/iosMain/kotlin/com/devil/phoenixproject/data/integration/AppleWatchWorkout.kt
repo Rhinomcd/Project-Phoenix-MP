@@ -73,13 +73,19 @@ internal object AppleWatchWorkout : WatchLink {
         send = ::send,
         onHeartRate = { bpm -> hrmBleManager?.onExternalHeartRate(bpm) ?: false },
         onHeartRateEnded = { hrmBleManager?.clearExternalHeartRate() },
-        log = ::record,
+        logLine = { level, message, workoutId -> record(level, message, workoutId) },
     )
 
-    /** Each step goes to Settings → Connection Logs, the system log and the workout's trace. */
-    private fun record(level: WatchLogLevel, message: String) {
+    /**
+     * Each step goes to Settings → Connection Logs, the system log and the trace of [workoutId] (default: the
+     * running workout; none for a line about no workout). A late callback for an earlier workout lands in that
+     * workout's trace.
+     */
+    private fun record(level: WatchLogLevel, message: String, workoutId: Long? = watchSpanWorkoutId) {
         val attributes = mapOf("level" to level.name)
-        watchSpan?.event(message, attributes) ?: Tracing.record("apple_watch.log", message, attributes)
+        val span = watchSpan?.takeIf { workoutId == watchSpanWorkoutId }
+        span?.event(message, attributes)
+            ?: Tracing.record("apple_watch.log", message, attributes, workoutId?.let(WorkoutTrace::context))
         val logs = ConnectionLogRepository.instance
         when (level) {
             WatchLogLevel.INFO -> {
@@ -202,16 +208,16 @@ internal object AppleWatchWorkout : WatchLink {
                     .set("healthkit.auth.error", authError?.let(::describe))
                     .set("healthkit.workout_sharing_authorized", sharing == HKAuthorizationStatusSharingAuthorized)
                 if (!processed) {
-                    record(WatchLogLevel.WARNING, "iPhone HealthKit authorization request failed: ${authError?.let(::describe)}")
+                    record(WatchLogLevel.WARNING, "iPhone HealthKit authorization request failed: ${authError?.let(::describe)}", workoutId)
                 }
                 if (sharing != HKAuthorizationStatusSharingAuthorized) {
-                    record(WatchLogLevel.WARNING, "iPhone Health access to save workouts is not granted to Phoenix")
+                    record(WatchLogLevel.WARNING, "iPhone Health access to save workouts is not granted to Phoenix", workoutId)
                 }
                 // The workout may have ended, been launched again, or (for an automatic relaunch) started its
                 // recovery or been ended on the watch while the authorization sheet was open.
                 if (!tracker.isCurrentAttempt(workoutId, attempt)) {
                     span.set("outcome", "superseded").end()
-                    return@launch record(WatchLogLevel.INFO, "Apple Watch launch for workout $workoutId skipped: superseded")
+                    return@launch record(WatchLogLevel.INFO, "Apple Watch launch for workout $workoutId skipped: superseded", workoutId)
                 }
                 span.event("startWatchApp")
                 healthStore.startWatchAppWithWorkoutConfiguration(configuration) { success, error ->
@@ -221,7 +227,7 @@ internal object AppleWatchWorkout : WatchLink {
                         span.set("watch.companion_state", watchState)
                         if (success) {
                             span.set("outcome", "launched").end()
-                            record(WatchLogLevel.INFO, "startWatchApp succeeded for workout $workoutId")
+                            record(WatchLogLevel.INFO, "startWatchApp succeeded for workout $workoutId", workoutId)
                         } else {
                             val reason = error?.localizedDescription ?: "unknown error"
                             span.set("outcome", "failed")
@@ -233,6 +239,7 @@ internal object AppleWatchWorkout : WatchLink {
                             record(
                                 WatchLogLevel.WARNING,
                                 "startWatchApp failed for workout $workoutId: ${error?.let(::describe) ?: reason} (watch: $watchState)",
+                                workoutId,
                             )
                             tracker.launchFailed(workoutId, attempt, reason)
                         }
@@ -258,7 +265,11 @@ internal object AppleWatchWorkout : WatchLink {
                     // A stale watch session can keep failing; one line per workout is enough.
                     if (message.workoutId == lastUndeliveredLogged) return@launch
                     lastUndeliveredLogged = message.workoutId
-                    record(WatchLogLevel.WARNING, "Message to Apple Watch not delivered ($message): ${error?.let(::describe)}")
+                    record(
+                        WatchLogLevel.WARNING,
+                        "Message to Apple Watch not delivered ($message): ${error?.let(::describe)}",
+                        message.workoutId ?: watchSpanWorkoutId,
+                    )
                 }
             }
         }

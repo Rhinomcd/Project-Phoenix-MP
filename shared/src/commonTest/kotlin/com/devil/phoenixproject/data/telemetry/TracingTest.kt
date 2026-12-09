@@ -157,6 +157,25 @@ class TracingTest {
     }
 
     @Test
+    fun aSetDuringTheRecoveryBelongsOnlyToTheWorkoutItStarts() {
+        val traces = WorkoutTraces()
+        traces.onEvent(PhoenixWorkoutEvent.Started(1))
+        traces.onState(WorkoutState.Active)
+        traces.onState(WorkoutState.Idle)
+        traces.onEvent(PhoenixWorkoutEvent.Recovering(1, endsAtMs = 9_000))
+        // A set during the cooldown: the engine turns Active, then ends the recovery and starts workout 2.
+        traces.onState(WorkoutState.Active)
+        traces.onEvent(PhoenixWorkoutEvent.Ended(1))
+        traces.onEvent(PhoenixWorkoutEvent.Started(2))
+        traces.onState(WorkoutState.Idle)
+        traces.onEvent(PhoenixWorkoutEvent.Ended(2))
+
+        val sets = exported.filter { it.name == "phoenix.set" }
+        assertEquals(listOf(WorkoutTrace.context(1).spanId, WorkoutTrace.context(2).spanId), sets.map { it.parentSpanId })
+        assertEquals(listOf(1, 1), exported.filter { it.name == "phoenix.workout" }.map { it.attributes["sets"] })
+    }
+
+    @Test
     fun recordMakesAStandaloneSpanForEventsOutsideAWorkout() {
         Tracing.record("apple_watch.log", "Apple Watch mirrored session handed off", mapOf("level" to "INFO"))
         val span = exported.single()

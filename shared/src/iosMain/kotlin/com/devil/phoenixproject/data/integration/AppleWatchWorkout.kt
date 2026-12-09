@@ -10,6 +10,7 @@ import com.devil.phoenixproject.data.telemetry.WorkoutTrace
 import com.devil.phoenixproject.presentation.components.WatchLink
 import com.devil.phoenixproject.presentation.components.WatchLinkState
 import com.devil.phoenixproject.presentation.manager.PhoenixWorkoutEvent
+import com.devil.phoenixproject.presentation.manager.WatchSetProgress
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
@@ -65,6 +66,8 @@ internal object AppleWatchWorkout : WatchLink {
     /** The `apple_watch.workout` span of the running Phoenix workout; every [record] line becomes one of its events. */
     private var watchSpan: Span? = null
     private var watchSpanWorkoutId: Long? = null
+    /** The last set step traced; reps, edits and heartbeat resends of the same step add no span event. */
+    private var tracedSetStep: List<Any?>? = null
 
     private val tracker = WatchWorkoutTracker<HKWorkoutSession>(
         scope = scope,
@@ -142,6 +145,7 @@ internal object AppleWatchWorkout : WatchLink {
     /** [beginWorkout] starts a Phoenix workout for Connect watch when none is running. */
     fun follow(
         events: Flow<PhoenixWorkoutEvent>,
+        setProgress: Flow<WatchSetProgress>,
         hrmBleManager: HrmBleManager?,
         companion: WatchCompanionStatusSource,
         beginWorkout: () -> Unit,
@@ -168,6 +172,12 @@ internal object AppleWatchWorkout : WatchLink {
                         is PhoenixWorkoutEvent.Recovering -> tracker.workoutRecovering(event.workoutId, event.endsAtMs)
                     }
                 }.onFailure { record(WatchLogLevel.WARNING, "Apple Watch event $event failed: $it") }
+            }
+        }
+        scope.launch {
+            setProgress.collect { progress ->
+                runCatching { tracker.setProgress(progress) }
+                    .onFailure { record(WatchLogLevel.WARNING, "Apple Watch set progress failed: $it") }
             }
         }
     }
@@ -259,6 +269,7 @@ internal object AppleWatchWorkout : WatchLink {
     @OptIn(BetaInteropApi::class)
     private fun send(session: HKWorkoutSession, message: WatchWorkoutMessage) {
         val data = NSString.create(string = json.encodeToString(message)).dataUsingEncoding(NSUTF8StringEncoding) ?: return
+        message.set?.let { traceSetStep(message.workoutId, it) }
         session.sendDataToRemoteWorkoutSession(data) { success, error ->
             if (!success) {
                 scope.launch {
@@ -273,6 +284,23 @@ internal object AppleWatchWorkout : WatchLink {
                 }
             }
         }
+    }
+
+    private fun traceSetStep(workoutId: Long?, set: WatchSetProgress) {
+        val span = watchSpan?.takeIf { workoutId == watchSpanWorkoutId } ?: return
+        val step = listOf(workoutId, set.phase, set.exerciseNumber, set.setNumber, set.warmupSet)
+        if (step == tracedSetStep) return
+        tracedSetStep = step
+        span.event(
+            "apple_watch.set_progress",
+            mapOf(
+                "phase" to set.phase.name.lowercase(),
+                "exercise.number" to set.exerciseNumber,
+                "set.number" to set.setNumber,
+                "set.warmup" to set.warmupSet,
+                "countdown_ms" to set.endsAtMs?.let { it - (NSDate().timeIntervalSince1970 * 1000).toLong() },
+            ),
+        )
     }
 
     @OptIn(BetaInteropApi::class)

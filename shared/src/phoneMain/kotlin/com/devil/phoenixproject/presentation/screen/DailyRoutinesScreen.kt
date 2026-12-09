@@ -22,6 +22,7 @@ import com.devil.phoenixproject.util.BoundedUriContent
 import com.devil.phoenixproject.util.readUriContentUpTo
 import com.devil.phoenixproject.util.rememberFilePicker
 import com.devil.phoenixproject.data.integration.routinefeed.RoutineFeedSync
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -54,7 +55,13 @@ fun DailyRoutinesScreen(
     val routineResume = rememberRoutineResumeLauncher()
     val routineFeed: RoutineFeedSync = koinInject()
     val scheduledDates by routineFeed.scheduledDates.collectAsState()
-    val today = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
+    val today by produceState(localToday()) {
+        // The screen can stay open past midnight, so Today follows the clock.
+        while (true) {
+            delay(60_000)
+            value = localToday()
+        }
+    }
     val scope = rememberCoroutineScope()
 
     // Issue #130: Block routine editing during active workout
@@ -221,3 +228,5 @@ fun DailyRoutinesScreen(
         }
     }
 }
+
+private fun localToday() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date

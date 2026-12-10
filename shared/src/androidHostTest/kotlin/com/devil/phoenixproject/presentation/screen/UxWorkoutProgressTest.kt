@@ -43,7 +43,9 @@ import com.devil.phoenixproject.ui.theme.PhoenixTheme
 import com.devil.phoenixproject.ui.theme.ThemeMode
 import com.devil.phoenixproject.util.format
 import java.io.File
+import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,7 +219,27 @@ class UxWorkoutProgressTest {
         rule.waitForIdle()
     }
 
+    /** Latest hasVisualOverflow per tab label, from the HUD's test-only layout probe. */
+    private val labelOverflow = mutableMapOf<Int, Boolean>()
+
+    @Before
+    fun probeTabLabels() {
+        hudTabLabelOverflowProbe = { page, overflowed -> labelOverflow[page] = overflowed }
+    }
+
+    @After
+    fun stopProbingTabLabels() {
+        hudTabLabelOverflowProbe = null
+    }
+
     private fun checkTabLabels(failures: MutableList<String>, label: String) {
+        for (page in 0..2) {
+            when (labelOverflow[page]) {
+                null -> failures += "$label: tab label $page reported no text layout"
+                true -> failures += "$label: tab label $page overflows its layout"
+                false -> Unit
+            }
+        }
         val bottomBar = rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot()
         // The visible labels never clip or ellipsize, so their bounds show whether they fit:
         // each must have a size, sit inside the bottom bar and not run into the next one.

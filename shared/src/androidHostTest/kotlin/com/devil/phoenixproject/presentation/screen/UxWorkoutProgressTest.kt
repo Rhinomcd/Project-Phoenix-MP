@@ -86,6 +86,7 @@ class UxWorkoutProgressTest {
             val b = nodes[0].getUnclippedBoundsInRoot()
             if (b.top < bottomBar.top - 0.5.dp || b.bottom > bottomBar.bottom + 0.5.dp) failures += "tab '$tab' ($b) is outside the bottom bar"
         }
+        checkTabLabels(failures, "393x852 fs1")
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
@@ -98,6 +99,7 @@ class UxWorkoutProgressTest {
             save("hud-progress-375x667-fs$scale")
             checkWhole("Ex 4/6 · 8 sets left", failures, "fs$scale")
             checkInside("Ex 4/6 · 8 sets left", rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot(), "top bar fs$scale", failures)
+            checkTabLabels(failures, "375x667 fs$scale")
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
@@ -213,6 +215,24 @@ class UxWorkoutProgressTest {
     private fun settle(ms: Long = 300) {
         rule.mainClock.advanceTimeBy(ms)
         rule.waitForIdle()
+    }
+
+    private fun checkTabLabels(failures: MutableList<String>, label: String) {
+        val bottomBar = rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot()
+        // The visible labels never clip or ellipsize, so their bounds show whether they fit:
+        // each must have a size, sit inside the bottom bar and not run into the next one.
+        val labels = (0..2).map { page ->
+            rule.onNodeWithTag(hudTabLabelTag(page), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        }
+        labels.forEachIndexed { page, b ->
+            if (b.width <= 0.dp || b.height <= 0.dp) failures += "$label: tab label $page has no size ($b)"
+            val inside = b.left >= bottomBar.left - 0.5.dp && b.right <= bottomBar.right + 0.5.dp &&
+                b.top >= bottomBar.top - 0.5.dp && b.bottom <= bottomBar.bottom + 0.5.dp
+            if (!inside) failures += "$label: tab label $page ($b) is outside the bottom bar ($bottomBar)"
+            labels.getOrNull(page + 1)?.let { next ->
+                if (b.right > next.left + 0.5.dp) failures += "$label: tab labels $page and ${page + 1} overlap ($b, $next)"
+            }
+        }
     }
 
     private fun exists(text: String) = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()

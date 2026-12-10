@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.screen
 
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import projectphoenix.shared.generated.resources.hud_tab_stats
 import projectphoenix.shared.generated.resources.hud_tab_demo
@@ -464,6 +465,8 @@ private fun HudBottomBar(
     }
 }
 
+internal fun hudTabLabelTag(page: Int) = "hud-tab-label-$page"
+
 @Composable
 private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf(
@@ -499,8 +502,12 @@ private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                     color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    // Never clipped or ellipsized, so its bounds show whether it fits.
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
                     // The tab already carries the full name ("Exercise demo"); don't read both.
-                    modifier = Modifier.clearAndSetSemantics {},
+                    // The tag is for layout tests only; screen readers don't announce it.
+                    modifier = Modifier.clearAndSetSemantics { testTag = hudTabLabelTag(page) },
                 )
             }
         }

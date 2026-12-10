@@ -467,7 +467,7 @@ private fun HudBottomBar(
 
 internal fun hudTabLabelTag(page: Int) = "hud-tab-label-$page"
 
-/** Test-only: told whether each tab label's text overflowed its layout. Null in the app. */
+/** Test-only: told whether each tab label's text ran wider than its layout. Null in the app. */
 internal var hudTabLabelOverflowProbe: ((page: Int, overflowed: Boolean) -> Unit)? = null
 
 @Composable
@@ -508,7 +508,7 @@ private fun HudPageTabs(currentPage: Int, onSelect: (Int) -> Unit) {
                     // Never clipped or ellipsized, so its bounds show whether it fits.
                     softWrap = false,
                     overflow = TextOverflow.Visible,
-                    onTextLayout = { layout -> hudTabLabelOverflowProbe?.invoke(page, layout.hasVisualOverflow) },
+                    onTextLayout = { layout -> hudTabLabelOverflowProbe?.invoke(page, layout.didOverflowWidth || layout.multiParagraph.didExceedMaxLines) },
                     // The tab already carries the full name ("Exercise demo"); don't read both.
                     // The tag is for layout tests only; screen readers don't announce it.
                     modifier = Modifier.clearAndSetSemantics { testTag = hudTabLabelTag(page) },

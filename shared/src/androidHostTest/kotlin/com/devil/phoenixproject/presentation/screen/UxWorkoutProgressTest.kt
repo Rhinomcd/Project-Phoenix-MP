@@ -14,11 +14,14 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
@@ -120,12 +123,19 @@ class UxWorkoutProgressTest {
     @Config(qualifiers = "w393dp-h852dp-port")
     fun tappingTheLineListsEveryExerciseLeft() {
         show(393, 852, 1f, active())
-        rule.onNode(hasText("Ex 4/6", substring = true)).performClick()
-        settle(1_000) // let the sheet finish opening
+        rule.onAllNodes(hasText("Ex 4/6", substring = true) and hasClickAction())[0]
+            .performSemanticsAction(SemanticsActions.OnClick)
+        repeat(5) { settle() } // the sheet opens in its own window over several frames
         save("hud-up-next-sheet-393x852")
         val failures = mutableListOf<String>()
         checkWhole("Exercise 4 of 6 · 8 sets left", failures)
         for (name in listOf("Overhead Press", "Lateral Raise", "Triceps Pushdown")) checkWhole(name, failures)
+        if (failures.isNotEmpty()) {
+            val roots = rule.onAllNodes(isRoot()).fetchSemanticsNodes().size
+            val texts = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+                .fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+            failures += "($roots roots; texts: $texts)"
+        }
         for (done in listOf("Bench Press", "Incline Press", "Chest Fly")) {
             if (exists(done)) failures += "Up next lists the finished $done"
         }
@@ -219,7 +229,7 @@ class UxWorkoutProgressTest {
         rule.waitForIdle()
     }
 
-    /** Latest hasVisualOverflow per tab label, from the HUD's test-only layout probe. */
+    /** Latest "wider than its layout" per tab label, from the HUD's test-only layout probe. */
     private val labelOverflow = mutableMapOf<Int, Boolean>()
 
     @Before
@@ -236,7 +246,7 @@ class UxWorkoutProgressTest {
         for (page in 0..2) {
             when (labelOverflow[page]) {
                 null -> failures += "$label: tab label $page reported no text layout"
-                true -> failures += "$label: tab label $page overflows its layout"
+                true -> failures += "$label: tab label $page is wider than its layout"
                 false -> Unit
             }
         }
@@ -259,16 +269,26 @@ class UxWorkoutProgressTest {
 
     private fun exists(text: String) = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
-    /** Shown with exactly this text, and not ellipsized or clipped by its own layout. */
+    /**
+     * Shown with exactly this text and laid out whole: not ellipsized, every character on a
+     * line, and no line wider than its node (the same checks as UxBetweenSetsLayoutTest).
+     */
     private fun checkWhole(text: String, failures: MutableList<String>, label: String = "") {
-        val nodes = rule.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes()
-        if (nodes.isEmpty()) {
+        val node = rule.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+        if (node == null) {
             failures += "$label '$text' is not shown"
             return
         }
         val layouts = mutableListOf<TextLayoutResult>()
-        nodes.first().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-        if (layouts.any { it.hasVisualOverflow }) failures += "$label '$text' is cut off"
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        val layout = layouts.firstOrNull() ?: return
+        val lines = 0 until layout.lineCount
+        val widestLine = lines.maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
+        when {
+            lines.any { layout.isLineEllipsized(it) } -> failures += "$label '$text' is ellipsized"
+            layout.getLineEnd(layout.lineCount - 1) < text.length -> failures += "$label '$text' is cut after ${layout.lineCount} lines"
+            widestLine > node.size.width + 1f -> failures += "$label '$text' is ${widestLine}px wide in a ${node.size.width}px node"
+        }
     }
 
     private fun checkInside(text: String, area: DpRect, name: String, failures: MutableList<String>) {

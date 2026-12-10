@@ -225,7 +225,7 @@ class UxWorkoutProgressTest {
             rule.onNodeWithTag(hudTabLabelTag(page), useUnmergedTree = true).getUnclippedBoundsInRoot()
         }
         labels.forEachIndexed { page, b ->
-            if (b.width <= 0.dp || b.height <= 0.dp) failures += "$label: tab label $page has no size ($b)"
+            if (b.right - b.left <= 0.dp || b.bottom - b.top <= 0.dp) failures += "$label: tab label $page has no size ($b)"
             val inside = b.left >= bottomBar.left - 0.5.dp && b.right <= bottomBar.right + 0.5.dp &&
                 b.top >= bottomBar.top - 0.5.dp && b.bottom <= bottomBar.bottom + 0.5.dp
             if (!inside) failures += "$label: tab label $page ($b) is outside the bottom bar ($bottomBar)"

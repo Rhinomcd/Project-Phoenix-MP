@@ -11,6 +11,8 @@ data class UpcomingExercise(
     val setsLeft: Int,
     val isCurrent: Boolean,
     val supersetName: String?,
+    /** [exercise] trimmed to the sets (and warm-ups) still to do: what the Up next row describes. */
+    val remaining: RoutineExercise = exercise,
 )
 
 data class WorkoutProgress(
@@ -23,6 +25,11 @@ data class WorkoutProgress(
     val upcoming: List<UpcomingExercise>,
     /** The same work as a routine, for [RoutineTimeEstimator]. */
     val remainingRoutine: Routine,
+    /**
+     * Seconds to add to the estimate of [remainingRoutine]. The estimator assumes whole superset
+     * rounds, so mid-round it also counts the in-round rest of members already done this round.
+     */
+    val estimateCorrectionSeconds: Int = 0,
 )
 
 /**
@@ -78,7 +85,14 @@ object WorkoutProgressCalculator {
                 },
             )
         }
+        val remainingById = remainingExercises.associateBy { it.id }
         val usedSupersets = remainingExercises.mapNotNull { it.supersetId }.toSet()
+        val doneThisRound = if (current?.supersetId == null) {
+            0
+        } else {
+            remainingExercises.count { it.supersetId == current.supersetId && it.orderInSuperset < current.orderInSuperset }
+        }
+        val restBetween = routine.supersets.firstOrNull { it.id == currentSupersetId }?.restBetweenSeconds ?: 0
         val remainingRoutine = routine.copy(
             exercises = remainingExercises,
             // An empty container would still count as an item (and a transition) in the estimate.
@@ -89,8 +103,9 @@ object WorkoutProgressCalculator {
             exerciseNumber = exerciseNumber,
             exerciseCount = counted.size.coerceAtLeast(1),
             setsLeft = upcoming.sumOf { it.setsLeft },
-            upcoming = upcoming,
+            upcoming = upcoming.map { it.copy(remaining = remainingById[it.exercise.id] ?: it.exercise) },
             remainingRoutine = remainingRoutine,
+            estimateCorrectionSeconds = -doneThisRound * restBetween,
         )
     }
 

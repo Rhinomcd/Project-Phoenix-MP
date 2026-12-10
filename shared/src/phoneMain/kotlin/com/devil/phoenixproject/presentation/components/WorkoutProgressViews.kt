@@ -82,7 +82,8 @@ fun rememberWorkoutProgress(
         WorkoutProgressCalculator.compute(routine, exerciseIndex, setIndex, completedExercises, skippedExercises, warmupSetIndex)
     }
     val minutesLeft by produceState<Int?>(null, progress) {
-        value = runCatching { estimateSeconds(progress.remainingRoutine) }.getOrNull()?.let { (it + 59) / 60 }
+        value = runCatching { estimateSeconds(progress.remainingRoutine) }.getOrNull()
+            ?.let { seconds -> ((seconds + progress.estimateCorrectionSeconds).coerceAtLeast(0) + 59) / 60 }
     }
     return WorkoutProgressState(progress, minutesLeft)
 }
@@ -204,7 +205,7 @@ fun UpNextSheet(
                             val detail = listOfNotNull(
                                 if (item.isCurrent) stringResource(Res.string.up_next_now) else null,
                                 item.supersetName?.let { stringResource(Res.string.up_next_superset, it) },
-                                routineExerciseDetailText(item.exercise, weightUnit, kgToDisplay),
+                                routineExerciseDetailText(item.remaining, weightUnit, kgToDisplay),
                             ).joinToString(" · ")
                             Text(
                                 detail,

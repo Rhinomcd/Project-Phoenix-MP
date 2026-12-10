@@ -90,6 +90,24 @@ class WorkoutProgressCalculatorTest {
     }
 
     @Test
+    fun midRoundSupersetCorrectsTheInRoundRest() {
+        // On B (round 1): A already rested into B this round, which the whole-round estimate repeats.
+        assertEquals(-10, compute(superset, exercise = 1, set = 1).estimateCorrectionSeconds)
+        // At the start of a round nothing is repeated.
+        assertEquals(0, compute(superset, exercise = 0, set = 1).estimateCorrectionSeconds)
+    }
+
+    @Test
+    fun upNextRowsDescribeOnlyTheSetsLeft() {
+        val pyramid = sixExercises.copy(
+            exercises = sixExercises.exercises.mapIndexed { i, e -> if (i == 3) e.copy(setReps = listOf(10, 8, 6)) else e },
+        )
+        val p = compute(pyramid, exercise = 3, set = 2, completed = setOf(0, 1, 2))
+        assertEquals(listOf(6), p.upcoming.first().remaining.setReps)
+        assertEquals(listOf(10, 8, 6), p.upcoming.first().exercise.setReps)
+    }
+
+    @Test
     fun startedSupersetMembersKeepNoWarmups() {
         val onB2 = compute(superset, exercise = 1, set = 1)
         assertEquals(listOf(0, 0), onB2.remainingRoutine.exercises.filter { it.supersetId == "s" }.map { it.warmupSets.size })

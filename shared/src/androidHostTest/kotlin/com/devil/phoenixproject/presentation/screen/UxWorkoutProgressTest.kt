@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -73,9 +74,17 @@ class UxWorkoutProgressTest {
         val line = "Ex 4/6 · 8 sets left"
         checkWhole(line, failures)
         checkInside(line, rule.onNodeWithTag(HUD_TOP_BAR_TAG).getUnclippedBoundsInRoot(), "top bar", failures)
-        for (tab in listOf("Set", "Demo", "Stats")) {
-            checkWhole(tab, failures)
-            checkInside(tab, rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot(), "bottom bar", failures)
+        // The visible labels (Set, Demo, Stats) are hidden from accessibility; each tab carries
+        // its full name, so find the tabs by that and check they sit in the bottom bar.
+        val bottomBar = rule.onNodeWithTag(HUD_BOTTOM_BAR_TAG).getUnclippedBoundsInRoot()
+        for (tab in listOf("Workout", "Exercise demo", "Live stats")) {
+            val nodes = rule.onAllNodes(hasContentDescription(tab))
+            if (nodes.fetchSemanticsNodes().isEmpty()) {
+                failures += "no tab named '$tab'"
+                continue
+            }
+            val b = nodes[0].getUnclippedBoundsInRoot()
+            if (b.top < bottomBar.top - 0.5.dp || b.bottom > bottomBar.bottom + 0.5.dp) failures += "tab '$tab' ($b) is outside the bottom bar"
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }

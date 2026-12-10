@@ -50,9 +50,7 @@ object WorkoutProgressCalculator {
         val upcoming = exercises.mapIndexedNotNull { index, exercise ->
             val isCurrent = index == currentExerciseIndex
             if (!isCurrent && (index in skippedExercises || index in completedExercises)) return@mapIndexedNotNull null
-            // A superset runs in rounds, so the current round applies to every member.
-            val inCurrentRound = isCurrent || (currentSupersetId != null && exercise.supersetId == currentSupersetId)
-            val doneSets = if (inCurrentRound) currentSetIndex.coerceIn(0, exercise.sets) else 0
+            val doneSets = doneSets(exercise, isCurrent, current, currentSetIndex)
             val setsLeft = exercise.sets - doneSets
             if (setsLeft <= 0 && !isCurrent) return@mapIndexedNotNull null
             UpcomingExercise(
@@ -67,18 +65,24 @@ object WorkoutProgressCalculator {
         val counted = exercises.indices.filter { it !in skippedExercises }
         val exerciseNumber = (counted.indexOf(currentExerciseIndex) + 1).takeIf { it > 0 } ?: 1
 
+        val remainingExercises = upcoming.sortedBy { it.routineIndex }.map { item ->
+            trimToRemaining(
+                item.exercise,
+                setsLeft = item.setsLeft,
+                keepWarmupsFrom = when {
+                    item.isCurrent -> if (currentWarmupSetIndex >= 0) currentWarmupSetIndex else Int.MAX_VALUE
+                    // A superset member that has started its sets has finished its warm-ups.
+                    item.exercise.supersetId != null && item.exercise.supersetId == currentSupersetId &&
+                        doneSets(item.exercise, false, current, currentSetIndex) > 0 -> Int.MAX_VALUE
+                    else -> 0
+                },
+            )
+        }
+        val usedSupersets = remainingExercises.mapNotNull { it.supersetId }.toSet()
         val remainingRoutine = routine.copy(
-            exercises = upcoming.sortedBy { it.routineIndex }.map { item ->
-                trimToRemaining(
-                    item.exercise,
-                    setsLeft = item.setsLeft,
-                    keepWarmupsFrom = when {
-                        !item.isCurrent -> 0
-                        currentWarmupSetIndex >= 0 -> currentWarmupSetIndex
-                        else -> Int.MAX_VALUE
-                    },
-                )
-            },
+            exercises = remainingExercises,
+            // An empty container would still count as an item (and a transition) in the estimate.
+            supersets = routine.supersets.filter { it.id in usedSupersets },
         )
 
         return WorkoutProgress(
@@ -88,6 +92,20 @@ object WorkoutProgressCalculator {
             upcoming = upcoming,
             remainingRoutine = remainingRoutine,
         )
+    }
+
+    /**
+     * Sets already done. A superset runs in rounds (A1, B1, A2, B2, ...): in round r the members
+     * before the current one have done r + 1 sets, the current one and those after it r.
+     */
+    private fun doneSets(exercise: RoutineExercise, isCurrent: Boolean, current: RoutineExercise?, round: Int): Int {
+        val done = when {
+            isCurrent -> round
+            current?.supersetId == null || exercise.supersetId != current.supersetId -> 0
+            exercise.orderInSuperset < current.orderInSuperset -> round + 1
+            else -> round
+        }
+        return done.coerceIn(0, exercise.sets)
     }
 
     /** Drops finished sets (and warm-ups) so the time estimator only counts what is left. */

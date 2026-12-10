@@ -66,17 +66,43 @@ class WorkoutProgressCalculatorTest {
         assertEquals(1, p.upcoming.size)
     }
 
+    private val superset = Routine(
+        id = "r",
+        name = "SS",
+        exercises = listOf(
+            ex(0, supersetId = "s").copy(orderInSuperset = 0, warmupSets = listOf(WarmupSet(5, 50))),
+            ex(1, supersetId = "s").copy(orderInSuperset = 1, warmupSets = listOf(WarmupSet(5, 50))),
+            ex(2),
+        ),
+        supersets = listOf(Superset(id = "s", routineId = "r", name = "A", orderIndex = 0)),
+    )
+
     @Test
-    fun supersetMembersShareTheCurrentRound() {
-        val routine = Routine(
-            id = "r",
-            name = "SS",
-            exercises = listOf(ex(0, supersetId = "s"), ex(1, supersetId = "s"), ex(2)),
-            supersets = listOf(Superset(id = "s", routineId = "r", name = "A")),
-        )
-        val p = compute(routine, exercise = 0, set = 1)
-        assertEquals(listOf(2, 2, 3), p.upcoming.map { it.setsLeft })
-        assertEquals("A", p.upcoming.first().supersetName)
+    fun supersetCountsTheRoundPerMember() {
+        // A2 in progress: A has A2, A3 left; B has B2, B3 left (B1 done).
+        val onA2 = compute(superset, exercise = 0, set = 1)
+        assertEquals(listOf(2, 2, 3), onA2.upcoming.map { it.setsLeft })
+        assertEquals("A", onA2.upcoming.first().supersetName)
+        // B2 in progress after A2: A3, B2, B3 left.
+        val onB2 = compute(superset, exercise = 1, set = 1)
+        assertEquals(mapOf(0 to 1, 1 to 2, 2 to 3), onB2.upcoming.associate { it.routineIndex to it.setsLeft })
+        assertEquals(6, onB2.setsLeft)
+    }
+
+    @Test
+    fun startedSupersetMembersKeepNoWarmups() {
+        val onB2 = compute(superset, exercise = 1, set = 1)
+        assertEquals(listOf(0, 0), onB2.remainingRoutine.exercises.filter { it.supersetId == "s" }.map { it.warmupSets.size })
+        // Round 1 on A: B has not started, so its warm-up is still ahead.
+        val onA1 = compute(superset, exercise = 0, set = 0)
+        assertEquals(1, onA1.remainingRoutine.exercises.first { it.id == "re1" }.warmupSets.size)
+    }
+
+    @Test
+    fun finishedSupersetLeavesNoEmptyContainer() {
+        val p = compute(superset, exercise = 2, set = 0, completed = setOf(0, 1))
+        assertEquals(emptyList(), p.remainingRoutine.supersets)
+        assertEquals(1, p.remainingRoutine.getItems().size)
     }
 
     @Test

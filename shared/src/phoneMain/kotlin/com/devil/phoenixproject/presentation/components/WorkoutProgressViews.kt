@@ -44,6 +44,20 @@ import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.usecase.WorkoutProgress
 import com.devil.phoenixproject.domain.usecase.WorkoutProgressCalculator
+import org.jetbrains.compose.resources.stringResource
+import projectphoenix.shared.generated.resources.Res
+import projectphoenix.shared.generated.resources.progress_compact
+import projectphoenix.shared.generated.resources.progress_full
+import projectphoenix.shared.generated.resources.progress_hours
+import projectphoenix.shared.generated.resources.progress_minutes
+import projectphoenix.shared.generated.resources.progress_sets_left
+import projectphoenix.shared.generated.resources.progress_sets_left_one
+import projectphoenix.shared.generated.resources.progress_time_compact
+import projectphoenix.shared.generated.resources.progress_time_full
+import projectphoenix.shared.generated.resources.up_next_now
+import projectphoenix.shared.generated.resources.up_next_open
+import projectphoenix.shared.generated.resources.up_next_superset
+import projectphoenix.shared.generated.resources.up_next_title
 
 /** Progress through the loaded routine plus a remaining-time estimate (null until estimated). */
 data class WorkoutProgressState(val progress: WorkoutProgress, val minutesLeft: Int?)
@@ -75,25 +89,31 @@ fun rememberWorkoutProgress(
 
 object WorkoutProgressText {
     /** "Ex 4/6 · 9 sets left · ~18 min": fits the HUD top bar. */
-    fun compact(state: WorkoutProgressState): String = buildString {
+    @Composable
+    fun compact(state: WorkoutProgressState): String {
         val p = state.progress
-        append("Ex ${p.exerciseNumber}/${p.exerciseCount} · ${setsLeft(p.setsLeft)}")
-        state.minutesLeft?.let { append(" · ~${minutes(it)}") }
+        val base = stringResource(Res.string.progress_compact, p.exerciseNumber, p.exerciseCount, setsLeft(p.setsLeft))
+        val time = state.minutesLeft?.let { stringResource(Res.string.progress_time_compact, minutes(it)) }
+        return listOfNotNull(base, time).joinToString(" · ")
     }
 
     /** "Exercise 4 of 6 · 9 sets left · about 18 min". */
-    fun full(state: WorkoutProgressState): String = buildString {
+    @Composable
+    fun full(state: WorkoutProgressState): String {
         val p = state.progress
-        append("Exercise ${p.exerciseNumber} of ${p.exerciseCount} · ${setsLeft(p.setsLeft)}")
-        state.minutesLeft?.let { append(" · about ${minutes(it)}") }
+        val base = stringResource(Res.string.progress_full, p.exerciseNumber, p.exerciseCount, setsLeft(p.setsLeft))
+        val time = state.minutesLeft?.let { stringResource(Res.string.progress_time_full, minutes(it)) }
+        return listOfNotNull(base, time).joinToString(" · ")
     }
 
-    fun setsLeft(n: Int) = if (n == 1) "1 set left" else "$n sets left"
+    @Composable
+    fun setsLeft(n: Int): String =
+        if (n == 1) stringResource(Res.string.progress_sets_left_one) else stringResource(Res.string.progress_sets_left, n)
 
-    fun minutes(m: Int) = when {
-        m < 1 -> "1 min"
-        m < 60 -> "$m min"
-        else -> "${m / 60} h ${(m % 60).toString().padStart(2, '0')}"
+    @Composable
+    fun minutes(m: Int): String = when {
+        m < 60 -> stringResource(Res.string.progress_minutes, m.coerceAtLeast(1))
+        else -> stringResource(Res.string.progress_hours, m / 60, (m % 60).toString().padStart(2, '0'))
     }
 }
 
@@ -111,7 +131,7 @@ fun WorkoutProgressLine(
     Row(
         modifier = modifier
             .defaultMinSize(minHeight = if (compact) 40.dp else 48.dp)
-            .clickable(role = Role.Button, onClickLabel = "Show what's left") { open = true }
+            .clickable(role = Role.Button, onClickLabel = stringResource(Res.string.up_next_open)) { open = true }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -147,7 +167,7 @@ fun UpNextSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
             Text(
-                "What's left",
+                stringResource(Res.string.up_next_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() },
@@ -182,8 +202,8 @@ fun UpNextSheet(
                                 fontWeight = if (item.isCurrent) FontWeight.Bold else FontWeight.Medium,
                             )
                             val detail = listOfNotNull(
-                                if (item.isCurrent) "Now" else null,
-                                item.supersetName?.let { "Superset $it" },
+                                if (item.isCurrent) stringResource(Res.string.up_next_now) else null,
+                                item.supersetName?.let { stringResource(Res.string.up_next_superset, it) },
                                 routineExerciseDetailText(item.exercise, weightUnit, kgToDisplay),
                             ).joinToString(" · ")
                             Text(

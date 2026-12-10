@@ -241,14 +241,23 @@ fun WorkoutTab(
     // Resting.currentSet is its 0-based index and nextExerciseIndex its exercise.
     val restingState = workoutState as? WorkoutState.Resting
     val progressExerciseIndex = restingState?.nextExerciseIndex ?: currentExerciseIndex
-    val leavingExercise = restingState != null && progressExerciseIndex != currentExerciseIndex && !restingState.isSupersetTransition
+    val movingToAnotherExercise = restingState != null && progressExerciseIndex != currentExerciseIndex
+    // Moving within a superset (A1 -> B1) is not finishing A; the calculator counts rounds.
+    val currentSupersetId = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)?.supersetId
+    val nextSupersetId = loadedRoutine?.exercises?.getOrNull(progressExerciseIndex)?.supersetId
+    val leavingExercise = movingToAnotherExercise && (currentSupersetId == null || currentSupersetId != nextSupersetId)
     val workoutProgress = rememberWorkoutProgress(
         routine = loadedRoutine,
         exerciseIndex = progressExerciseIndex,
         setIndex = restingState?.currentSet ?: currentSetIndex,
         completedExercises = if (leavingExercise) completedExercises + currentExerciseIndex else completedExercises,
         skippedExercises = skippedExercises,
-        warmupSetIndex = if (restingState != null) -1 else currentWarmupSetIndex,
+        // Resting before an exercise's first set: its warm-ups (if any) still come first.
+        warmupSetIndex = when {
+            restingState == null -> currentWarmupSetIndex
+            movingToAnotherExercise && restingState.currentSet == 0 -> 0
+            else -> -1
+        },
         estimateSeconds = actions::estimateRemainingSeconds,
     )
 

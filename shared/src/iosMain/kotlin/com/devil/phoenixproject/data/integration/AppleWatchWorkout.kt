@@ -10,6 +10,7 @@ import com.devil.phoenixproject.data.telemetry.WorkoutTrace
 import com.devil.phoenixproject.presentation.components.WatchLink
 import com.devil.phoenixproject.presentation.components.WatchLinkState
 import com.devil.phoenixproject.presentation.manager.PhoenixWorkoutEvent
+import com.devil.phoenixproject.presentation.manager.WatchSetPhase
 import com.devil.phoenixproject.presentation.manager.WatchSetProgress
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -299,7 +300,8 @@ internal object AppleWatchWorkout : WatchLink {
     }
 
     private fun traceSetStep(set: WatchSetProgress) {
-        val span = watchSpan?.takeIf { !watchSpanRecovering } ?: return
+        // Completion reaches this stream after the recovery has started, and still belongs to the finishing workout.
+        val span = watchSpan?.takeIf { !watchSpanRecovering || set.phase == WatchSetPhase.COMPLETE } ?: return
         val step = listOf(watchSpanWorkoutId, set.phase, set.exerciseNumber, set.setNumber, set.warmupSet)
         if (step == tracedSetStep) return
         tracedSetStep = step

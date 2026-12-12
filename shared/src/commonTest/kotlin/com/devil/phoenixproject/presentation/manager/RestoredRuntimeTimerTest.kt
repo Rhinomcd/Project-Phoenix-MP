@@ -25,6 +25,7 @@ import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.DropSetCandidateResolver
 import com.devil.phoenixproject.domain.usecase.DropSetEligibilityPolicy
+import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
 import kotlin.test.Test
@@ -84,6 +85,53 @@ class RestoredRuntimeTimerTest {
             )
             assertTrue(harness.activeSessionEngine.currentRestoredRestTimerJobForTest() === timerJob)
             assertTrue(timerJob.isActive)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `a restored rest keeps the finished set's command without marking it as an edit for the next set`() = runTest {
+        val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
+        try {
+            val base = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 3, weightKg = 25f)
+            val routine = base.copy(exercises = base.exercises.map { it.copy(setReps = listOf(12, 8, 8)) })
+            val installed = installTimerRuntime(
+                harness = harness,
+                routineSessionId = "restored-up-next",
+                restDeadlineEpochMs = wallClockEpochMs + 30_000L,
+                routineOverride = routine,
+            )
+
+            assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
+            runCurrent()
+
+            val resting = assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
+            val params = harness.coordinator.workoutParameters.value
+            assertEquals(12, params.reps, "The restored rest holds the finished set's command")
+            assertFalse(harness.coordinator.nextSetUsesEditedParameters.value)
+            assertEquals(
+                "8 × 2",
+                RemainingSetTargets.upNext(
+                    routine.exercises.first(),
+                    fromSetIndex = resting.currentSet,
+                    params = params,
+                    paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                ),
+            )
+
+            harness.dwsm.updateWorkoutParameters(params.copy(reps = 10))
+            assertTrue(harness.coordinator.nextSetUsesEditedParameters.value)
+            assertEquals(
+                "10, 8",
+                RemainingSetTargets.upNext(
+                    routine.exercises.first(),
+                    fromSetIndex = resting.currentSet,
+                    params = harness.coordinator.workoutParameters.value,
+                    paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                ),
+            )
         } finally {
             harness.cleanup()
         }

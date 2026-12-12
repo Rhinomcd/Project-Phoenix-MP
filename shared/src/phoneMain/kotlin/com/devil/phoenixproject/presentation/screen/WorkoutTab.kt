@@ -739,12 +739,11 @@ fun WorkoutTab(
                         currentSet = workoutState.currentSet,
                         totalSets = workoutState.totalSets,
                         nextSetTargets = nextExercise?.let { exercise ->
-                            RemainingSetTargets.format(
-                                RemainingSetTargets.of(
-                                    exercise,
-                                    fromSetIndex = workoutState.currentSet,
-                                    nextSetReps = workoutParameters.reps.takeIf { !workoutParameters.isAMRAP && it > 0 },
-                                ),
+                            RemainingSetTargets.upNext(
+                                exercise,
+                                fromSetIndex = workoutState.currentSet,
+                                params = workoutParameters,
+                                paramsEdited = state.nextSetUsesEditedParameters,
                             ).takeIf { it.isNotEmpty() }
                         },
                         nextExerciseWeight = workoutParameters.weightPerCableKg,

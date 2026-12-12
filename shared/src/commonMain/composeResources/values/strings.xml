@@ -752,6 +752,7 @@
     <string name="hud_echo_eccentric">Echo · %1$s eccentric</string>
     <string name="hud_then_working_reps">Then %1$d working reps</string>
     <string name="hud_then_amrap">Then AMRAP</string>
+    <string name="hud_then_working_seconds">Then a %1$ds working set</string>
     <string name="hud_page_workout">Workout</string>
     <string name="hud_page_demo">Exercise demo</string>
     <string name="hud_page_stats">Live stats</string>

@@ -1,6 +1,7 @@
 package com.devil.phoenixproject.domain.usecase
 
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.WorkoutParameters
 
 /** What one working set asks for. */
 sealed interface SetTarget {
@@ -17,7 +18,7 @@ object RemainingSetTargets {
      */
     fun of(exercise: RoutineExercise, fromSetIndex: Int, nextSetReps: Int? = null): List<SetTarget> {
         val timedSeconds = if (exercise.exercise.isBodyweight) {
-            exercise.duration ?: 30
+            exercise.executionTimedDurationSeconds ?: 30
         } else {
             exercise.executionTimedDurationSeconds
         }
@@ -29,6 +30,29 @@ object RemainingSetTargets {
                 else -> SetTarget.Reps(exercise.setReps[setIndex] ?: exercise.reps)
             }
         }
+    }
+
+    /**
+     * The rest screen's "Next:" text for [exercise] from set [fromSetIndex]. [params] count as an edit
+     * only when [paramsEdited]: a rest restored after the app was killed still holds the finished
+     * set's command there, and the next set runs the plan unless the user changes it.
+     */
+    fun upNext(exercise: RoutineExercise, fromSetIndex: Int, params: WorkoutParameters, paramsEdited: Boolean): String =
+        format(of(exercise, fromSetIndex, nextSetReps = params.reps.takeIf { paramsEdited && !params.isAMRAP && it > 0 }))
+
+    /**
+     * What working set [setIndex] runs once its warm-up ends. [params] carries the set's command,
+     * including edits made before it started, except during a variable warm-up set (it holds the
+     * warm-up's reps until the working set restores the plan) and on a timed cable set (it keeps
+     * a rep count the timer replaces); those read the routine.
+     */
+    fun workingTarget(params: WorkoutParameters, exercise: RoutineExercise?, setIndex: Int, warmupSetIndex: Int): SetTarget? = when {
+        params.isJustLift -> null
+        exercise != null && (warmupSetIndex >= 0 || exercise.executionTimedDurationSeconds != null) ->
+            of(exercise, setIndex).firstOrNull()
+        params.isAMRAP -> SetTarget.Amrap
+        params.reps > 0 -> SetTarget.Reps(params.reps)
+        else -> null
     }
 
     fun format(targets: List<SetTarget>): String {

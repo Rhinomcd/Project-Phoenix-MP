@@ -47,6 +47,8 @@ import com.devil.phoenixproject.data.repository.ExerciseImageEntity
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.domain.model.*
 import com.devil.phoenixproject.domain.model.BiomechanicsRepResult
+import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
+import com.devil.phoenixproject.domain.usecase.SetTarget
 import com.devil.phoenixproject.presentation.components.AnimatedRepCounter
 import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.CircularForceGauge
@@ -200,6 +202,12 @@ fun WorkoutHud(
                                 onResumeExerciseTimer = onResumeExerciseTimer,
                                 onResetExerciseTimer = onResetExerciseTimer,
                                 currentWarmupSetIndex = currentWarmupSetIndex,
+                                workingTarget = RemainingSetTargets.workingTarget(
+                                    params = workoutParameters,
+                                    exercise = currentRoutineExercise,
+                                    setIndex = currentSetIndex,
+                                    warmupSetIndex = currentWarmupSetIndex,
+                                ),
                             )
                         }
 
@@ -538,6 +546,7 @@ private fun ExecutionPage(
     onResumeExerciseTimer: () -> Unit = {},
     onResetExerciseTimer: () -> Unit = {},
     currentWarmupSetIndex: Int = -1, // Issue #646: -1 = no warm-up phase
+    workingTarget: SetTarget? = null,
 ) {
     val headerName = exerciseName?.takeUnless { workoutParameters.isJustLift }
     val header = @Composable { name: String, nameStyle: TextStyle, maxNameLines: Int ->
@@ -661,7 +670,7 @@ private fun ExecutionPage(
                     LabeledCounter(repsLabel, labelStyle, repText, repStyle.scaledBy(scale), MaterialTheme.colorScheme.onSurface)
                 }
             }
-            if (!repCount.isWarmupComplete) WorkingTargetAfterWarmup(workoutParameters)
+            if (!repCount.isWarmupComplete) WorkingTargetAfterWarmup(workingTarget)
             Spacer(modifier = Modifier.height(12.dp))
             // Issue #190: Timer control buttons for timed cable exercises
             timerControls()
@@ -699,7 +708,7 @@ private fun ExecutionPage(
                     style = counterStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                WorkingTargetAfterWarmup(workoutParameters)
+                WorkingTargetAfterWarmup(workingTarget)
             }
         }
     }
@@ -803,12 +812,12 @@ private fun TextStyle.scaledBy(scale: Float): TextStyle = copy(fontSize = fontSi
 
 /** "Then 10 working reps" under the warm-up counter, so the set's real target shows before it starts. */
 @Composable
-private fun WorkingTargetAfterWarmup(workoutParameters: WorkoutParameters) {
-    val text = when {
-        workoutParameters.isJustLift -> return
-        workoutParameters.isAMRAP -> stringResource(Res.string.hud_then_amrap)
-        workoutParameters.reps > 0 -> stringResource(Res.string.hud_then_working_reps, workoutParameters.reps)
-        else -> return
+private fun WorkingTargetAfterWarmup(target: SetTarget?) {
+    val text = when (target) {
+        null -> return
+        SetTarget.Amrap -> stringResource(Res.string.hud_then_amrap)
+        is SetTarget.Reps -> stringResource(Res.string.hud_then_working_reps, target.reps)
+        is SetTarget.Seconds -> stringResource(Res.string.hud_then_working_seconds, target.seconds)
     }
     Text(
         text = text,

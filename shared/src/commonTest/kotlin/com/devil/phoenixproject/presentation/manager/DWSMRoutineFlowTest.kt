@@ -926,6 +926,7 @@ class DWSMRoutineFlowTest {
             harness.dwsm.coordinator.workoutParameters.value.copy(progressionRegressionKg = 2.5f),
         )
         assertTrue(harness.dwsm.coordinator._userAdjustedWeightDuringRest)
+        assertTrue(harness.dwsm.coordinator.nextSetUsesEditedParameters.value)
 
         harness.dwsm.jumpToExercise(1)
         advanceUntilIdle()
@@ -938,6 +939,7 @@ class DWSMRoutineFlowTest {
             "Jumping exercises must load the destination progression, not a rest edit from the previous exercise.",
         )
         assertEquals(false, harness.dwsm.coordinator._userAdjustedWeightDuringRest)
+        assertEquals(false, harness.dwsm.coordinator.nextSetUsesEditedParameters.value)
         harness.cleanup()
     }
 

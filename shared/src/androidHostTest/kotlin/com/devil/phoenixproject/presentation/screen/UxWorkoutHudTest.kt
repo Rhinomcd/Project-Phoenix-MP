@@ -231,6 +231,63 @@ class UxWorkoutHudTest {
         assertEquals("80 mm/s on one cable and 0 on the other is a lift", primaryColor, subLabel.color)
     }
 
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun warmupShowsTheWorkingTargetUnderTheWarmupCount() {
+        show(402, 874, Scenario.WARMUP, 1f)
+        rule.onNode(hasText("1 / 3")).assertExists()
+        rule.onNode(hasText("Then 12 working reps")).assertExists()
+        save("hud-warmup-working-target")
+
+        rule.runOnIdle {
+            stateOverride.value = uiState(Scenario.WARMUP).let {
+                it.copy(workoutParameters = it.workoutParameters.copy(isAMRAP = true))
+            }
+        }
+        rule.onNode(hasText("Then AMRAP")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun restUpNextShowsTheNextExerciseAsRepsTimesSetsLeft() {
+        fun resting(setReps: List<Int>, nextSet: Int, nextSetReps: Int): WorkoutUiState {
+            val base = uiState(Scenario.ECHO)
+            val rope = RoutineExercise(
+                id = "rope",
+                exercise = Exercise(name = "Triceps Overhead Extension with Rope", muscleGroup = "Arms", isBodyweightOverride = false),
+                orderIndex = 1,
+                setReps = setReps,
+                weightPerCableKg = LOAD_KG,
+                programMode = ProgramMode.Echo,
+            )
+            val routine = base.loadedRoutine!!.let { it.copy(exercises = it.exercises + rope) }
+            return base.copy(
+                workoutState = WorkoutState.Resting(
+                    restSecondsRemaining = 73,
+                    nextExerciseName = rope.exercise.name,
+                    isLastExercise = false,
+                    currentSet = nextSet,
+                    totalSets = setReps.size,
+                    nextExerciseIndex = 1,
+                ),
+                loadedRoutine = routine,
+                workoutParameters = base.workoutParameters.copy(reps = nextSetReps),
+            )
+        }
+        stateOverride.value = resting(listOf(8, 8), nextSet = 0, nextSetReps = 8)
+        show(402, 874, Scenario.ECHO, 1f)
+        rule.onNode(hasText("Next: 8 × 2")).assertExists()
+        rule.onNode(hasText("Set 1 of 2")).assertDoesNotExist()
+        save("rest-up-next-8x2")
+
+        rule.runOnIdle { stateOverride.value = resting(listOf(10, 8, 8), nextSet = 0, nextSetReps = 10) }
+        rule.onNode(hasText("Next: 10, 8 × 2")).assertExists()
+
+        rule.runOnIdle { stateOverride.value = resting(listOf(10, 8, 8), nextSet = 1, nextSetReps = 8) }
+        rule.onNode(hasText("Next: 8 × 2")).assertExists()
+    }
+
+    private val stateOverride = mutableStateOf<WorkoutUiState?>(null)
     private val scenario = mutableStateOf(Scenario.OLD_SCHOOL)
     private val fontScale = mutableFloatStateOf(1f)
     private val reservedTop = mutableStateOf(0.dp)
@@ -261,7 +318,7 @@ class UxWorkoutHudTest {
                     Column(Modifier.fillMaxSize().padding(horizontal = inset.value)) {
                         Spacer(Modifier.height(reservedTop.value))
                         WorkoutTab(
-                            state = uiState(scenario.value),
+                            state = stateOverride.value ?: uiState(scenario.value),
                             actions = actions,
                             exerciseRepository = FakeExerciseRepository(),
                             modifier = Modifier.fillMaxWidth().weight(1f),

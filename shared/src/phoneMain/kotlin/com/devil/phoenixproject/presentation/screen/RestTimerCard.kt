@@ -116,6 +116,7 @@ import projectphoenix.shared.generated.resources.rest_end_workout
 import projectphoenix.shared.generated.resources.rest_exercise_of
 import projectphoenix.shared.generated.resources.rest_mode
 import projectphoenix.shared.generated.resources.rest_next_set_config
+import projectphoenix.shared.generated.resources.rest_next_targets
 import projectphoenix.shared.generated.resources.rest_pause
 import projectphoenix.shared.generated.resources.rest_paused
 import projectphoenix.shared.generated.resources.rest_quick_rest
@@ -145,6 +146,8 @@ fun RestTimerCard(
     isLastExercise: Boolean,
     currentSet: Int,
     totalSets: Int,
+    /** The next exercise's remaining sets as reps × sets ("8 × 2"); null shows "Set X of Y". */
+    nextSetTargets: String? = null,
     nextExerciseWeight: Float? = null,
     nextExerciseReps: Int? = null,
     isNextSetAmrap: Boolean = false,
@@ -516,10 +519,10 @@ fun RestTimerCard(
                     )
                 }
 
-                // Set progress indicator - FIXED: Show upcoming set (currentSet + 1)
                 if (!isLastExercise) {
                     Text(
-                        text = stringResource(Res.string.rest_set_of, currentSet + 1, totalSets),
+                        text = nextSetTargets?.let { stringResource(Res.string.rest_next_targets, it) }
+                            ?: stringResource(Res.string.rest_set_of, currentSet + 1, totalSets),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

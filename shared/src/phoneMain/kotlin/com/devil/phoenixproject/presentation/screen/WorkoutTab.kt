@@ -81,6 +81,7 @@ import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.generateUUID
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
 import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.ClearExerciseLabelDialog
 import com.devil.phoenixproject.presentation.components.ExerciseNavigator
@@ -737,6 +738,15 @@ fun WorkoutTab(
                         isLastExercise = workoutState.isLastExercise,
                         currentSet = workoutState.currentSet,
                         totalSets = workoutState.totalSets,
+                        nextSetTargets = nextExercise?.let { exercise ->
+                            RemainingSetTargets.format(
+                                RemainingSetTargets.of(
+                                    exercise,
+                                    fromSetIndex = workoutState.currentSet,
+                                    nextSetReps = workoutParameters.reps.takeIf { !workoutParameters.isAMRAP && it > 0 },
+                                ),
+                            ).takeIf { it.isNotEmpty() }
+                        },
                         nextExerciseWeight = workoutParameters.weightPerCableKg,
                         nextExerciseReps = workoutParameters.reps,
                         isNextSetAmrap = workoutParameters.isAMRAP,

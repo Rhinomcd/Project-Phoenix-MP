@@ -661,6 +661,7 @@ private fun ExecutionPage(
                     LabeledCounter(repsLabel, labelStyle, repText, repStyle.scaledBy(scale), MaterialTheme.colorScheme.onSurface)
                 }
             }
+            if (!repCount.isWarmupComplete) WorkingTargetAfterWarmup(workoutParameters)
             Spacer(modifier = Modifier.height(12.dp))
             // Issue #190: Timer control buttons for timed cable exercises
             timerControls()
@@ -698,6 +699,7 @@ private fun ExecutionPage(
                     style = counterStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                WorkingTargetAfterWarmup(workoutParameters)
             }
         }
     }
@@ -798,6 +800,24 @@ private fun TextStyle.ignoringFontScale(): TextStyle = with(LocalDensity.current
 }
 
 private fun TextStyle.scaledBy(scale: Float): TextStyle = copy(fontSize = fontSize * scale, lineHeight = lineHeight * scale)
+
+/** "Then 10 working reps" under the warm-up counter, so the set's real target shows before it starts. */
+@Composable
+private fun WorkingTargetAfterWarmup(workoutParameters: WorkoutParameters) {
+    val text = when {
+        workoutParameters.isJustLift -> return
+        workoutParameters.isAMRAP -> stringResource(Res.string.hud_then_amrap)
+        workoutParameters.reps > 0 -> stringResource(Res.string.hud_then_working_reps, workoutParameters.reps)
+        else -> return
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.primary,
+        textAlign = TextAlign.Center,
+    )
+}
 
 @Composable
 private fun LabeledCounter(label: String, labelStyle: TextStyle, value: String, valueStyle: TextStyle, color: Color) {

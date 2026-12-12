@@ -116,6 +116,7 @@ import projectphoenix.shared.generated.resources.rest_end_workout
 import projectphoenix.shared.generated.resources.rest_exercise_of
 import projectphoenix.shared.generated.resources.rest_mode
 import projectphoenix.shared.generated.resources.rest_next_set_config
+import projectphoenix.shared.generated.resources.rest_next_targets
 import projectphoenix.shared.generated.resources.rest_pause
 import projectphoenix.shared.generated.resources.rest_paused
 import projectphoenix.shared.generated.resources.rest_quick_rest
@@ -145,6 +146,8 @@ fun RestTimerCard(
     isLastExercise: Boolean,
     currentSet: Int,
     totalSets: Int,
+    /** The next exercise's remaining sets as reps × sets ("8 × 2"); null shows "Set X of Y". */
+    nextSetTargets: String? = null,
     nextExerciseWeight: Float? = null,
     nextExerciseReps: Int? = null,
     isNextSetAmrap: Boolean = false,
@@ -178,6 +181,7 @@ fun RestTimerCard(
     onUpdateEccentricLoad: ((Int) -> Unit)? = null,
     // Issue #222: Flag to indicate next exercise is bodyweight (no config card needed)
     isNextExerciseBodyweight: Boolean = false,
+    isRestored: Boolean = false,
     // Issue #266/#410: Configurable weight step from user preferences
     weightStepKg: Float = 0.25f,
     // KD-9: per-cable ceiling of the CONNECTED trainer, supplied by the caller.
@@ -477,8 +481,8 @@ fun RestTimerCard(
                 )
             }
 
-            // The next set is not configurable while a drop set is offered or retried.
-            val showNextSetSetup = !isLastExercise && !isNextExerciseBodyweight && dropSetOffer == null
+            // Editing a restored command revokes recovery. Set Ready handles edits after Skip Rest.
+            val showNextSetSetup = !isRestored && !isLastExercise && !isNextExerciseBodyweight && dropSetOffer == null
 
             // UP NEXT section with exercise info
             Column(
@@ -516,10 +520,10 @@ fun RestTimerCard(
                     )
                 }
 
-                // Set progress indicator - FIXED: Show upcoming set (currentSet + 1)
                 if (!isLastExercise) {
                     Text(
-                        text = stringResource(Res.string.rest_set_of, currentSet + 1, totalSets),
+                        text = nextSetTargets?.let { stringResource(Res.string.rest_next_targets, it) }
+                            ?: stringResource(Res.string.rest_set_of, currentSet + 1, totalSets),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -535,7 +539,7 @@ fun RestTimerCard(
                 }
 
                 // Swap the upcoming exercise (alternates / related), before its set starts.
-                if (!isLastExercise && dropSetOffer == null && swapControl != null) {
+                if (!isRestored && !isLastExercise && dropSetOffer == null && swapControl != null) {
                     swapControl()
                 }
             }

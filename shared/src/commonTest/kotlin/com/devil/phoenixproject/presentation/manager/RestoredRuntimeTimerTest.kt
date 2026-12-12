@@ -25,6 +25,7 @@ import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.DropSetCandidateResolver
 import com.devil.phoenixproject.domain.usecase.DropSetEligibilityPolicy
+import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
 import kotlin.test.Test
@@ -90,6 +91,51 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
+    fun `a restored rest keeps the finished set's command without marking it as an edit for the next set`() = runTest {
+        val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
+        try {
+            val base = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 3, weightKg = 25f)
+            val routine = base.copy(exercises = base.exercises.map { it.copy(setReps = listOf(12, 8, 8)) })
+            val installed = installTimerRuntime(
+                harness = harness,
+                routineSessionId = "restored-up-next",
+                restDeadlineEpochMs = wallClockEpochMs + 30_000L,
+                routineOverride = routine,
+            )
+
+            assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(harness.dwsm.resumeRoutine(installed.handle))
+            runCurrent()
+
+            val resting = assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
+            val params = harness.coordinator.workoutParameters.value
+            assertEquals(12, params.reps, "The restored rest holds the finished set's command")
+            assertFalse(harness.coordinator.nextSetUsesEditedParameters.value)
+            assertEquals(
+                "8 × 2",
+                RemainingSetTargets.format(
+                    RemainingSetTargets.forRest(
+                        routine.exercises.first(),
+                        fromSetIndex = resting.currentSet,
+                        params = params,
+                        paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                    ),
+                ),
+            )
+
+            assertTrue(resting.isRestored)
+            val plan = assertNotNull(harness.restTransitionPlan.value)
+            assertIs<RestTransitionReduction.DispatchNormal>(
+                harness.activeSessionEngine.applyRestTransitionAwait(RestTransitionCommand.SkipRest(plan.actionIdentity())),
+            )
+            runCurrent()
+            assertEquals(8, harness.coordinator.workoutParameters.value.reps)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
     fun `resuming rest retains its owner when the next exercise has rack defaults`() = runTest {
         val wallClockEpochMs = DWSMTestHarness.TEST_WALL_CLOCK_EPOCH_MS
         val harness = DWSMTestHarness(this, wallClockMillisProvider = { wallClockEpochMs })
@@ -129,6 +175,10 @@ class RestoredRuntimeTimerTest {
             val restoredOwner = assertNotNull(harness.activeSessionEngine.currentRestoredRuntimeOwnerForTest())
             assertEquals(restoredOwner, harness.activeSessionEngine.currentRestoredRestTimerOwnerForTest())
             assertTrue(assertNotNull(harness.activeSessionEngine.currentRestoredRestTimerJobForTest()).isActive)
+            val preview = assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
+            assertEquals(1, preview.nextExerciseIndex)
+            assertEquals(0, preview.currentSet)
+            assertEquals(routine.exercises[1].exercise.displayName, preview.nextExerciseName)
             assertEquals(listOf(upcomingRackId), harness.coordinator.activeRackItemIds.value)
 
             harness.dwsm.extendRestTime(10)

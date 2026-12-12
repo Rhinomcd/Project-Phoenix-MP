@@ -42,7 +42,7 @@ class TvosPhoneSourceSetIsolationTest {
         for (relative in listOf(
             "values/strings.xml",
             "files/exercises.json",
-            "drawable/phoenix_logo.png",
+            "drawable/rhino_logo.png",
         )) {
             assertNotNull(resources.resolve(relative).takeIf(File::isFile), "$relative must remain in commonMain resources")
         }

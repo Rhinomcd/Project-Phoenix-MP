@@ -54,6 +54,7 @@ import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.WarmupSet
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutMetric
 import com.devil.phoenixproject.domain.model.WorkoutParameters
@@ -231,6 +232,164 @@ class UxWorkoutHudTest {
         assertEquals("80 mm/s on one cable and 0 on the other is a lift", primaryColor, subLabel.color)
     }
 
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun warmupShowsTheWorkingTargetUnderTheWarmupCount() {
+        show(402, 874, Scenario.WARMUP, 1f)
+        rule.onNode(hasText("1 / 3")).assertExists()
+        rule.onNode(hasText("Then 12 working reps")).assertExists()
+        save("hud-warmup-working-target")
+
+        rule.runOnIdle {
+            stateOverride.value = uiState(Scenario.WARMUP).let {
+                it.copy(workoutParameters = it.workoutParameters.copy(isAMRAP = true))
+            }
+        }
+        rule.onNode(hasText("Then AMRAP")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun aVariableWarmupSetShowsTheWorkingTargetNotItsOwnReps() {
+        fun warmupSet(setReps: List<Int?>): WorkoutUiState {
+            val base = uiState(Scenario.WARMUP)
+            val routine = base.loadedRoutine!!.let { routine ->
+                routine.copy(
+                    exercises = routine.exercises.map {
+                        it.copy(
+                            exercise = it.exercise.copy(isBodyweightOverride = false),
+                            setReps = setReps,
+                            warmupSets = listOf(WarmupSet(reps = 5, percentOfWorking = 50)),
+                        )
+                    },
+                )
+            }
+            // The engine runs a warm-up set by writing its reps into the command.
+            return base.copy(
+                loadedRoutine = routine,
+                currentSetIndex = 0,
+                currentWarmupSetIndex = 0,
+                workoutParameters = base.workoutParameters.copy(reps = 5, isAMRAP = false),
+            )
+        }
+        stateOverride.value = warmupSet(listOf(12, 12))
+        show(402, 874, Scenario.WARMUP, 1f)
+        rule.onNode(hasText("Then 12 working reps")).assertExists()
+        rule.onNode(hasText("Then 5 working reps")).assertDoesNotExist()
+        save("hud-warmup-set-working-target")
+
+        rule.runOnIdle { stateOverride.value = warmupSet(listOf(null)) }
+        rule.onNode(hasText("Then AMRAP")).assertExists()
+        rule.onNode(hasText("Then 5 working reps")).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun aTimedCableWarmupShowsTheDurationNotReps() {
+        val base = uiState(Scenario.WARMUP)
+        stateOverride.value = base.copy(
+            loadedRoutine = base.loadedRoutine!!.let { routine ->
+                routine.copy(
+                    exercises = routine.exercises.map {
+                        it.copy(exercise = it.exercise.copy(isBodyweightOverride = false), duration = 45)
+                    },
+                )
+            },
+            workoutParameters = base.workoutParameters.copy(reps = 10),
+            timedExerciseRemainingSeconds = 45,
+        )
+        show(402, 874, Scenario.WARMUP, 1f)
+        rule.onNode(hasText("Then a 45s working set")).assertExists()
+        rule.onNode(hasText("Then 10 working reps")).assertDoesNotExist()
+        save("hud-timed-warmup-working-target")
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun restoredRestPreviewsThePlanAndLiveRestAllowsEdits() {
+        fun resting(reps: Int, edited: Boolean, restored: Boolean = false): WorkoutUiState {
+            val base = uiState(Scenario.OLD_SCHOOL)
+            val routine = base.loadedRoutine!!.let { routine ->
+                routine.copy(
+                    exercises = routine.exercises.map {
+                        it.copy(exercise = it.exercise.copy(isBodyweightOverride = false), setReps = listOf(12, 8, 8))
+                    },
+                )
+            }
+            return base.copy(
+                workoutState = WorkoutState.Resting(
+                    restSecondsRemaining = 73,
+                    nextExerciseName = EXERCISE_NAME,
+                    isLastExercise = false,
+                    currentSet = 1,
+                    totalSets = 3,
+                    nextExerciseIndex = 0,
+                    isRestored = restored,
+                ),
+                loadedRoutine = routine,
+                currentSetIndex = 0,
+                workoutParameters = base.workoutParameters.copy(reps = reps),
+                nextSetUsesEditedParameters = edited,
+            )
+        }
+        // A rest restored after the app was killed holds the finished 12-rep set's command.
+        stateOverride.value = resting(reps = 12, edited = false, restored = true)
+        show(402, 874, Scenario.OLD_SCHOOL, 1f)
+        rule.onNode(hasText("Next: 8 × 2")).assertExists()
+        rule.onNode(hasText("Next: 12, 8")).assertDoesNotExist()
+        rule.onNode(hasText("Target Reps")).assertDoesNotExist()
+        save("rest-up-next-restored")
+
+        rule.runOnIdle { stateOverride.value = resting(reps = 8, edited = false) }
+        rule.onNode(hasText("Target Reps")).assertExists()
+        rule.onNode(hasText("8")).assertExists()
+
+        rule.runOnIdle { stateOverride.value = resting(reps = 10, edited = true) }
+        rule.onNode(hasText("Next: 10, 8")).assertExists()
+        rule.onNode(hasText("10")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-port")
+    fun restUpNextShowsTheNextExerciseAsRepsTimesSetsLeft() {
+        fun resting(setReps: List<Int>, nextSet: Int, nextSetReps: Int): WorkoutUiState {
+            val base = uiState(Scenario.ECHO)
+            val rope = RoutineExercise(
+                id = "rope",
+                exercise = Exercise(name = "Triceps Overhead Extension with Rope", muscleGroup = "Arms", isBodyweightOverride = false),
+                orderIndex = 1,
+                setReps = setReps,
+                weightPerCableKg = LOAD_KG,
+                programMode = ProgramMode.Echo,
+            )
+            val routine = base.loadedRoutine!!.let { it.copy(exercises = it.exercises + rope) }
+            return base.copy(
+                workoutState = WorkoutState.Resting(
+                    restSecondsRemaining = 73,
+                    nextExerciseName = rope.exercise.name,
+                    isLastExercise = false,
+                    currentSet = nextSet,
+                    totalSets = setReps.size,
+                    nextExerciseIndex = 1,
+                ),
+                loadedRoutine = routine,
+                workoutParameters = base.workoutParameters.copy(reps = nextSetReps),
+            )
+        }
+        stateOverride.value = resting(listOf(8, 8), nextSet = 0, nextSetReps = 8)
+        show(402, 874, Scenario.ECHO, 1f)
+        rule.onNode(hasText("Next: 8 × 2")).assertExists()
+        rule.onNode(hasText("Set 1 of 2")).assertDoesNotExist()
+        save("rest-up-next-8x2")
+
+        rule.runOnIdle { stateOverride.value = resting(listOf(10, 8, 8), nextSet = 0, nextSetReps = 10) }
+        rule.onNode(hasText("Next: 10, 8 × 2")).assertExists()
+
+        rule.runOnIdle { stateOverride.value = resting(listOf(10, 8, 8), nextSet = 1, nextSetReps = 8) }
+        rule.onNode(hasText("Next: 8 × 2")).assertExists()
+    }
+
+    private val stateOverride = mutableStateOf<WorkoutUiState?>(null)
     private val scenario = mutableStateOf(Scenario.OLD_SCHOOL)
     private val fontScale = mutableFloatStateOf(1f)
     private val reservedTop = mutableStateOf(0.dp)
@@ -261,7 +420,7 @@ class UxWorkoutHudTest {
                     Column(Modifier.fillMaxSize().padding(horizontal = inset.value)) {
                         Spacer(Modifier.height(reservedTop.value))
                         WorkoutTab(
-                            state = uiState(scenario.value),
+                            state = stateOverride.value ?: uiState(scenario.value),
                             actions = actions,
                             exerciseRepository = FakeExerciseRepository(),
                             modifier = Modifier.fillMaxWidth().weight(1f),

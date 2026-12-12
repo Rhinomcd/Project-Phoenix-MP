@@ -1113,6 +1113,7 @@ class MainViewModel(
 
     // Phase 35C: Variable warm-up set state
     val currentWarmupSetIndex: StateFlow<Int> get() = workoutSessionManager.coordinator.currentWarmupSetIndex
+    val nextSetUsesEditedParameters: StateFlow<Boolean> get() = workoutSessionManager.coordinator.nextSetUsesEditedParameters
     val weightAdjustmentRecommendation get() = workoutSessionManager.coordinator.weightAdjustmentRecommendation
     fun startNextSet() = workoutSessionManager.startNextSet()
     fun logRpeForCurrentSet(rpe: Int) = workoutSessionManager.logRpeForCurrentSet(rpe)

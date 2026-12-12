@@ -44,8 +44,8 @@ import projectphoenix.shared.generated.resources.Res
  * [AnimatedVisibility] reveal blocks) as a sibling of one weighted, vertically
  * scrollable celebration/stats body. The celebration content may wrap and scroll;
  * it can never shrink, overlap, or clip the exit. Normal app chrome is suppressed
- * on this route and the iOS BackHandler is a no-op, so the in-screen footer is the
- * only guaranteed exit.
+ * on this route and iOS has no back button, so the in-screen footer is the only
+ * guaranteed visible exit.
  */
 @Composable
 fun RoutineCompleteScreen(

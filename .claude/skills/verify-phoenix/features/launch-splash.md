@@ -1,10 +1,10 @@
 # Launch and splash
 
-A cold start shows the splash (the phoenix mark over "PROJECT PHOENIX") for about two seconds, then Home with its four workout entries.
+A cold start shows the splash (the app's rhino mark over "PROJECT PHOENIX") for about two seconds, then Home with its four workout entries.
 
 ## Sub-features
 
-- `splash-mark` shows the logo over the dark background with ember particles.
+- `splash-mark` shows the app icon art, rounded, over the dark background.
 - `splash-home` hands off to Home without a blank frame.
 
 ## How to get to it (user POV)

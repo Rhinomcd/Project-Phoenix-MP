@@ -16,7 +16,7 @@ fail() { echo "FAIL $*"; exit 1; }
 
 # Checkouts and edits bump file mtimes, so an APK older than any build input was built from other code.
 apk_time=$(stat -c %Y "$apk")
-newest=$(cd "$root" && { git ls-files -z -- "${inputs[@]}"; git ls-files -z --others --exclude-standard -- "${inputs[@]}"; } \
+newest=$(cd "$root" && { git ls-files -z -- "${inputs[@]}"; git ls-files -z --others --exclude-standard -- "${inputs[@]}"; if [ -f local.properties ]; then printf "local.properties\0"; fi; } \
   | xargs -0 stat -c '%Y %n' 2>/dev/null | sort -n | tail -1)
 [ "$apk_time" -ge "${newest%% *}" ] || fail "APK ($(date -d "@$apk_time" '+%F %T')) is older than ${newest#* } ($(date -d "@${newest%% *}" '+%F %T')); rebuild"
 echo "OK apk $(date -d "@$apk_time" '+%F %T') is newer than every build input at $(git -C "$root" rev-parse --short HEAD)"

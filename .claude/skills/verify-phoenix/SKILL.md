@@ -22,7 +22,7 @@ Device harness:
    - `Timeout waiting to lock journal cache (~/.gradle/caches/journal-1)` means another project's Gradle daemon holds the shared cache. Don't stop it. Build with a private home that reads dependencies from the shared cache: `export GRADLE_USER_HOME=$HOME/.cache/phoenix-gradle GRADLE_RO_DEP_CACHE=$HOME/.gradle/caches`, after hard-linking the wrapper once: `mkdir -p $HOME/.cache/phoenix-gradle/wrapper/dists && cp -al $HOME/.gradle/wrapper/dists/gradle-9.8.2-bin $HOME/.cache/phoenix-gradle/wrapper/dists/` (match the version in `gradle/wrapper/gradle-wrapper.properties`). The first build in that home compiles cold.
 2. Open the emulator for this thread: `device_list`, then `device_open` with its `hostId` and `deviceId`. Keep the returned `agent-device` path; call it `$AD` below. It is bound to that device and session, so it takes no device flags. Never drive the device with `adb`/`simctl` UI commands.
 3. Install and launch: `$AD install com.devil.phoenixproject.debug androidApp/build/outputs/apk/debug/androidApp-debug.apk`, then `$AD open com.devil.phoenixproject.debug --relaunch`.
-4. Ready: `$AD snapshot -i` lists the bottom tabs `Analytics`, `Insights`, `Home`, `Profile`, `Settings`. A fresh install first shows the splash (about 2 s), then Home.
+4. Ready: `$AD snapshot -i` lists the bottom tabs `Analytics`, `Insights`, `Home`, `Profile`, `Settings`. An app with no accepted EULA (fresh install or cleared data) opens on the EULA instead; accept it once ([launch-splash](features/launch-splash.md#first-run-eula)), then the splash (about 2 s) hands off to Home. Installing over the existing app keeps the acceptance.
 
 Shell harness: no launch. Each test class builds its own `RoutineCompleteRuntimeFixture` (`shared/src/androidHostTest/.../presentation/screen/RoutineCompleteRuntimeHarness.kt`), which wires a real `MainViewModel` to the fakes in `commonTest/testutil`. `RoutineCompleteFullShellNavigationTest` shows how to render the production `NavGraph` with Koin and drive routes.
 
@@ -34,7 +34,12 @@ Run before driving and whenever something looks off:
 .claude/skills/verify-phoenix/doctor.sh "$AD"
 ```
 
-It checks the APK exists and is newer than the last commit, the package is installed with the same version, and the app process is up. It prints `OK` lines or the first failure. It changes nothing.
+It prints four `OK` lines or the first `FAIL` (exit 1), and changes nothing:
+
+1. The debug APK is newer than every tracked or untracked build input (`shared`, `androidApp`, `third_party`, `gradle`, `*.gradle.kts`). A checkout or edit bumps those mtimes, so an APK from another branch fails.
+2. The installed `com.devil.phoenixproject.debug` is that exact APK: the sha256 of its `base.apk` on the device (read with `adb shell`, serial from `$AD devices --json`) matches the local file. `versionName` is the same for every debug build, so it proves nothing.
+3. The foreground package (`$AD appstate`) is exactly `com.devil.phoenixproject.debug`. Another app with a `Settings` or `Home` label fails.
+4. The first-run EULA is not showing.
 
 ## Drive
 

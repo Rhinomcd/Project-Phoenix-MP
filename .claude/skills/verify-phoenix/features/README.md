@@ -4,7 +4,8 @@ The maintained source for verifying what a Phoenix user sees. Read this index, t
 
 ## Baseline preconditions
 
-- Device harness: a debug APK built from the commit under test, installed on an emulator opened with `device_open`; `doctor.sh "$AD"` prints three `OK` lines.
+- Device harness: a debug APK built from the commit under test, installed on an emulator opened with `device_open`; `doctor.sh "$AD"` prints four `OK` lines.
+- The EULA is accepted. A fresh install or cleared app data opens on it; accept it once ([launch-splash](./launch-splash.md#first-run-eula)).
 - The emulator has no trainer. The top bar shows `Click to Connect`, and anything that needs a connected trainer (starting a cable set) belongs to the shell harness.
 - Shell harness: `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '<class>'` from the repo root.
 

@@ -36,7 +36,7 @@ Run before driving and whenever something looks off:
 
 It prints four `OK` lines or the first `FAIL` (exit 1), and changes nothing:
 
-1. The debug APK is newer than every tracked or untracked build input (`shared`, `androidApp`, `third_party`, `gradle`, `*.gradle.kts`). A checkout or edit bumps those mtimes, so an APK from another branch fails.
+1. The debug APK is newer than every tracked or untracked build input (`shared`, `androidApp`, `third_party`, `gradle`, `*.gradle.kts`, `local.properties`). A checkout or edit bumps those mtimes, so an APK from another branch fails.
 2. The installed `com.devil.phoenixproject.debug` is that exact APK: the sha256 of its `base.apk` on the device (read with `adb shell`, serial from `$AD devices --json`) matches the local file. `versionName` is the same for every debug build, so it proves nothing.
 3. The foreground package (`$AD appstate`) is exactly `com.devil.phoenixproject.debug`. Another app with a `Settings` or `Home` label fails.
 4. The first-run EULA is not showing.

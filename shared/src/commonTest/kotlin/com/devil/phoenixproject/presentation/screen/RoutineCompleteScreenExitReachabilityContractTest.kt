@@ -9,8 +9,8 @@ import kotlin.test.assertTrue
  * Issue #1164: Routine Complete was a terminal dead end — the only exit (Done)
  * was measured last inside the same non-scrollable celebration layout (and the
  * same AnimatedVisibility reveal) as the trophy/title/stats content, while the
- * app hides all normal navigation chrome on this route and the iOS BackHandler
- * is a no-op. On content-starved roots the trailing button could be squeezed to
+ * app hides all normal navigation chrome on this route and iOS has no back
+ * button. On content-starved roots the trailing button could be squeezed to
  * zero/hidden height, leaving no way out except force-exiting the app.
  *
  * Fix contract (RCA + architecture review binding constraints):

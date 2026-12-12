@@ -30,8 +30,8 @@ import platform.Foundation.NSProcessInfo
 /**
  * Issue #1164 iOS exit-capture seam (runtime harness, launch-argument gated).
  *
- * iOS has no Android Back and the in-screen Done footer is the only guaranteed exit
- * (BackHandler is a no-op on iOS), so the merge gate requires a capture of the REAL
+ * iOS has no Android Back button and the in-screen Done footer is the only visible exit,
+ * so the merge gate requires a capture of the REAL
  * production completion screen exiting on an iOS runtime without the app terminating.
  *
  * Launch the app with `-PhoenixVerify1164RoutineComplete` to render the PRODUCTION
@@ -42,7 +42,7 @@ import platform.Foundation.NSProcessInfo
  * runs the production exit action (routineExitDestination() -> exitRoutineFlow() ->
  * safePopOrNavigate(dest)) and lands on the origin route.
  *
- * Nothing here changes the database, BLE, portal, session-manager or the iOS BackHandler;
+ * Nothing here changes the database, BLE, portal, session-manager or BackHandler;
  * it only seeds coordinator state the production screens consume and renders production
  * content. Every state change is logged as `VERIFY1164|...` so a capture can prove the
  * exit cleanup and that the process is still alive.

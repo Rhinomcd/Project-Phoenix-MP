@@ -306,8 +306,8 @@ class UxWorkoutHudTest {
 
     @Test
     @Config(qualifiers = "w402dp-h874dp-port")
-    fun aRestoredRestShowsThePlannedNextSetsUntilTheUserEditsOne() {
-        fun resting(reps: Int, edited: Boolean): WorkoutUiState {
+    fun restoredRestPreviewsThePlanAndLiveRestAllowsEdits() {
+        fun resting(reps: Int, edited: Boolean, restored: Boolean = false): WorkoutUiState {
             val base = uiState(Scenario.OLD_SCHOOL)
             val routine = base.loadedRoutine!!.let { routine ->
                 routine.copy(
@@ -324,6 +324,7 @@ class UxWorkoutHudTest {
                     currentSet = 1,
                     totalSets = 3,
                     nextExerciseIndex = 0,
+                    isRestored = restored,
                 ),
                 loadedRoutine = routine,
                 currentSetIndex = 0,
@@ -332,13 +333,16 @@ class UxWorkoutHudTest {
             )
         }
         // A rest restored after the app was killed holds the finished 12-rep set's command.
-        stateOverride.value = resting(reps = 12, edited = false)
+        stateOverride.value = resting(reps = 12, edited = false, restored = true)
         show(402, 874, Scenario.OLD_SCHOOL, 1f)
         rule.onNode(hasText("Next: 8 × 2")).assertExists()
         rule.onNode(hasText("Next: 12, 8")).assertDoesNotExist()
-        rule.onNode(hasText("8")).assertExists()
-        rule.onNode(hasText("12")).assertDoesNotExist()
+        rule.onNode(hasText("Target Reps")).assertDoesNotExist()
         save("rest-up-next-restored")
+
+        rule.runOnIdle { stateOverride.value = resting(reps = 8, edited = false) }
+        rule.onNode(hasText("Target Reps")).assertExists()
+        rule.onNode(hasText("8")).assertExists()
 
         rule.runOnIdle { stateOverride.value = resting(reps = 10, edited = true) }
         rule.onNode(hasText("Next: 10, 8")).assertExists()

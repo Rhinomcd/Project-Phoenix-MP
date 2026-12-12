@@ -33,6 +33,31 @@ class WarmupProgressionTest {
     /** First activation (0x04) packet captured by the fake BLE repo. */
     private fun DWSMTestHarness.firstActivationPacket(): ByteArray = fakeBleRepo.commandsReceived.first { it.firstOrNull() == 0x04.toByte() }
 
+    @Test
+    fun `custom warmup restores AMRAP for the working set`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val base = warmupRoutine()
+            val routine = base.copy(exercises = base.exercises.map { it.copy(setReps = listOf(null)) })
+            routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.dwsm.loadRoutine(routine)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+            assertEquals(false, harness.coordinator.workoutParameters.value.isAMRAP)
+            harness.activeSessionEngine.handleSetCompletion(
+                harness.activeSessionEngine.currentExecutionLeaseForTest(),
+                com.devil.phoenixproject.domain.model.SetEndReason.TARGET_REPS_REACHED,
+            )
+            advanceUntilIdle()
+            assertEquals(-1, harness.coordinator.currentWarmupSetIndex.value)
+            assertTrue(harness.coordinator.workoutParameters.value.isAMRAP)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
     private fun warmupRoutine(): Routine {
         val exercise = RoutineExercise(
             id = "warmup-progression-ex",

@@ -1686,16 +1686,17 @@ class ActiveSessionEngine(
             ),
         )
         restoredTeardownRetryOwner = guardOwner
+        val routine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
+        val next = flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
+        val upcoming = next?.let { routine.exercises.getOrNull(it.first) }
         coordinator._workoutState.value = WorkoutState.Resting(
             restSecondsRemaining = remainingSeconds,
-            nextExerciseName = (
-                preparation.postRestoreRoutine?.exercises?.getOrNull(document.sourceExerciseIndex)
-                    ?: preparation.sourceExercise
-                ).exercise.displayName,
-            isLastExercise = false,
-            currentSet = document.sourceSetIndex + 1,
-            totalSets = preparation.sourceExercise.setReps.size,
-            nextExerciseIndex = document.sourceExerciseIndex,
+            nextExerciseName = upcoming?.exercise?.displayName.orEmpty(),
+            isLastExercise = next == null,
+            currentSet = next?.second ?: 0,
+            totalSets = upcoming?.sets ?: 0,
+            nextExerciseIndex = next?.first,
+            isRestored = true,
         )
         beforeRestoredRoutineFlowPublicationForTest?.invoke()
         coordinator._routineFlowState.value = RoutineFlowState.SetReady(
@@ -12079,6 +12080,7 @@ class ActiveSessionEngine(
                         p.copy(
                             weightPerCableKg = workingWeight,
                             reps = currentExercise.setReps.firstOrNull() ?: 10,
+                            isAMRAP = currentExercise.isAmrapSet(0),
                             warmupReps = Constants.DEFAULT_WARMUP_REPS,
                         )
                     }

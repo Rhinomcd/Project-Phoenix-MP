@@ -123,19 +123,13 @@ class RestoredRuntimeTimerTest {
                 ),
             )
 
-            harness.dwsm.updateWorkoutParameters(params.copy(reps = 10))
-            assertTrue(harness.coordinator.nextSetUsesEditedParameters.value)
-            assertEquals(
-                "10, 8",
-                RemainingSetTargets.format(
-                    RemainingSetTargets.forRest(
-                        routine.exercises.first(),
-                        fromSetIndex = resting.currentSet,
-                        params = harness.coordinator.workoutParameters.value,
-                        paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
-                    ),
-                ),
+            assertTrue(resting.isRestored)
+            val plan = assertNotNull(harness.restTransitionPlan.value)
+            assertIs<RestTransitionReduction.DispatchNormal>(
+                harness.activeSessionEngine.applyRestTransitionAwait(RestTransitionCommand.SkipRest(plan.actionIdentity())),
             )
+            runCurrent()
+            assertEquals(8, harness.coordinator.workoutParameters.value.reps)
         } finally {
             harness.cleanup()
         }
@@ -181,6 +175,10 @@ class RestoredRuntimeTimerTest {
             val restoredOwner = assertNotNull(harness.activeSessionEngine.currentRestoredRuntimeOwnerForTest())
             assertEquals(restoredOwner, harness.activeSessionEngine.currentRestoredRestTimerOwnerForTest())
             assertTrue(assertNotNull(harness.activeSessionEngine.currentRestoredRestTimerJobForTest()).isActive)
+            val preview = assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
+            assertEquals(1, preview.nextExerciseIndex)
+            assertEquals(0, preview.currentSet)
+            assertEquals(routine.exercises[1].exercise.displayName, preview.nextExerciseName)
             assertEquals(listOf(upcomingRackId), harness.coordinator.activeRackItemIds.value)
 
             harness.dwsm.extendRestTime(10)

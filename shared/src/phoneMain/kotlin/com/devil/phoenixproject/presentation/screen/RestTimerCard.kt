@@ -181,6 +181,7 @@ fun RestTimerCard(
     onUpdateEccentricLoad: ((Int) -> Unit)? = null,
     // Issue #222: Flag to indicate next exercise is bodyweight (no config card needed)
     isNextExerciseBodyweight: Boolean = false,
+    isRestored: Boolean = false,
     // Issue #266/#410: Configurable weight step from user preferences
     weightStepKg: Float = 0.25f,
     // KD-9: per-cable ceiling of the CONNECTED trainer, supplied by the caller.
@@ -480,8 +481,8 @@ fun RestTimerCard(
                 )
             }
 
-            // The next set is not configurable while a drop set is offered or retried.
-            val showNextSetSetup = !isLastExercise && !isNextExerciseBodyweight && dropSetOffer == null
+            // Editing a restored command revokes recovery. Set Ready handles edits after Skip Rest.
+            val showNextSetSetup = !isRestored && !isLastExercise && !isNextExerciseBodyweight && dropSetOffer == null
 
             // UP NEXT section with exercise info
             Column(
@@ -538,7 +539,7 @@ fun RestTimerCard(
                 }
 
                 // Swap the upcoming exercise (alternates / related), before its set starts.
-                if (!isLastExercise && dropSetOffer == null && swapControl != null) {
+                if (!isRestored && !isLastExercise && dropSetOffer == null && swapControl != null) {
                     swapControl()
                 }
             }

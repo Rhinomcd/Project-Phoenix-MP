@@ -824,6 +824,7 @@ fun WorkoutTab(
                             onUpdateParameters(nextParameters.copy(eccentricLoad = newLoad))
                         },
                         isNextExerciseBodyweight = isNextBodyweight,
+                        isRestored = workoutState.isRestored,
                         swapControl = if (
                             nextExercise != null && swapIndex != null && swapIndex !in completedExercises &&
                             actions.canSwapExercise(swapIndex)

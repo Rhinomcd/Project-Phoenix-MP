@@ -113,11 +113,13 @@ class RestoredRuntimeTimerTest {
             assertFalse(harness.coordinator.nextSetUsesEditedParameters.value)
             assertEquals(
                 "8 × 2",
-                RemainingSetTargets.upNext(
-                    routine.exercises.first(),
-                    fromSetIndex = resting.currentSet,
-                    params = params,
-                    paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                RemainingSetTargets.format(
+                    RemainingSetTargets.forRest(
+                        routine.exercises.first(),
+                        fromSetIndex = resting.currentSet,
+                        params = params,
+                        paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                    ),
                 ),
             )
 
@@ -125,11 +127,13 @@ class RestoredRuntimeTimerTest {
             assertTrue(harness.coordinator.nextSetUsesEditedParameters.value)
             assertEquals(
                 "10, 8",
-                RemainingSetTargets.upNext(
-                    routine.exercises.first(),
-                    fromSetIndex = resting.currentSet,
-                    params = harness.coordinator.workoutParameters.value,
-                    paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                RemainingSetTargets.format(
+                    RemainingSetTargets.forRest(
+                        routine.exercises.first(),
+                        fromSetIndex = resting.currentSet,
+                        params = harness.coordinator.workoutParameters.value,
+                        paramsEdited = harness.coordinator.nextSetUsesEditedParameters.value,
+                    ),
                 ),
             )
         } finally {

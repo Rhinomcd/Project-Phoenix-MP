@@ -82,6 +82,7 @@ import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.generateUUID
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
 import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
+import com.devil.phoenixproject.domain.usecase.SetTarget
 import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.ClearExerciseLabelDialog
 import com.devil.phoenixproject.presentation.components.ExerciseNavigator
@@ -732,23 +733,28 @@ fun WorkoutTab(
                     val isNextBodyweight = nextExercise?.exercise?.isBodyweight == true
                     val showNextProgression = !isNextBodyweight && workoutParameters.programMode != ProgramMode.Echo
 
+                    val targets = nextExercise?.let {
+                        RemainingSetTargets.forRest(it, workoutState.currentSet, workoutParameters, state.nextSetUsesEditedParameters)
+                    }.orEmpty()
+                    val nextTarget = targets.firstOrNull()
+                    // After recovery the command can still describe the completed set. An edit to
+                    // weight or progression must not copy that set's reps into the next one.
+                    val nextParameters = when (nextTarget) {
+                        is SetTarget.Reps -> workoutParameters.copy(reps = nextTarget.reps, isAMRAP = false)
+                        SetTarget.Amrap -> workoutParameters.copy(isAMRAP = true)
+                        else -> workoutParameters
+                    }
+
                     RestTimerCard(
                         restSecondsRemaining = workoutState.restSecondsRemaining,
                         nextExerciseName = workoutState.nextExerciseName,
                         isLastExercise = workoutState.isLastExercise,
                         currentSet = workoutState.currentSet,
                         totalSets = workoutState.totalSets,
-                        nextSetTargets = nextExercise?.let { exercise ->
-                            RemainingSetTargets.upNext(
-                                exercise,
-                                fromSetIndex = workoutState.currentSet,
-                                params = workoutParameters,
-                                paramsEdited = state.nextSetUsesEditedParameters,
-                            ).takeIf { it.isNotEmpty() }
-                        },
+                        nextSetTargets = RemainingSetTargets.format(targets).ifEmpty { null },
                         nextExerciseWeight = workoutParameters.weightPerCableKg,
-                        nextExerciseReps = workoutParameters.reps,
-                        isNextSetAmrap = workoutParameters.isAMRAP,
+                        nextExerciseReps = nextParameters.reps.takeUnless { nextTarget is SetTarget.Seconds },
+                        isNextSetAmrap = nextTarget == SetTarget.Amrap || (nextTarget == null && nextParameters.isAMRAP),
                         nextExerciseProgressionKg = if (showNextProgression) workoutParameters.progressionRegressionKg else null,
                         nextExerciseMode = workoutParameters.programMode.displayName,
                         rackItems = rackItems,
@@ -793,13 +799,13 @@ fun WorkoutTab(
                         onResetRest = onResetRest,
                         onEndWorkout = onStopWorkout,
                         onUpdateReps = { newReps ->
-                            onUpdateParameters(workoutParameters.copy(reps = newReps))
+                            onUpdateParameters(nextParameters.copy(reps = newReps))
                         },
                         onUpdateWeight = { newWeight ->
-                            onUpdateParameters(workoutParameters.copy(weightPerCableKg = newWeight))
+                            onUpdateParameters(nextParameters.copy(weightPerCableKg = newWeight))
                         },
                         onUpdateProgressionKg = { newValueKg ->
-                            onUpdateParameters(workoutParameters.copy(progressionRegressionKg = newValueKg))
+                            onUpdateParameters(nextParameters.copy(progressionRegressionKg = newValueKg))
                         },
                         kgToDisplay = kgToDisplay,
                         displayToKg = displayToKg,
@@ -808,14 +814,14 @@ fun WorkoutTab(
                         echoLevel = workoutParameters.echoLevel,
                         eccentricLoadPercent = workoutParameters.eccentricLoad.percentage,
                         onUpdateEchoLevel = { newLevel ->
-                            onUpdateParameters(workoutParameters.copy(echoLevel = newLevel))
+                            onUpdateParameters(nextParameters.copy(echoLevel = newLevel))
                         },
                         onUpdateEccentricLoad = { newPercent ->
                             // Snap to nearest EccentricLoad enum value (0-150 range)
                             val newLoad = com.devil.phoenixproject.domain.model.EccentricLoad.entries
                                 .minByOrNull { kotlin.math.abs(it.percentage - newPercent) }
                                 ?: com.devil.phoenixproject.domain.model.EccentricLoad.LOAD_100
-                            onUpdateParameters(workoutParameters.copy(eccentricLoad = newLoad))
+                            onUpdateParameters(nextParameters.copy(eccentricLoad = newLoad))
                         },
                         isNextExerciseBodyweight = isNextBodyweight,
                         swapControl = if (

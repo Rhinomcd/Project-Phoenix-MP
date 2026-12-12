@@ -336,10 +336,13 @@ class UxWorkoutHudTest {
         show(402, 874, Scenario.OLD_SCHOOL, 1f)
         rule.onNode(hasText("Next: 8 × 2")).assertExists()
         rule.onNode(hasText("Next: 12, 8")).assertDoesNotExist()
+        rule.onNode(hasText("8")).assertExists()
+        rule.onNode(hasText("12")).assertDoesNotExist()
         save("rest-up-next-restored")
 
         rule.runOnIdle { stateOverride.value = resting(reps = 10, edited = true) }
         rule.onNode(hasText("Next: 10, 8")).assertExists()
+        rule.onNode(hasText("10")).assertExists()
     }
 
     @Test

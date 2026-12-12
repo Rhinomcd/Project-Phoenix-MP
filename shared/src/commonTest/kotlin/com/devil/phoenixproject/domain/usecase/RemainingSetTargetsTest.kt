@@ -82,14 +82,14 @@ class RemainingSetTargetsTest {
     @Test
     fun aRestoredRestShowsThePlanNotTheFinishedSetsCommand() {
         val exercise = exercise(listOf(12, 8, 8))
-        assertEquals("8 × 2", RemainingSetTargets.upNext(exercise, fromSetIndex = 1, params = params(12), paramsEdited = false))
+        assertEquals("8 × 2", RemainingSetTargets.format(RemainingSetTargets.forRest(exercise, fromSetIndex = 1, params = params(12), paramsEdited = false)))
     }
 
     @Test
     fun aRestEditShowsInTheNextSet() {
         val exercise = exercise(listOf(12, 8, 8))
-        assertEquals("10, 8", RemainingSetTargets.upNext(exercise, fromSetIndex = 1, params = params(10), paramsEdited = true))
-        assertEquals("8 × 2", RemainingSetTargets.upNext(exercise, fromSetIndex = 1, params = params(8), paramsEdited = true))
+        assertEquals("10, 8", RemainingSetTargets.format(RemainingSetTargets.forRest(exercise, fromSetIndex = 1, params = params(10), paramsEdited = true)))
+        assertEquals("8 × 2", RemainingSetTargets.format(RemainingSetTargets.forRest(exercise, fromSetIndex = 1, params = params(8), paramsEdited = true)))
     }
 
     @Test

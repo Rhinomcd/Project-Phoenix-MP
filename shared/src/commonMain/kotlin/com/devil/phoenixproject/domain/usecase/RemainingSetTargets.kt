@@ -33,12 +33,12 @@ object RemainingSetTargets {
     }
 
     /**
-     * The rest screen's "Next:" text for [exercise] from set [fromSetIndex]. [params] count as an edit
+     * The rest screen's targets for [exercise] from set [fromSetIndex]. [params] count as an edit
      * only when [paramsEdited]: a rest restored after the app was killed still holds the finished
      * set's command there, and the next set runs the plan unless the user changes it.
      */
-    fun upNext(exercise: RoutineExercise, fromSetIndex: Int, params: WorkoutParameters, paramsEdited: Boolean): String =
-        format(of(exercise, fromSetIndex, nextSetReps = params.reps.takeIf { paramsEdited && !params.isAMRAP && it > 0 }))
+    fun forRest(exercise: RoutineExercise, fromSetIndex: Int, params: WorkoutParameters, paramsEdited: Boolean): List<SetTarget> =
+        of(exercise, fromSetIndex, nextSetReps = params.reps.takeIf { paramsEdited && !params.isAMRAP && it > 0 })
 
     /**
      * What working set [setIndex] runs once its warm-up ends. [params] carries the set's command,

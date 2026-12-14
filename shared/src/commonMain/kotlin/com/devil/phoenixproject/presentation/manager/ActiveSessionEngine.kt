@@ -13301,10 +13301,10 @@ class ActiveSessionEngine(
             .map { ExerciseSubstitutionSnapshot(it.id, it.exercise.id, it.exercise.name) }
 
     /**
-     * A swap can be accepted only while no restored (cold-recovered) runtime owns the rest:
+     * Only edit the loaded routine while no restored runtime owns the rest:
      * its owner would be revoked by the configuration change and stall the rest.
      */
-    internal fun canSwapExerciseNow(): Boolean =
+    internal fun canEditRoutineNow(): Boolean =
         restoredRuntimeOwner == null && restoredRestTimerOwnerRef.value == null
 
     /**

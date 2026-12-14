@@ -1221,6 +1221,8 @@ class MainViewModel(
         adjustedEchoLevel,
         adjustedEccentricLoad,
     )
+    fun canAddSetFromReady(): Boolean = workoutSessionManager.canAddSetFromReady()
+    fun addSetFromReady() = workoutSessionManager.addSetFromReady()
     fun updateSetReadyWeight(weight: Float) = workoutSessionManager.updateSetReadyWeight(weight)
     fun updateSetReadyReps(reps: Int) = workoutSessionManager.updateSetReadyReps(reps)
     fun updateSetReadyProgressionKg(valueKg: Float) = workoutSessionManager.updateSetReadyProgressionKg(valueKg)

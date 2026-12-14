@@ -172,8 +172,10 @@ class RoutineFlowManager(
          */
         fun rebindTerminalSuccessor(newExerciseIndex: Int): Boolean
 
-        /** Exercise alternates: false while a restored (cold-recovered) runtime owns the rest. */
-        fun canSwapExerciseNow(): Boolean = true
+        fun occurrenceLoadMultiplier(routineExerciseId: String): Float
+
+        /** A configuration edit would cancel a restored rest. */
+        fun canEditRoutineNow(): Boolean = true
 
         /** Exercise alternates: persist the loaded routine's swaps into the rest runtime document. */
         fun persistExerciseSubstitutions() {}
@@ -810,7 +812,7 @@ class RoutineFlowManager(
             // Single Exercise and Just Lift run no routine; their saved defaults belong to one exercise.
             return false
         }
-        if (!lifecycleDelegate.canSwapExerciseNow()) {
+        if (!lifecycleDelegate.canEditRoutineNow()) {
             Logger.d { "SWAP: refused - a restored rest owns the workout" }
             return false
         }
@@ -1532,6 +1534,62 @@ class RoutineFlowManager(
             Logger.d(tag = "RoutineFlowManager") { "Issue #356: SetReadyWithAdjustments init warm-up for ${exercise.exercise.name}: ${exercise.warmupSets.size} sets" }
         }
         clearWeightRecommendationIfNotTarget(exercise.exercise.id, setIndex)
+    }
+
+    fun canAddSetFromReady(): Boolean {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return false
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(ready.exerciseIndex) ?: return false
+        return ready.setIndex in exercise.setReps.indices &&
+            coordinator._workoutState.value is WorkoutState.Idle &&
+            !isSingleExerciseMode(coordinator) && !coordinator._workoutParameters.value.isJustLift &&
+            !coordinator.proceedFromSummaryInProgress.value && lifecycleDelegate.canEditRoutineNow()
+    }
+
+    fun addSetFromReady() {
+        val routine = coordinator._loadedRoutine.value ?: return
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return
+        val index = ready.exerciseIndex
+        val exercise = routine.exercises.getOrNull(index) ?: return
+        lifecycleDelegate.mutateConfigurationInputsIf(
+            candidateStillCurrent = {
+                coordinator._loadedRoutine.value === routine && coordinator._routineFlowState.value == ready &&
+                    canAddSetFromReady()
+            },
+        ) {
+            val extended = exercise.withExtraSet(ready)
+            val finished = index in coordinator._completedExercises.value ||
+                exercise.setReps.indices.all { (index to it) in coordinator._completedRoutineSetKeys.value }
+            coordinator._loadedRoutine.value = routine.copy(
+                exercises = routine.exercises.toMutableList().also { it[index] = extended },
+            )
+            markExerciseActive(index)
+            if (finished) {
+                coordinator._completedExercises.update { it - index }
+                coordinator._currentWarmupSetIndex.value = -1
+                coordinator._currentSetIndex.value = exercise.sets
+                coordinator._routineFlowState.value = ready.copy(setIndex = exercise.sets)
+            }
+        }
+    }
+
+    private fun RoutineExercise.withExtraSet(ready: RoutineFlowState.SetReady): RoutineExercise {
+        // Optional per-set lists can be shorter than setReps. Fill the gaps before appending.
+        fun <T> List<T>.appendSet(default: T, value: T = getOrElse(ready.setIndex) { default }): List<T> =
+            if (isEmpty() && value == default) this else List(sets) { getOrElse(it) { default } } + value
+
+        // Preserve an existing last-set AMRAP at its original index as the list grows.
+        val existingReps = if (isAMRAP) setReps.dropLast(1) + listOf(null) else setReps
+        val reps = if (isAmrapSet(ready.setIndex)) null else ready.adjustedReps
+        // The weight on screen already includes the drop-set multiplier applied at execution.
+        val weight = ready.adjustedWeight / lifecycleDelegate.occurrenceLoadMultiplier(id)
+        return copy(
+            setReps = existingReps + reps,
+            isAMRAP = false,
+            setWeightsPerCableKg = setWeightsPerCableKg.appendSet(weightPerCableKg, weight),
+            setWeightsPercentOfPR = setWeightsPercentOfPR.appendSet(weightPercentOfPR),
+            setRestSeconds = setRestSeconds.appendSet(60),
+            setEchoLevels = setEchoLevels.appendSet(null, ready.echoLevel),
+        )
     }
 
     /**

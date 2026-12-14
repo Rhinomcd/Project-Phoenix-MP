@@ -393,7 +393,8 @@ class DefaultWorkoutSessionManager(
             override fun beginRoutineCompletedRuntimeCleanup() = activeSessionEngine.beginRoutineCompletedRuntimeCleanup()
             override fun beginRoutineAbandonmentRuntimeCleanup() = activeSessionEngine.beginRoutineAbandonmentRuntimeCleanup()
             override fun rebindTerminalSuccessor(newExerciseIndex: Int): Boolean = activeSessionEngine.rebindTerminalSuccessor(newExerciseIndex)
-            override fun canSwapExerciseNow(): Boolean = activeSessionEngine.canSwapExerciseNow()
+            override fun occurrenceLoadMultiplier(routineExerciseId: String): Float = activeSessionEngine.occurrenceLoadMultiplier(routineExerciseId)
+            override fun canEditRoutineNow(): Boolean = activeSessionEngine.canEditRoutineNow()
             override fun persistExerciseSubstitutions() = activeSessionEngine.persistExerciseSubstitutions()
         }
     }
@@ -1038,6 +1039,8 @@ class DefaultWorkoutSessionManager(
         adjustedEchoLevel,
         adjustedEccentricLoad,
     )
+    fun canAddSetFromReady(): Boolean = routineFlowManager.canAddSetFromReady()
+    fun addSetFromReady() = routineFlowManager.addSetFromReady()
     fun updateSetReadyWeight(weight: Float) = routineFlowManager.updateSetReadyWeight(weight)
     fun updateSetReadyReps(reps: Int) = routineFlowManager.updateSetReadyReps(reps)
     fun updateSetReadyProgressionKg(valueKg: Float) = routineFlowManager.updateSetReadyProgressionKg(valueKg)

@@ -10,6 +10,7 @@ import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.RoutineModifierType
+import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.Superset
 import com.devil.phoenixproject.domain.model.WarmupSet
 import com.devil.phoenixproject.domain.model.WorkoutPhase
@@ -17,6 +18,7 @@ import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.TestFixtures
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
+import com.devil.phoenixproject.testutil.WorkoutStateFixtures.setReadyDWSM
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -452,6 +454,79 @@ class DWSMRoutineFlowTest {
             "Legacy last-set AMRAP must apply when entering the last configured set.",
         )
         harness.cleanup()
+    }
+
+    @Test
+    fun addingToAFinishedExerciseStartsAtTheNewSetAndRecordsBothSets() = runTest {
+        val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
+        val harness = setReadyDWSM(routine)
+        val manager = harness.dwsm
+        val state = harness.coordinator
+        try {
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.setActiveSummaryCountdownSeconds(0)
+            advanceUntilIdle()
+
+            suspend fun finishPress() {
+                manager.startSetFromReady()
+                runCurrent()
+                assertIs<WorkoutState.Active>(state.workoutState.value)
+                assertFalse(manager.canAddSetFromReady())
+                state._repCount.value = RepCount(workingReps = 8, isWarmupComplete = true)
+                val engine = harness.activeSessionEngine
+                engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
+                advanceTimeBy(1_000)
+                assertIs<WorkoutState.SetSummary>(state.workoutState.value)
+                manager.proceedFromSummary()
+                advanceUntilIdle()
+                assertIs<WorkoutState.Idle>(state.workoutState.value)
+            }
+
+            finishPress()
+            assertEquals(1, state.currentExerciseIndex.value)
+            manager.setReadyPrev()
+            manager.addSetFromReady()
+            val extra = assertIs<RoutineFlowState.SetReady>(state.routineFlowState.value)
+            assertEquals(0, extra.exerciseIndex)
+            assertEquals(1, extra.setIndex)
+            assertFalse(0 in state.completedExercises.value)
+            assertEquals(setOf(0 to 0), state._completedRoutineSetKeys.value)
+
+            finishPress()
+            assertEquals(1, state.currentExerciseIndex.value)
+            assertEquals(listOf(0, 1), harness.fakeCompletedSetRepo.insertedCompletedSets.map { it.setNumber })
+            assertEquals(setOf(0 to 0, 0 to 1), state._completedRoutineSetKeys.value)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun addingSetsKeepsOtherTargetsAndFillsMissingOverridesAtTheRightIndex() = runTest {
+        val plan = WorkoutStateFixtures.createSupersetRoutine()
+        val first = plan.exercises.first().copy(
+            setReps = listOf(10, 8, 6),
+            isAMRAP = true,
+            setWeightsPerCableKg = listOf(20f),
+            setRestSeconds = listOf(90),
+        )
+        val harness = setReadyDWSM(plan.copy(exercises = listOf(first) + plan.exercises.drop(1)))
+        try {
+            val manager = harness.dwsm
+            manager.updateSetReadyReps(9)
+            manager.updateSetReadyWeight(23f)
+            repeat(2) { manager.addSetFromReady() }
+            val routine = assertNotNull(harness.coordinator.loadedRoutine.value)
+            val changed = routine.exercises.first()
+            assertEquals(listOf(10, 8, null, 9, 9), changed.setReps)
+            assertEquals(listOf(20f, 25f, 25f, 23f, 23f), changed.setWeightsPerCableKg)
+            assertEquals(listOf(90, 60, 60, 90, 90), changed.setRestSeconds)
+            assertEquals(plan.exercises.drop(1), routine.exercises.drop(1))
+            assertEquals(1 to 0, harness.routineFlowManager.getNextStep(routine, 0, 0))
+            assertEquals(0 to 3, harness.routineFlowManager.getNextStep(routine, 1, 2))
+        } finally {
+            harness.cleanup()
+        }
     }
 
     @Test

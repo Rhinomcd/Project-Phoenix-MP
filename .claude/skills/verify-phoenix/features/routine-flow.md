@@ -32,10 +32,11 @@ Set Ready needs a connected trainer, which the emulator lacks. Render the produc
 
 ## Add a set
 
-Run `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxSetReadySetPickerTest*' --tests '*DWSMRoutineFlowTest.adding*'`.
+Run `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxSetReadySetPickerTest*' --tests '*DWSMRoutineFlowTest.adding*' --tests '*RestoredRuntimeTimerTest*'`.
 
 - On Set Ready, tap `Add set` beside `Set 1 of 1`. The counter reads `Set 1 of 2`. Tap `Next` to reach the extra set. The saved routine still has one set.
-- Return to a finished exercise with `Previous`. Tap `Add set`. The counter selects the new set. Finish it and check that the workout has both set numbers.
+- On an Echo set, change the eccentric load from 100% to 50% and tap `Add set`. The extra set keeps 50%. Resume during rest before and after it runs and check that the next set is correct.
+- Finish the press and the first curl. From the second curl, tap `Previous` twice, then `Add set`. Finish the extra press. The workout records both presses and returns to the second curl.
 - Screenshots land in `shared/build/reports/ux-fix/add-set-*.png`.
 
 ## Gotchas

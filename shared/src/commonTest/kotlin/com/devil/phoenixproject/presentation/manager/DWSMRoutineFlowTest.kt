@@ -1,6 +1,8 @@
 package com.devil.phoenixproject.presentation.manager
 
 import com.devil.phoenixproject.domain.model.AppliedRoutineModifier
+import com.devil.phoenixproject.domain.model.EccentricLoad
+import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.PRType
 import com.devil.phoenixproject.domain.model.PersonalRecord
 import com.devil.phoenixproject.domain.model.ProgramMode
@@ -458,7 +460,8 @@ class DWSMRoutineFlowTest {
 
     @Test
     fun addingToAFinishedExerciseStartsAtTheNewSetAndRecordsBothSets() = runTest {
-        val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
+        val routine = plan.copy(exercises = listOf(plan.exercises.first(), plan.exercises.last().copy(setReps = listOf(8, 8))))
         val harness = setReadyDWSM(routine)
         val manager = harness.dwsm
         val state = harness.coordinator
@@ -467,7 +470,7 @@ class DWSMRoutineFlowTest {
             harness.setActiveSummaryCountdownSeconds(0)
             advanceUntilIdle()
 
-            suspend fun finishPress() {
+            suspend fun finishSet() {
                 manager.startSetFromReady()
                 runCurrent()
                 assertIs<WorkoutState.Active>(state.workoutState.value)
@@ -482,20 +485,48 @@ class DWSMRoutineFlowTest {
                 assertIs<WorkoutState.Idle>(state.workoutState.value)
             }
 
-            finishPress()
+            finishSet()
             assertEquals(1, state.currentExerciseIndex.value)
+            finishSet()
+            assertEquals(1, state.currentSetIndex.value)
+            manager.setReadyPrev()
             manager.setReadyPrev()
             manager.addSetFromReady()
             val extra = assertIs<RoutineFlowState.SetReady>(state.routineFlowState.value)
             assertEquals(0, extra.exerciseIndex)
             assertEquals(1, extra.setIndex)
             assertFalse(0 in state.completedExercises.value)
-            assertEquals(setOf(0 to 0), state._completedRoutineSetKeys.value)
+            assertEquals(setOf(0 to 0, 1 to 0), state._completedRoutineSetKeys.value)
 
-            finishPress()
+            finishSet()
             assertEquals(1, state.currentExerciseIndex.value)
-            assertEquals(listOf(0, 1), harness.fakeCompletedSetRepo.insertedCompletedSets.map { it.setNumber })
-            assertEquals(setOf(0 to 0, 0 to 1), state._completedRoutineSetKeys.value)
+            assertEquals(1, state.currentSetIndex.value, "Resume the interrupted lift without repeating set 1")
+            val presses = harness.fakeCompletedSetRepo.insertedCompletedSets.filter { it.routineExerciseId == routine.exercises.first().id }
+            assertEquals(listOf(0, 1), presses.map { it.setNumber })
+            assertEquals(setOf(0 to 0, 1 to 0, 0 to 1), state._completedRoutineSetKeys.value)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun addingAnEchoSetCopiesTheSelectedLoadWithoutChangingThePlannedSets() = runTest {
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
+        val press = plan.exercises.single().copy(programMode = ProgramMode.Echo, echoLevel = EchoLevel.HARD)
+        val harness = setReadyDWSM(plan.copy(exercises = listOf(press)))
+        try {
+            val manager = harness.dwsm
+            manager.updateSetReadyEchoLevel(EchoLevel.HARDER)
+            manager.updateSetReadyEccentricLoad(50)
+            manager.addSetFromReady()
+            manager.setReadySkip()
+            assertEquals(EccentricLoad.LOAD_100, harness.coordinator.workoutParameters.value.eccentricLoad)
+            manager.setReadySkip()
+            val extra = assertIs<RoutineFlowState.SetReady>(harness.coordinator.routineFlowState.value)
+            assertEquals(2, extra.setIndex)
+            assertEquals(EchoLevel.HARDER, extra.echoLevel)
+            assertEquals(50, extra.eccentricLoadPercent)
+            assertEquals(EccentricLoad.LOAD_50, harness.coordinator.workoutParameters.value.eccentricLoad)
         } finally {
             harness.cleanup()
         }

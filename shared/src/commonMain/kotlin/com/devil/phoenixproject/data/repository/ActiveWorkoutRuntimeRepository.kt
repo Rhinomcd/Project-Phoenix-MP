@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.data.repository
 
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
@@ -237,6 +238,9 @@ data class ActiveWorkoutRuntimeDocument(
      * nothing else, so an edited template never validates a stale exercise.
      */
     val performedAlternates: List<ExerciseSubstitutionSnapshot> = emptyList(),
+    // Session-only additions and the work to skip after them, keyed by routine exercise id.
+    val addedSets: Map<String, List<AddedRoutineSet>> = emptyMap(),
+    val completedSets: Map<String, List<Int>> = emptyMap(),
 ) {
     init {
         require(version == CURRENT_VERSION)

@@ -69,6 +69,19 @@ data class Routine(
     }
 }
 
+/** A set added to this workout only. Indices refer to one routine exercise. */
+@Serializable
+data class AddedRoutineSet(
+    val index: Int,
+    val copiedFrom: Int,
+    val reps: Int?,
+    val weightPerCableKg: Float,
+    val restSeconds: Int,
+    val echoLevel: EchoLevel?,
+    val eccentricLoad: EccentricLoad,
+    val progressionKg: Float,
+)
+
 /**
  * Domain model for an exercise within a routine
  *
@@ -147,6 +160,7 @@ data class RoutineExercise(
     // Runtime only: the prescribed exercise when this workout swapped [exercise] to an
     // alternate. Never persisted; repository writes store the prescribed exercise.
     val swappedFrom: Exercise? = null,
+    val addedSets: List<AddedRoutineSet> = emptyList(),
 ) {
     companion object {
         const val MIN_TIMED_DURATION_SECONDS = 10
@@ -202,6 +216,32 @@ data class RoutineExercise(
 
     // Helper to get echo level for specific set (with fallback to exercise-level echoLevel)
     fun getEchoLevelForSet(setIndex: Int): EchoLevel = setEchoLevels.getOrNull(setIndex) ?: echoLevel
+
+    fun addedSet(index: Int): AddedRoutineSet? = addedSets.getOrNull(index - (sets - addedSets.size))
+
+    fun getEccentricLoadForSet(index: Int): EccentricLoad = addedSet(index)?.eccentricLoad ?: eccentricLoad
+
+    fun getProgressionForSet(index: Int): Float = addedSet(index)?.progressionKg ?: progressionKg
+
+    fun withAddedSet(set: AddedRoutineSet): RoutineExercise {
+        require(set.index == sets && set.copiedFrom in setReps.indices)
+        // Optional per-set lists can be shorter than setReps. Fill the gaps before appending.
+        fun <T> List<T>.appendSet(default: T, value: T): List<T> =
+            if (isEmpty() && value == default) this else List(sets) { getOrElse(it) { default } } + value
+
+        // Keep a last-set AMRAP on its original set when growing the list.
+        val existingReps = if (isAMRAP) setReps.dropLast(1) + listOf(null) else setReps
+        val percent = setWeightsPercentOfPR.getOrNull(set.copiedFrom) ?: weightPercentOfPR
+        return copy(
+            setReps = existingReps + set.reps,
+            isAMRAP = false,
+            setWeightsPerCableKg = setWeightsPerCableKg.appendSet(weightPerCableKg, set.weightPerCableKg),
+            setWeightsPercentOfPR = setWeightsPercentOfPR.appendSet(weightPercentOfPR, percent),
+            setRestSeconds = setRestSeconds.appendSet(60, set.restSeconds),
+            setEchoLevels = setEchoLevels.appendSet(null, set.echoLevel),
+            addedSets = addedSets + set,
+        )
+    }
 
     /**
      * Resolve weight given current PR value.

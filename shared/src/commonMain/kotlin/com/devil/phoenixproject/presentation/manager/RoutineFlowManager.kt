@@ -6,6 +6,7 @@ import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.SqlDelightWorkoutRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.data.repository.WorkoutRepository
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
 import com.devil.phoenixproject.domain.model.AppliedRoutineModifier
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
@@ -333,7 +334,23 @@ class RoutineFlowManager(
     /**
      * Determine the next step (Exercise Index, Set Index) in the workout sequence.
      */
-    internal fun getNextStep(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
+    internal fun getNextStep(
+        routine: Routine,
+        currentExIndex: Int,
+        currentSetIndex: Int,
+        completed: Set<Pair<Int, Int>> = coordinator._completedRoutineSetKeys.value,
+    ): Pair<Int, Int>? {
+        var next = nextPlannedStep(routine, currentExIndex, currentSetIndex) ?: return null
+        // Returning to an earlier lift for more work must not replay the sets after it.
+        if (routine.exercises[currentExIndex].addedSet(currentSetIndex) != null) {
+            while (next in completed) {
+                next = nextPlannedStep(routine, next.first, next.second) ?: return null
+            }
+        }
+        return next
+    }
+
+    private fun nextPlannedStep(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
         val currentExercise = routine.exercises.getOrNull(currentExIndex) ?: return null
         val skippedIndices = coordinator._skippedExercises.value
 
@@ -728,8 +745,8 @@ class RoutineFlowManager(
                             reps = swapped.setReps.getOrNull(nextSetIndex) ?: 0,
                             programMode = swapped.programMode,
                             echoLevel = swapped.getEchoLevelForSet(nextSetIndex),
-                            eccentricLoad = swapped.eccentricLoad,
-                            progressionRegressionKg = swapped.progressionKg,
+                            eccentricLoad = swapped.getEccentricLoadForSet(nextSetIndex),
+                            progressionRegressionKg = swapped.getProgressionForSet(nextSetIndex),
                             selectedExerciseId = newExercise.id,
                             isAMRAP = swapped.isAmrapSet(nextSetIndex),
                             stallDetectionEnabled = swapped.stallDetectionEnabled,
@@ -980,7 +997,12 @@ class RoutineFlowManager(
                 }
                 exercise.copy(
                     weightPerCableKg = resolved.baseWeight,
-                    setWeightsPerCableKg = resolved.setWeights,
+                    setWeightsPerCableKg = if (exercise.addedSets.isEmpty()) resolved.setWeights else {
+                        // Added sets keep the selected load even if the PR changed during the workout.
+                        List(exercise.sets) { index ->
+                            exercise.addedSet(index)?.weightPerCableKg ?: resolved.setWeights.getOrElse(index) { resolved.baseWeight }
+                        }
+                    },
                 )
             } else {
                 exercise
@@ -1394,9 +1416,10 @@ class RoutineFlowManager(
         val progressionKg = if (preserveRestEditedProgression) {
             coordinator._workoutParameters.value.progressionRegressionKg
         } else {
-            exercise.progressionKg
+            exercise.getProgressionForSet(setIndex)
         }
         val echoLevel = exercise.getEchoLevelForSet(setIndex)
+        val eccentricLoad = exercise.getEccentricLoadForSet(setIndex)
         val readyState = RoutineFlowState.SetReady(
             exerciseIndex = exerciseIndex,
             setIndex = setIndex,
@@ -1404,7 +1427,7 @@ class RoutineFlowManager(
             adjustedReps = setReps,
             adjustedProgressionKg = progressionKg,
             echoLevel = if (exercise.programMode is ProgramMode.Echo) echoLevel else null,
-            eccentricLoadPercent = if (exercise.programMode is ProgramMode.Echo) exercise.eccentricLoad.percentage else null,
+            eccentricLoadPercent = if (exercise.programMode is ProgramMode.Echo) eccentricLoad.percentage else null,
         )
         val isSetAmrap = exercise.isAmrapSet(setIndex)
         val initializeWarmups = (isNewExercise || reinitializeWarmups) && setIndex == 0
@@ -1414,7 +1437,7 @@ class RoutineFlowManager(
             weightPerCableKg = setWeight,
             reps = setReps,
             echoLevel = echoLevel,
-            eccentricLoad = exercise.eccentricLoad,
+            eccentricLoad = eccentricLoad,
             selectedExerciseId = exercise.exercise.id,
             stallDetectionEnabled = exercise.stallDetectionEnabled,
             repCountTiming = exercise.repCountTiming,
@@ -1478,10 +1501,10 @@ class RoutineFlowManager(
         val progressionKg = if (preserveRestEditedProgression) {
             coordinator._workoutParameters.value.progressionRegressionKg
         } else {
-            exercise.progressionKg
+            exercise.getProgressionForSet(setIndex)
         }
         val echoLevel = adjustedEchoLevel ?: exercise.getEchoLevelForSet(setIndex)
-        val eccentricLoad = adjustedEccentricLoad ?: exercise.eccentricLoad
+        val eccentricLoad = adjustedEccentricLoad ?: exercise.getEccentricLoadForSet(setIndex)
         val readyState = RoutineFlowState.SetReady(
             exerciseIndex = exerciseIndex,
             setIndex = setIndex,
@@ -1572,25 +1595,19 @@ class RoutineFlowManager(
         }
     }
 
-    private fun RoutineExercise.withExtraSet(ready: RoutineFlowState.SetReady): RoutineExercise {
-        // Optional per-set lists can be shorter than setReps. Fill the gaps before appending.
-        fun <T> List<T>.appendSet(default: T, value: T = getOrElse(ready.setIndex) { default }): List<T> =
-            if (isEmpty() && value == default) this else List(sets) { getOrElse(it) { default } } + value
-
-        // Preserve an existing last-set AMRAP at its original index as the list grows.
-        val existingReps = if (isAMRAP) setReps.dropLast(1) + listOf(null) else setReps
-        val reps = if (isAmrapSet(ready.setIndex)) null else ready.adjustedReps
-        // The weight on screen already includes the drop-set multiplier applied at execution.
-        val weight = ready.adjustedWeight / lifecycleDelegate.occurrenceLoadMultiplier(id)
-        return copy(
-            setReps = existingReps + reps,
-            isAMRAP = false,
-            setWeightsPerCableKg = setWeightsPerCableKg.appendSet(weightPerCableKg, weight),
-            setWeightsPercentOfPR = setWeightsPercentOfPR.appendSet(weightPercentOfPR),
-            setRestSeconds = setRestSeconds.appendSet(60),
-            setEchoLevels = setEchoLevels.appendSet(null, ready.echoLevel),
-        )
-    }
+    private fun RoutineExercise.withExtraSet(ready: RoutineFlowState.SetReady): RoutineExercise = withAddedSet(
+        AddedRoutineSet(
+            index = sets,
+            copiedFrom = ready.setIndex,
+            reps = if (isAmrapSet(ready.setIndex)) null else ready.adjustedReps,
+            // Execution applies the drop-set multiplier to the programmed per-cable weight.
+            weightPerCableKg = ready.adjustedWeight / lifecycleDelegate.occurrenceLoadMultiplier(id),
+            restSeconds = getRestForSet(ready.setIndex),
+            echoLevel = ready.echoLevel,
+            eccentricLoad = ready.eccentricLoadPercent?.let { EccentricLoad.nearest(it) } ?: getEccentricLoadForSet(ready.setIndex),
+            progressionKg = ready.adjustedProgressionKg,
+        ),
+    )
 
     /**
      * Update weight in set-ready state.

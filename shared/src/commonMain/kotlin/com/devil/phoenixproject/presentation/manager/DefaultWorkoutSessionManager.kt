@@ -511,8 +511,14 @@ class DefaultWorkoutSessionManager(
             override fun skipCurrentExerciseAndEnterNextStep(): Boolean = routineFlowManager.skipCurrentExerciseAndEnterNextStep()
             override fun showRoutineComplete() = routineFlowManager.showRoutineComplete()
             override fun getCurrentExercise(): RoutineExercise? = routineFlowManager.getCurrentExercise()
-            override fun getNextStepForRecovery(routine: Routine, exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? =
-                routineFlowManager.getNextStep(routine, exerciseIndex, setIndex)
+            override fun getNextStepForRecovery(
+                routine: Routine,
+                exerciseIndex: Int,
+                setIndex: Int,
+                completed: Set<Pair<Int, Int>>?,
+            ): Pair<Int, Int>? = routineFlowManager.getNextStep(
+                routine, exerciseIndex, setIndex, completed ?: coordinator._completedRoutineSetKeys.value,
+            )
             override fun getNextStep(routine: Routine, exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? {
                 restTransitionNavigationLookupsForTest++
                 restTransitionNavigationLookupObserverForTest?.invoke()
@@ -1526,9 +1532,9 @@ class DefaultWorkoutSessionManager(
                                 weightPerCableKg = nextSetWeight,
                                 reps = nextSetReps ?: 0,
                                 programMode = nextExercise.programMode,
-                                echoLevel = nextExercise.echoLevel,
-                                eccentricLoad = nextExercise.eccentricLoad,
-                                progressionRegressionKg = nextExercise.progressionKg,
+                                echoLevel = nextExercise.getEchoLevelForSet(nextSetIdx),
+                                eccentricLoad = nextExercise.getEccentricLoadForSet(nextSetIdx),
+                                progressionRegressionKg = nextExercise.getProgressionForSet(nextSetIdx),
                                 selectedExerciseId = nextExercise.exercise.id,
                                 isAMRAP = nextIsAMRAP,
                                 stallDetectionEnabled = nextExercise.stallDetectionEnabled,

@@ -680,7 +680,16 @@ class ActiveSessionEngine(
                     exerciseIndex = loadResult.document.sourceExerciseIndex,
                     setIndex = loadResult.document.sourceSetIndex,
                 )
-                progressInfo = persistedProgressInfo(routine, manualRecoveryCoordinates)
+                val session = routine.withAddedSets(loadResult.document) ?: routine
+                progressInfo = persistedProgressInfo(
+                    session,
+                    validatedManualRecoveryCoordinates(
+                        session,
+                        loadResult.document.routineExerciseId,
+                        loadResult.document.sourceExerciseIndex,
+                        loadResult.document.sourceSetIndex,
+                    ),
+                )
             }
 
             is ActiveWorkoutRuntimeLoadResult.Rejected -> {
@@ -912,8 +921,10 @@ class ActiveSessionEngine(
             ?: return deleteInvalidDiscoveredRuntime(handle, pending)
         // Swaps: the completed source set is validated as the exercise it actually ran (its
         // recorded command); the entry's current swap applies to the remaining sets afterwards.
+        val session = handle.selectedRoutine.withAddedSets(document)
+            ?: return deleteInvalidDiscoveredRuntime(handle, pending)
         val substitutedRoutine = try {
-            withExerciseSubstitutions(handle.selectedRoutine, document.exerciseSubstitutions)
+            withExerciseSubstitutions(session, document.exerciseSubstitutions)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -1012,7 +1023,7 @@ class ActiveSessionEngine(
         }
         val validation = RuntimeHydrationValidation.Valid(document, preparation, source)
         val restRackSelection = try {
-            resolveRestoredRestRackSelection(preparation)
+            resolveRestoredRestRackSelection(preparation, document)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -1403,11 +1414,17 @@ class ActiveSessionEngine(
         val expectedAmrap = preparation.semanticSetType == SetType.AMRAP
         val expectedReps = exercise.setReps.getOrNull(preparation.sourceSetIndex) ?: exercise.reps
         val expectedWarmupReps = if (source.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS
+        val index = preparation.sourceSetIndex
+        // Set Ready can copy an adjusted Echo setting before the source set runs.
+        val echoMatches = (template.echoLevel == exercise.getEchoLevelForSet(index) &&
+            template.eccentricLoad == exercise.getEccentricLoadForSet(index)) ||
+            (source.isEcho && exercise.addedSets.any {
+                it.copiedFrom == index && it.echoLevel == template.echoLevel && it.eccentricLoad == template.eccentricLoad
+            })
         return template.programMode == exercise.programMode &&
             template.reps == expectedReps &&
-            template.echoLevel == exercise.getEchoLevelForSet(preparation.sourceSetIndex) &&
-            template.eccentricLoad == exercise.eccentricLoad &&
-            sameMachineWeight(template.progressionRegressionKg, exercise.progressionKg) &&
+            echoMatches &&
+            sameMachineWeight(template.progressionRegressionKg, exercise.getProgressionForSet(index)) &&
             template.selectedExerciseId == exercise.exercise.id &&
             template.stopAtTop == exercise.stopAtTop &&
             template.stallDetectionEnabled == exercise.stallDetectionEnabled &&
@@ -1563,6 +1580,7 @@ class ActiveSessionEngine(
 
     private suspend fun resolveRestoredRestRackSelection(
         preparation: RoutineRecoveryPreparation,
+        document: ActiveWorkoutRuntimeDocument,
     ): RoutineRackSelectionSnapshot {
         // The successor runs as the routine will be published (with its current swap).
         val publishedRoutine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
@@ -1570,6 +1588,7 @@ class ActiveSessionEngine(
             publishedRoutine,
             preparation.sourceExerciseIndex,
             preparation.sourceSetIndex,
+            document.completedSetKeys(publishedRoutine),
         ) ?: return preparation.rackSelection
         val nextExercise = publishedRoutine.exercises.getOrNull(nextStep.first)
             ?: return preparation.rackSelection
@@ -1617,7 +1636,7 @@ class ActiveSessionEngine(
         coordinator.bodyweightTimerJob = null
         coordinator._skippedExercises.value = emptySet()
         coordinator._completedExercises.value = emptySet()
-        coordinator._completedRoutineSetKeys.value = emptySet()
+        coordinator._completedRoutineSetKeys.value = document.completedSetKeys(preparation.resolvedRoutine)
         coordinator._weightAdjustmentRecommendation.value = null
         coordinator._sessionBodyweightState.value = SessionBodyweightState(
             routineHasBodyweight = (preparation.postRestoreRoutine ?: preparation.resolvedRoutine)
@@ -3651,8 +3670,8 @@ class ActiveSessionEngine(
         if (template.programMode != exercise.programMode ||
             template.reps != expectedReps ||
             template.echoLevel != exercise.getEchoLevelForSet(setIndex) ||
-            template.eccentricLoad != exercise.eccentricLoad ||
-            !sameMachineWeight(template.progressionRegressionKg, exercise.progressionKg) ||
+            template.eccentricLoad != exercise.getEccentricLoadForSet(setIndex) ||
+            !sameMachineWeight(template.progressionRegressionKg, exercise.getProgressionForSet(setIndex)) ||
             template.selectedExerciseId != exercise.exercise.id ||
             template.stopAtTop != exercise.stopAtTop ||
             template.stallDetectionEnabled != exercise.stallDetectionEnabled ||
@@ -4244,8 +4263,8 @@ class ActiveSessionEngine(
             request.params.programMode == exercise.programMode &&
             request.params.reps == expectedReps &&
             request.params.echoLevel == exercise.getEchoLevelForSet(request.setIndex) &&
-            request.params.eccentricLoad == exercise.eccentricLoad &&
-            sameMachineWeight(request.params.progressionRegressionKg, exercise.progressionKg) &&
+            request.params.eccentricLoad == exercise.getEccentricLoadForSet(request.setIndex) &&
+            sameMachineWeight(request.params.progressionRegressionKg, exercise.getProgressionForSet(request.setIndex)) &&
             request.params.selectedExerciseId == exercise.exercise.id &&
             request.params.stopAtTop == exercise.stopAtTop &&
             request.params.stallDetectionEnabled == exercise.stallDetectionEnabled &&
@@ -5125,7 +5144,12 @@ class ActiveSessionEngine(
         fun getCurrentExercise(): RoutineExercise?
 
         /** Get next step without triggering an action-navigation observation. */
-        fun getNextStepForRecovery(routine: Routine, exerciseIndex: Int, setIndex: Int): Pair<Int, Int>?
+        fun getNextStepForRecovery(
+            routine: Routine,
+            exerciseIndex: Int,
+            setIndex: Int,
+            completed: Set<Pair<Int, Int>>? = null,
+        ): Pair<Int, Int>?
 
         /** Get next step in routine navigation */
         fun getNextStep(routine: Routine, exerciseIndex: Int, setIndex: Int): Pair<Int, Int>?
@@ -12621,8 +12645,8 @@ class ActiveSessionEngine(
                         reps = nextSetReps ?: 0,
                         programMode = exerciseForNextSet.programMode,
                         echoLevel = exerciseForNextSet.getEchoLevelForSet(nextSetIdx),
-                        eccentricLoad = exerciseForNextSet.eccentricLoad,
-                        progressionRegressionKg = exerciseForNextSet.progressionKg,
+                        eccentricLoad = exerciseForNextSet.getEccentricLoadForSet(nextSetIdx),
+                        progressionRegressionKg = exerciseForNextSet.getProgressionForSet(nextSetIdx),
                         selectedExerciseId = exerciseForNextSet.exercise.id,
                         isAMRAP = nextIsAMRAP,
                         stallDetectionEnabled = exerciseForNextSet.stallDetectionEnabled,
@@ -13060,8 +13084,8 @@ class ActiveSessionEngine(
                 reps = nextSetReps ?: 0,
                 programMode = nextExercise.programMode,
                 echoLevel = nextExercise.getEchoLevelForSet(nextSetIndex),
-                eccentricLoad = nextExercise.eccentricLoad,
-                progressionRegressionKg = nextExercise.progressionKg,
+                eccentricLoad = nextExercise.getEccentricLoadForSet(nextSetIndex),
+                progressionRegressionKg = nextExercise.getProgressionForSet(nextSetIndex),
                 selectedExerciseId = nextExercise.exercise.id,
                 isAMRAP = nextSetReps == null || (nextExercise.isAMRAP && isNextSetLastSet),
                 stallDetectionEnabled = nextExercise.stallDetectionEnabled,
@@ -13257,6 +13281,8 @@ class ActiveSessionEngine(
             nextAttemptNumber = completion.attemptNumber + 1,
             acceptedDropCount = completion.acceptedDropCount,
         )
+        val exercises = coordinator._loadedRoutine.value?.exercises.orEmpty()
+        val additions = exercises.filter { it.addedSets.isNotEmpty() }.associate { it.id to it.addedSets }
         return ActiveWorkoutRuntimeDocument(
             profileId = identity.profileId,
             routineId = identity.routineId,
@@ -13282,6 +13308,10 @@ class ActiveSessionEngine(
             restTransitionPlan = buildRestTransitionPlan(normalAdvance, eligibility),
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
+            addedSets = additions,
+            completedSets = if (additions.isEmpty()) emptyMap() else {
+                coordinator._completedRoutineSetKeys.value.groupBy({ exercises[it.first].id }, { it.second })
+            },
             exerciseSubstitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value),
             performedAlternates = (
                 prior?.performedAlternates.orEmpty() + listOfNotNull(
@@ -13291,6 +13321,28 @@ class ActiveSessionEngine(
                 )
                 ).distinct(),
         )
+    }
+
+    private fun Routine.withAddedSets(document: ActiveWorkoutRuntimeDocument): Routine? {
+        if (document.addedSets.isEmpty()) return this
+        if (document.addedSets.keys.any { id -> exercises.count { it.id == id } != 1 }) return null
+        return copy(
+            exercises = exercises.map { exercise ->
+                document.addedSets[exercise.id].orEmpty().fold(exercise) { current, set ->
+                    // A changed template must not silently move recorded set numbers.
+                    if (set.index != current.sets || set.copiedFrom !in current.setReps.indices) return null
+                    current.withAddedSet(set)
+                }
+            },
+        )
+    }
+
+    private fun ActiveWorkoutRuntimeDocument.completedSetKeys(routine: Routine): Set<Pair<Int, Int>> = buildSet {
+        routine.exercises.forEachIndexed { index, exercise ->
+            completedSets[exercise.id].orEmpty().forEach { set ->
+                if (set in exercise.setReps.indices) add(index to set)
+            }
+        }
     }
 
     // ===== Exercise alternates: session-only swaps in the runtime document =====
@@ -13700,12 +13752,12 @@ class ActiveSessionEngine(
             val nextEccentricLoad = if (preserveRestEdits) {
                 currentParams.eccentricLoad
             } else {
-                nextExercise.eccentricLoad
+                nextExercise.getEccentricLoadForSet(nextSetIdx)
             }
             val nextProgressionKg = if (preserveRestEdits) {
                 currentParams.progressionRegressionKg
             } else {
-                nextExercise.progressionKg
+                nextExercise.getProgressionForSet(nextSetIdx)
             }
 
             val nextIsBodyweight = nextExercise.exercise.isBodyweight
@@ -13750,7 +13802,7 @@ class ActiveSessionEngine(
                 repCountTiming = nextExercise.repCountTiming,
             )
             Logger.d {
-                "startNextSetOrExercise: Issue #203 - progressionKg=${nextExercise.progressionKg}kg for " +
+                "startNextSetOrExercise: Issue #203 - progressionKg=${nextProgressionKg}kg for " +
                     "${nextExercise.exercise.displayName}, isBodyweight=$nextIsBodyweight, " +
                     "isAMRAP=$nextIsAMRAP, isSameExerciseContinuation=$isSameExerciseContinuation"
             }

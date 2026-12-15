@@ -11,10 +11,13 @@ import com.devil.phoenixproject.domain.model.DropPercentage
 import com.devil.phoenixproject.domain.model.DropSetCandidate
 import com.devil.phoenixproject.domain.model.DropSetConfiguration
 import com.devil.phoenixproject.domain.model.DropSetFeatureGate
+import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
 import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PlannedSetAttemptState
+import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RackItem
+import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
 import com.devil.phoenixproject.domain.model.RoutineExercise
@@ -27,6 +30,7 @@ import com.devil.phoenixproject.domain.usecase.DropSetCandidateResolver
 import com.devil.phoenixproject.domain.usecase.DropSetEligibilityPolicy
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
+import com.devil.phoenixproject.testutil.WorkoutStateFixtures.setReadyDWSM
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -40,6 +44,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class RestoredRuntimeTimerTest {
     private enum class TimerPlanCase { NORMAL, DECLINED, UNRESOLVED, ACCEPTED }
@@ -139,6 +145,63 @@ class RestoredRuntimeTimerTest {
             assertEquals(40, harness.coordinator._restSecondsRemaining.value)
         } finally {
             harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `restart during rest keeps added sets before and after one has run`() = runTest {
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
+        val press = plan.exercises.first().copy(programMode = ProgramMode.Echo)
+        val routine = plan.copy(exercises = listOf(press, plan.exercises.last()))
+        for (sourceIndex in 0..1) {
+            val live = setReadyDWSM(routine)
+            val fresh = DWSMTestHarness(this)
+            try {
+                live.setActiveSummaryCountdownSeconds(10)
+                live.fakeBleRepo.simulateConnect("Vee_Test")
+                runCurrent()
+                live.dwsm.updateSetReadyEccentricLoad(50)
+                live.dwsm.addSetFromReady()
+                if (sourceIndex == 1) live.dwsm.setReadySkip()
+                live.dwsm.startSetFromReady()
+                runCurrent()
+                live.coordinator._repCount.value = RepCount(workingReps = 8, isWarmupComplete = true)
+                val engine = live.activeSessionEngine
+                engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
+                advanceTimeBy(1_000)
+                live.dwsm.proceedFromSummary()
+                advanceTimeBy(1_000)
+                assertIs<WorkoutState.Resting>(live.coordinator.workoutState.value)
+                if (sourceIndex == 0) {
+                    assertEquals(EccentricLoad.LOAD_50, live.coordinator.workoutParameters.value.eccentricLoad)
+                }
+                val saved = assertNotNull(engine.activeRuntimeDocumentForTest())
+                assertEquals(sourceIndex, saved.sourceSetIndex)
+                val restored = Json.decodeFromString<ActiveWorkoutRuntimeDocument>(Json.encodeToString(saved))
+                routine.exercises.forEach { fresh.fakeExerciseRepo.addExercise(it.exercise) }
+                installExistingTimerRuntime(fresh, routine, restored)
+                val handle = assertIs<RoutineResumeDiscovery.Candidate>(
+                    fresh.dwsm.discoverRoutineResume(routine, RoutineLaunchOrigin.DAILY_ROUTINES),
+                ).handle
+                assertEquals(2, handle.progressInfo.totalSets)
+                assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(fresh.dwsm.resumeRoutine(handle))
+                runCurrent()
+                val loaded = assertNotNull(fresh.coordinator.loadedRoutine.value)
+                assertEquals(2, loaded.exercises.first().sets)
+                assertEquals(1, routine.exercises.first().sets)
+                val next = if (sourceIndex == 0) 0 to 1 else 1 to 0
+                val rest = assertIs<RestTransitionPlan.NormalAdvance>(fresh.restTransitionPlan.value)
+                fresh.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(rest.actionIdentity()))
+                runCurrent()
+                assertEquals(next, fresh.coordinator.currentExerciseIndex.value to fresh.coordinator.currentSetIndex.value)
+                if (sourceIndex == 0) {
+                    assertEquals(EccentricLoad.LOAD_50, fresh.coordinator.workoutParameters.value.eccentricLoad)
+                }
+            } finally {
+                live.cleanup()
+                fresh.cleanup()
+                runCurrent()
+            }
         }
     }
 

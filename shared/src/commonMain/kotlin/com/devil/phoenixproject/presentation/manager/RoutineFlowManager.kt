@@ -340,10 +340,13 @@ class RoutineFlowManager(
         currentSetIndex: Int,
         completed: Set<Pair<Int, Int>> = coordinator._completedRoutineSetKeys.value,
     ): Pair<Int, Int>? {
-        var next = nextPlannedStep(routine, currentExIndex, currentSetIndex) ?: return null
-        // Returning to an earlier lift for more work must not replay the sets after it.
-        if (routine.exercises[currentExIndex].addedSet(currentSetIndex) != null) {
-            while (next in completed) {
+        val exercise = routine.exercises.getOrNull(currentExIndex) ?: return null
+        val extra = exercise.addedSet(currentSetIndex)
+        // Jumping straight to an extra set can put it ahead of an unfinished superset partner.
+        val start = if (extra != null && exercise.isInSuperset) exercise.addedSets.first().index - 1 else currentSetIndex
+        var next = nextPlannedStep(routine, currentExIndex, start) ?: return null
+        if (extra != null || routine.exercises[next.first].addedSet(next.second) != null) {
+            while (next in completed || next == (currentExIndex to currentSetIndex)) {
                 next = nextPlannedStep(routine, next.first, next.second) ?: return null
             }
         }
@@ -536,7 +539,7 @@ class RoutineFlowManager(
      */
     fun hasNextStep(exerciseIndex: Int, setIndex: Int): Boolean {
         val routine = coordinator._loadedRoutine.value ?: return false
-        return getNextStep(routine, exerciseIndex, setIndex) != null
+        return nextPlannedStep(routine, exerciseIndex, setIndex) != null
     }
 
     /**
@@ -2002,7 +2005,7 @@ class RoutineFlowManager(
         if (state !is RoutineFlowState.SetReady) return
         val routine = coordinator._loadedRoutine.value ?: return
 
-        getNextStep(routine, state.exerciseIndex, state.setIndex)?.let { (exIdx, setIdx) ->
+        nextPlannedStep(routine, state.exerciseIndex, state.setIndex)?.let { (exIdx, setIdx) ->
             enterSetReady(exIdx, setIdx)
         }
     }

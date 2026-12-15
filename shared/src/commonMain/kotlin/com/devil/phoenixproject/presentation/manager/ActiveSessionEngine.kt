@@ -1422,7 +1422,8 @@ class ActiveSessionEngine(
                 it.copiedFrom == index && it.echoLevel == template.echoLevel && it.eccentricLoad == template.eccentricLoad
             })
         return template.programMode == exercise.programMode &&
-            template.reps == expectedReps &&
+            // AMRAP has no rep target. Autoplay sends zero, while Set Ready may retain a count.
+            (expectedAmrap || template.reps == expectedReps) &&
             echoMatches &&
             sameMachineWeight(template.progressionRegressionKg, exercise.getProgressionForSet(index)) &&
             template.selectedExerciseId == exercise.exercise.id &&
@@ -13309,9 +13310,7 @@ class ActiveSessionEngine(
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
             addedSets = additions,
-            completedSets = if (additions.isEmpty()) emptyMap() else {
-                coordinator._completedRoutineSetKeys.value.groupBy({ exercises[it.first].id }, { it.second })
-            },
+            completedSets = coordinator._completedRoutineSetKeys.value.groupBy({ exercises[it.first].id }, { it.second }),
             exerciseSubstitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value),
             performedAlternates = (
                 prior?.performedAlternates.orEmpty() + listOfNotNull(

@@ -461,7 +461,11 @@ class DWSMRoutineFlowTest {
     @Test
     fun addingToAFinishedExerciseStartsAtTheNewSetAndRecordsBothSets() = runTest {
         val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
-        val routine = plan.copy(exercises = listOf(plan.exercises.first(), plan.exercises.last().copy(setReps = listOf(8, 8))))
+        val curl = plan.exercises.last().copy(
+            exercise = TestFixtures.bicepCurl.copy(isBodyweightOverride = false),
+            setReps = listOf(8, 8),
+        )
+        val routine = plan.copy(exercises = listOf(plan.exercises.first(), curl))
         val harness = setReadyDWSM(routine)
         val manager = harness.dwsm
         val state = harness.coordinator
@@ -504,6 +508,28 @@ class DWSMRoutineFlowTest {
             val presses = harness.fakeCompletedSetRepo.insertedCompletedSets.filter { it.routineExerciseId == routine.exercises.first().id }
             assertEquals(listOf(0, 1), presses.map { it.setNumber })
             assertEquals(setOf(0 to 0, 1 to 0, 0 to 1), state._completedRoutineSetKeys.value)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun addingToACompletedSupersetMemberReturnsToItsPendingPartnerExactlyOnce() = runTest {
+        val plan = WorkoutStateFixtures.createSupersetRoutine()
+        val pair = plan.exercises.take(2).map { it.copy(setReps = listOf(8)) }
+        val harness = setReadyDWSM(plan.copy(exercises = pair))
+        try {
+            val completed = harness.coordinator._completedRoutineSetKeys
+            completed.value = setOf(0 to 0)
+            harness.dwsm.setReadySkip()
+            harness.dwsm.setReadyPrev()
+            harness.dwsm.addSetFromReady()
+            assertEquals(1, harness.coordinator.currentSetIndex.value)
+            val routine = assertNotNull(harness.coordinator.loadedRoutine.value)
+            val flow = harness.routineFlowManager
+            assertEquals(1 to 0, flow.getNextStep(routine, 0, 1))
+            completed.value += (0 to 1)
+            assertEquals(null, flow.getNextStep(routine, 1, 0))
         } finally {
             harness.cleanup()
         }

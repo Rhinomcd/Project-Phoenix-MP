@@ -161,11 +161,12 @@ class RestoredRuntimeTimerTest {
                 live.fakeBleRepo.simulateConnect("Vee_Test")
                 runCurrent()
                 live.dwsm.updateSetReadyEccentricLoad(50)
+                if (!amrap) live.dwsm.updateSetReadyReps(6)
                 live.dwsm.addSetFromReady()
                 live.dwsm.startSetFromReady()
                 runCurrent()
                 for (index in 0..1) {
-                    val saved = finishToRest(live)
+                    val saved = finishToRest(live, reps = if (amrap) 8 else 6)
                     assertEquals(index, saved.sourceSetIndex)
                     assertEquals(amrap, saved.sourceAuthority.isAmrap)
                     val fresh = DWSMTestHarness(this)
@@ -192,6 +193,37 @@ class RestoredRuntimeTimerTest {
                 live.cleanup()
                 runCurrent()
             }
+        }
+    }
+
+    @Test
+    fun `restart honors edits made on the added set after it was queued`() = runTest {
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
+        val routine = plan.copy(exercises = plan.exercises.map {
+            it.copy(exercise = it.exercise.copy(isBodyweightOverride = false), programMode = ProgramMode.Echo)
+        })
+        val live = setReadyDWSM(routine)
+        val fresh = DWSMTestHarness(this)
+        try {
+            live.setActiveSummaryCountdownSeconds(10)
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.addSetFromReady()
+            live.dwsm.setReadySkip()
+            live.dwsm.updateSetReadyReps(6)
+            live.dwsm.updateSetReadyEccentricLoad(50)
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val saved = finishToRest(live, reps = 6)
+            assertEquals(6, saved.sourceAuthority.targetReps)
+            resumeAfterRest(fresh, routine, saved)
+            val press = assertNotNull(fresh.coordinator.loadedRoutine.value).exercises.first()
+            assertEquals(listOf(8, 6), press.setReps)
+            assertEquals(EccentricLoad.LOAD_50, press.getEccentricLoadForSet(1))
+            assertEquals(1, fresh.coordinator.currentExerciseIndex.value)
+        } finally {
+            live.cleanup()
+            fresh.cleanup()
         }
     }
 
@@ -230,8 +262,8 @@ class RestoredRuntimeTimerTest {
         }
     }
 
-    private suspend fun TestScope.finishToRest(live: DWSMTestHarness): ActiveWorkoutRuntimeDocument {
-        live.coordinator._repCount.value = RepCount(workingReps = 8, isWarmupComplete = true)
+    private suspend fun TestScope.finishToRest(live: DWSMTestHarness, reps: Int = 8): ActiveWorkoutRuntimeDocument {
+        live.coordinator._repCount.value = RepCount(workingReps = reps, isWarmupComplete = true)
         val engine = live.activeSessionEngine
         engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
         advanceTimeBy(1_000)

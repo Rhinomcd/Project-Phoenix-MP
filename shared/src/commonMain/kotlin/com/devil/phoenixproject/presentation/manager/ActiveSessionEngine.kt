@@ -1270,17 +1270,21 @@ class ActiveSessionEngine(
         val coordinatePlans = plannedSets.filter { it.setNumber == document.sourceSetIndex }
         if (coordinatePlans.size > 1) return false
         val plannedSet = coordinatePlans.singleOrNull()
+        val copiedTarget = preparation.matchesCopiedSettings(source) &&
+            !source.isAmrap && !source.isTimed && !source.isBodyweight &&
+            source.targetReps == source.commandTemplate.reps
         val plannedSetMatches = if (document.plannedSetId == null) {
             plannedSet == null &&
                 document.logicalSetKey.setKind == preparation.semanticSetType &&
-                source.targetReps == preparation.targetReps &&
+                (source.targetReps == preparation.targetReps || copiedTarget) &&
                 source.isAmrap == (preparation.semanticSetType == SetType.AMRAP)
         } else {
             plannedSet?.id == document.plannedSetId &&
                 plannedSet.routineExerciseId == document.routineExerciseId &&
                 plannedSet.setType == document.logicalSetKey.setKind &&
-                plannedSetTargetMatchesSourceCommand(plannedSet, source) &&
-                source.targetReps == plannedSet.executionTargetReps(source) &&
+                ((plannedSetTargetMatchesSourceCommand(plannedSet, source) &&
+                    source.targetReps == plannedSet.executionTargetReps(source)) ||
+                    (copiedTarget && plannedSet.targetReps == preparation.targetReps)) &&
                 source.isAmrap == (plannedSet.setType == SetType.AMRAP) &&
                 sameNullableMachineWeight(plannedSet.targetWeightKg, source.programmedBaseWeightPerCableKg)
         }
@@ -1405,6 +1409,18 @@ class ActiveSessionEngine(
         setType == SetType.AMRAP || source.isTimed || source.isBodyweight
     }
 
+    // The user can edit the original set before tapping Add set. In that case the copy
+    // records the settings the source ran, while the saved routine retains its defaults.
+    private fun RoutineRecoveryPreparation.matchesCopiedSettings(source: RestoredRetrySourceContext): Boolean {
+        val command = source.commandTemplate
+        return sourceExercise.addedSets.any { set ->
+            set.copiedFrom == sourceSetIndex &&
+                (if (source.isAmrap) set.reps == null else set.reps == command.reps) &&
+                (!source.isEcho || (set.echoLevel == command.echoLevel && set.eccentricLoad == command.eccentricLoad)) &&
+                sameMachineWeight(set.progressionKg, command.progressionRegressionKg)
+        }
+    }
+
     private fun sourceCommandMatchesPreparation(
         source: RestoredRetrySourceContext,
         preparation: RoutineRecoveryPreparation,
@@ -1415,17 +1431,13 @@ class ActiveSessionEngine(
         val expectedReps = exercise.setReps.getOrNull(preparation.sourceSetIndex) ?: exercise.reps
         val expectedWarmupReps = if (source.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS
         val index = preparation.sourceSetIndex
-        // Set Ready can copy an adjusted Echo setting before the source set runs.
-        val echoMatches = (template.echoLevel == exercise.getEchoLevelForSet(index) &&
-            template.eccentricLoad == exercise.getEccentricLoadForSet(index)) ||
-            (source.isEcho && exercise.addedSets.any {
-                it.copiedFrom == index && it.echoLevel == template.echoLevel && it.eccentricLoad == template.eccentricLoad
-            })
+        // AMRAP has no rep target. Autoplay sends zero, while Set Ready may retain a count.
+        val settingsMatch = (expectedAmrap || template.reps == expectedReps) &&
+            template.echoLevel == exercise.getEchoLevelForSet(index) &&
+            template.eccentricLoad == exercise.getEccentricLoadForSet(index) &&
+            sameMachineWeight(template.progressionRegressionKg, exercise.getProgressionForSet(index))
         return template.programMode == exercise.programMode &&
-            // AMRAP has no rep target. Autoplay sends zero, while Set Ready may retain a count.
-            (expectedAmrap || template.reps == expectedReps) &&
-            echoMatches &&
-            sameMachineWeight(template.progressionRegressionKg, exercise.getProgressionForSet(index)) &&
+            (settingsMatch || preparation.matchesCopiedSettings(source)) &&
             template.selectedExerciseId == exercise.exercise.id &&
             template.stopAtTop == exercise.stopAtTop &&
             template.stallDetectionEnabled == exercise.stallDetectionEnabled &&
@@ -13283,7 +13295,18 @@ class ActiveSessionEngine(
             acceptedDropCount = completion.acceptedDropCount,
         )
         val exercises = coordinator._loadedRoutine.value?.exercises.orEmpty()
-        val additions = exercises.filter { it.addedSets.isNotEmpty() }.associate { it.id to it.addedSets }
+        val command = completion.logicalPreRackCommandTemplate
+        val additions = exercises.filter { it.addedSets.isNotEmpty() }.associate { exercise ->
+            exercise.id to exercise.addedSets.map { set ->
+                // Set Ready and rest edits can change the queued prescription before it runs.
+                if (exercise.id != identity.routineExerciseId || set.index != identity.setIndex) set else set.copy(
+                    reps = command.reps.takeUnless { completion.isAmrap },
+                    echoLevel = command.echoLevel,
+                    eccentricLoad = command.eccentricLoad,
+                    progressionKg = command.progressionRegressionKg,
+                )
+            }
+        }
         return ActiveWorkoutRuntimeDocument(
             profileId = identity.profileId,
             routineId = identity.routineId,

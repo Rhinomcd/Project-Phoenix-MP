@@ -1,11 +1,11 @@
 # Launch and splash
 
-Until the EULA is accepted, every launch opens on it. After that, a cold start shows the splash (the phoenix mark over "PROJECT PHOENIX") for about two seconds, then Home with its four workout entries.
+Until the EULA is accepted, every launch opens on it. After that, a cold start shows the splash (the app's rhino mark over "PROJECT PHOENIX") for about two seconds, then Home with its four workout entries.
 
 ## Sub-features
 
 - `first-run-eula` gates the app until the user scrolls the agreement to its end, ticks the age box and accepts.
-- `splash-mark` shows the logo over the dark background with ember particles.
+- `splash-mark` shows the app icon art, rounded, over the dark background.
 - `splash-home` hands off to Home without a blank frame.
 
 ## How to get to it (user POV)

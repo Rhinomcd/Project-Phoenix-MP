@@ -148,6 +148,7 @@ sealed class WorkoutState {
         val supersetLabel: String? = null,
         /** Index in the loaded routine of the exercise whose next set the rest screen configures. */
         val nextExerciseIndex: Int? = null,
+        val isRestored: Boolean = false,
     ) : WorkoutState()
 }
 
@@ -163,6 +164,7 @@ sealed class RoutineFlowState {
     data class Overview(
         val routine: Routine,
         val selectedExerciseIndex: Int = 0,
+        val allowAutoStart: Boolean = true,
     ) : RoutineFlowState()
 
     /** Ready to start a specific set (focused view with adjustments) */
@@ -394,6 +396,8 @@ data class WorkoutParameters(
     val eccentricLoad: EccentricLoad = EccentricLoad.LOAD_100,
     // Just Lift rest timer (0 = off, 5-300 in 5s increments)
     val justLiftRestSeconds: Int = 0,
+    /** While a custom warmup owns [reps], keep the user's working target for the next start. */
+    val workingRepsAfterWarmup: Int? = null,
 ) {
     /** True if this is an Echo workout */
     val isEchoMode: Boolean get() = programMode == ProgramMode.Echo

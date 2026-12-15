@@ -1722,16 +1722,17 @@ class ActiveSessionEngine(
             ),
         )
         restoredTeardownRetryOwner = guardOwner
+        val routine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
+        val next = flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
+        val upcoming = next?.let { routine.exercises.getOrNull(it.first) }
         coordinator._workoutState.value = WorkoutState.Resting(
             restSecondsRemaining = remainingSeconds,
-            nextExerciseName = (
-                preparation.postRestoreRoutine?.exercises?.getOrNull(document.sourceExerciseIndex)
-                    ?: preparation.sourceExercise
-                ).exercise.displayName,
-            isLastExercise = false,
-            currentSet = document.sourceSetIndex + 1,
-            totalSets = preparation.sourceExercise.setReps.size,
-            nextExerciseIndex = document.sourceExerciseIndex,
+            nextExerciseName = upcoming?.exercise?.displayName.orEmpty(),
+            isLastExercise = next == null,
+            currentSet = next?.second ?: 0,
+            totalSets = upcoming?.sets ?: 0,
+            nextExerciseIndex = next?.first,
+            isRestored = true,
         )
         beforeRestoredRoutineFlowPublicationForTest?.invoke()
         coordinator._routineFlowState.value = RoutineFlowState.SetReady(
@@ -8674,6 +8675,7 @@ class ActiveSessionEngine(
                         effectiveParams.copy(
                             weightPerCableKg = warmupWeight,
                             reps = warmupSet.reps,
+                            workingRepsAfterWarmup = effectiveParams.reps,
                             warmupReps = Constants.DEFAULT_WARMUP_REPS, // Preserving 3-rep firmware warmup buffer for calibration
                             isAMRAP = false, // Warm-up sets are always fixed reps
                         )
@@ -12080,6 +12082,7 @@ class ActiveSessionEngine(
             // and immediately advance to the next warm-up set or working phase.
             val warmupSetIdx = coordinator._currentWarmupSetIndex.value
             if (warmupSetIdx >= 0 && currentExercise != null) {
+                val workingReps = params.workingRepsAfterWarmup ?: currentExercise.reps
                 val nextWarmupIdx = warmupSetIdx + 1
                 if (nextWarmupIdx < currentExercise.warmupSets.size) {
                     // More warm-up sets remaining
@@ -12096,7 +12099,7 @@ class ActiveSessionEngine(
                     // Restore working weight in params before startWorkout overrides it
                     val workingWeight = resolveOccurrenceSetWeight(currentExercise, 0)
                     coordinator._workoutParameters.update { p ->
-                        p.copy(weightPerCableKg = workingWeight, reps = currentExercise.setReps.firstOrNull() ?: 10)
+                        p.copy(weightPerCableKg = workingWeight, reps = workingReps, workingRepsAfterWarmup = null)
                     }
                     ifCurrent(lease, "warmup_successor_start") {
                         startWorkout(skipCountdown = true)
@@ -12119,7 +12122,9 @@ class ActiveSessionEngine(
                     coordinator._workoutParameters.update { p ->
                         p.copy(
                             weightPerCableKg = workingWeight,
-                            reps = currentExercise.setReps.firstOrNull() ?: 10,
+                            reps = workingReps,
+                            workingRepsAfterWarmup = null,
+                            isAMRAP = currentExercise.isAmrapSet(0),
                             warmupReps = Constants.DEFAULT_WARMUP_REPS,
                         )
                     }
@@ -13852,7 +13857,7 @@ class ActiveSessionEngine(
                     coordinator._currentWarmupSetIndex.value = -1
                 }
                 resetAutoStopState()
-                startWorkoutOrSetReady(lease, autoplay, keepRestEdits = nextSetWaitsForTrainer && preserveRestEdits)
+                startWorkoutOrSetReady(lease, autoplay, keepRestEdits = preserveRestEdits)
                 if (!autoplay) {
                     // Manual progression lets SetReady seed destination defaults first.
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)
@@ -13872,7 +13877,7 @@ class ActiveSessionEngine(
                 // Leaving Resting/SetSummary after SetReady setup strands the user on the
                 // rest/summary UI; once the SetReady state has preserved any rest-screen
                 // edits, flip the workout state to Idle so navigation can occur.
-                flowDelegate?.enterSetReady(nextExIdx, nextSetIdx)
+                startWorkoutOrSetReady(lease, autoplay = false, keepRestEdits = preserveRestEdits)
                 applyPendingRestRackSelection(nextExIdx to nextSetIdx)
                 coordinator._workoutState.value = WorkoutState.Idle
             } else {
@@ -13881,7 +13886,7 @@ class ActiveSessionEngine(
                 if (autoplay) {
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)
                 }
-                startWorkoutOrSetReady(lease, autoplay, keepRestEdits = nextSetWaitsForTrainer && preserveRestEdits)
+                startWorkoutOrSetReady(lease, autoplay, keepRestEdits = preserveRestEdits)
                 if (!autoplay) {
                     // SetReady republishes this entry's defaults even for a later set.
                     applyPendingRestRackSelection(nextExIdx to nextSetIdx)

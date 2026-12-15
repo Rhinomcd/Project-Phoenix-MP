@@ -1,12 +1,12 @@
 # Workout HUD and rest
 
-During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep counter (warm-up `n / 3`, then working reps against the target) and the load gauge. Between sets the rest screen counts down and shows what's next: the next exercise, its mode, and which set comes next (`Set 1 of 2`).
+During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep counter (warm-up `n / 3`, then working reps against the target) and the load gauge. Between sets the rest screen counts down and shows what's next: the next exercise, its mode, and its remaining sets as reps × sets (`Next: 8 × 2`).
 
 ## Sub-features
 
-- `hud-warmup` shows `WARMUP n / 3` until the warm-up reps are done.
+- `hud-warmup` shows `WARMUP n / 3` and, under it, the working set's target (`Then 10 working reps`, `Then AMRAP`, or `Then a 45s working set` for a timed cable set). Custom warmups keep the working target you chose on Set Ready.
 - `hud-working` shows the working counter and `n / target`.
-- `rest-up-next` shows the next exercise, its mode and `Set X of Y`.
+- `rest-up-next` shows the next exercise and `Next: <reps × sets>`; differing targets read `10, 8 × 2`. After a restart, the phone and watch show the planned next set. A drop-set offer or retry replaces the normal preview on the phone.
 - `rest-controls` shows `+30s`, `Pause`, `Reset`, `Skip Rest`, `End Workout`.
 
 ## How to get to it (user POV)
@@ -15,16 +15,26 @@ During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep coun
 
 ## Driving it with the shell harness
 
-No trainer on the emulator, so these run as host tests that render the production `WorkoutTab`:
+Run these host tests against the production workout screens with a simulated trainer.
 
-- **Warm-up.** `UxWorkoutHudTest` renders `WorkoutTab` with `Scenario.WARMUP` (`RepCount(warmupReps = 1, isWarmupComplete = false)`); the counter reads `1 / 3`.
-- **Rest.** `UxWorkoutProgressTest` renders rest after set two of three. Check for `Exercise 4 of 6 · 7 sets left`. The next exercise begins at `Exercise 5 of 6 · 6 sets left`. Inspect `rest-progress-393x852.png` for `UP NEXT`, `Overhead Press` and `Set 3 of 3`. The test asserts the progress line only.
-- **Rest controls.** `UxBetweenSetsLayoutTest` checks the paused buttons and verifies that the upcoming exercise index selects cable or bodyweight controls.
-- **Fit.** `UxWorkoutHudTest.smallPortrait|portrait|landscape|largeLandscape` render every HUD scenario at several text scales and fail on any clipped or overlapping text.
-- **Run.** `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' --tests '*UxBetweenSetsLayoutTest*'`. PNGs: `shared/build/reports/ux-fix/hud-*.png`.
+- `UxWorkoutHudTest` checks that `1 / 3` warmup reps appear with `Then 12 working reps`. It covers a five-rep custom warmup, AMRAP and a 45-second timed set. The layout tests check text at multiple sizes in portrait and landscape.
+- `WarmupProgressionTest` changes 8 to 10 on Set Ready and checks both warmups and the working set. `DWSMRoutineFlowTest` edits the reps during rest before the same lift changes mode. Skip Rest must open Set Ready with the edit.
+- On iOS, run `./gradlew -Pskip.supabase.check=true :shared:iosSimulatorArm64Test --tests '*RestRetryPreviewTest*'`. After restoring a failed final set, check that the retry offer appears without “Workout Complete”.
+- `restUpNextShowsTheNextExerciseAsRepsTimesSetsLeft` checks that two sets of eight show `Next: 8 × 2`.
+- `restoredRestPreviewsThePlanAndLiveRestAllowsEdits` and `RestoredRuntimeTimerTest` cover a 12, 8, 8 exercise. After recovery, the first rest shows `Next: 8 × 2`. Skip Rest opens Set Ready at 8 reps. Change the slider to 10 during a live rest and check for `Next: 10, 8`.
+- `UxWorkoutProgressTest` checks the progress line after set two of three. Look for `Exercise 4 of 6 · 7 sets left`, then `Exercise 5 of 6 · 6 sets left` on the next exercise. Inspect `rest-progress-393x852.png` for the exercise name and set count.
+- `UxBetweenSetsLayoutTest` checks the pause controls and the cable and bodyweight controls for the upcoming exercise.
+
+```sh
+./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest \
+  --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' \
+  --tests '*UxBetweenSetsLayoutTest*' --tests '*RestoredRuntimeTimerTest*'
+```
+
+Inspect the `hud-*.png` and `rest-*.png` captures in `shared/build/reports/ux-fix/`.
 
 ## Gotchas
 
 - `WorkoutState.Resting.currentSet` is the 0-based index of the next set, not the one just finished.
-- The rest screen's reps slider edits the next set only.
+- A restored rest shows a preview. Make changes on Set Ready after Skip Rest. Changing the saved command during recovery would invalidate the resume state.
 - Echo sets still carry a rep target; only Just Lift has none.

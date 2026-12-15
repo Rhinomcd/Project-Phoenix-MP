@@ -309,6 +309,7 @@ class UxBetweenSetsLayoutTest {
 
                         Case.AMRAP_NEXT -> {
                             if (!exists("AMRAP")) failures += "$name: the AMRAP set does not read AMRAP"
+                            if (!exists("Next: AMRAP, 10 × 2")) failures += "$name: missing AMRAP in the next set preview"
                             val steppers = rule.onAllNodes(hasContentDescription("Decrease"), useUnmergedTree = true).fetchSemanticsNodes().size
                             if (steppers != 1) failures += "$name: expected only the weight stepper for AMRAP, found $steppers"
                         }
@@ -449,7 +450,13 @@ class UxBetweenSetsLayoutTest {
             name = "Legs",
             exercises = listOf(
                 RoutineExercise(id = "re1", exercise = squat, orderIndex = 0, weightPerCableKg = 45.4f),
-                RoutineExercise(id = "re2", exercise = next, orderIndex = 1, weightPerCableKg = if (next.isBodyweight) 0f else 40f),
+                RoutineExercise(
+                    id = "re2",
+                    exercise = next,
+                    orderIndex = 1,
+                    weightPerCableKg = if (next.isBodyweight) 0f else 40f,
+                    setReps = listOf(if (case == Case.AMRAP_NEXT) null else 10, 10, 10),
+                ),
                 RoutineExercise(id = "re3", exercise = Exercise(name = "Standing Calf Raise", muscleGroup = "Legs", isBodyweightOverride = false), orderIndex = 2, weightPerCableKg = 30f),
             ),
         )

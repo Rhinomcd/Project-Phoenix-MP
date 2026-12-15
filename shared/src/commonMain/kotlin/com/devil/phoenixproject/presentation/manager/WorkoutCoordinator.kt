@@ -471,7 +471,15 @@ class WorkoutCoordinator(
 
     // Issue #108: Track if user manually adjusted weight during rest period
     // When true, preserve user's weight instead of reloading from exercise preset
-    internal var _userAdjustedWeightDuringRest = false
+    private val userAdjustedParametersDuringRest = MutableStateFlow(false)
+    internal var _userAdjustedWeightDuringRest: Boolean
+        get() = userAdjustedParametersDuringRest.value
+        set(value) {
+            userAdjustedParametersDuringRest.value = value
+        }
+
+    /** True when the next set runs the user's edited [workoutParameters] rather than the routine's plan. */
+    val nextSetUsesEditedParameters: StateFlow<Boolean> = userAdjustedParametersDuringRest.asStateFlow()
 
     // Deferred mid-set weight change: applied at next set start since sending a full
     // REGULAR_COMMAND mid-set faults the machine (BLE exercise packet lifecycle).

@@ -99,7 +99,7 @@
     <string name="label_essentials">Essenziali</string>
     <string name="label_recent">Recenti</string>
     <string name="cd_filter_essentials">Mostra solo gli esercizi essenziali</string>
-    <string name="cd_phoenix_logo">Logo Phoenix</string>
+    <string name="cd_phoenix_logo">Logo del rinoceronte</string>
 
     <!-- Shared/opened routine CSV files (#1242) -->
     <string name="routine_csv_imported_builder">Importato nel Builder: %1$s</string>

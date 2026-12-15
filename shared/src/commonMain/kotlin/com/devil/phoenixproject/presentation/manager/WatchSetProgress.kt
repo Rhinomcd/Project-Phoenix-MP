@@ -189,8 +189,8 @@ private class WatchSetProjection(
                     nextIndex != s.exerciseIndex && nextSet == 0 && next.warmupSets.isNotEmpty() && !next.exercise.isBodyweight
                 }
                 val described = describe(WatchSetPhase.REST, next, nextIndex, nextSet, warmup)
-                // Phoenix loads the next set's parameters into the rest screen, except for bodyweight sets.
-                val liveIsNext = params.selectedExerciseId == next.exercise.id && !next.exercise.isBodyweight
+                // A restored rest holds the finished set's command, even when the same lift is next.
+                val liveIsNext = !state.isRestored && params.selectedExerciseId == next.exercise.id && !next.exercise.isBodyweight
                 if (warmup != null) {
                     val workingKg = if (liveIsNext) params.weightPerCableKg else next.setWeightsPerCableKg.getOrNull(0) ?: next.weightPerCableKg
                     val echoLevel = params.echoLevel.takeIf { liveIsNext }

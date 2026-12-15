@@ -1058,6 +1058,7 @@ class DWSMRoutineFlowTest {
             harness.dwsm.coordinator.workoutParameters.value.copy(progressionRegressionKg = 2.5f),
         )
         assertTrue(harness.dwsm.coordinator._userAdjustedWeightDuringRest)
+        assertTrue(harness.dwsm.coordinator.nextSetUsesEditedParameters.value)
 
         harness.dwsm.jumpToExercise(1)
         advanceUntilIdle()
@@ -1070,6 +1071,7 @@ class DWSMRoutineFlowTest {
             "Jumping exercises must load the destination progression, not a rest edit from the previous exercise.",
         )
         assertEquals(false, harness.dwsm.coordinator._userAdjustedWeightDuringRest)
+        assertEquals(false, harness.dwsm.coordinator.nextSetUsesEditedParameters.value)
         harness.cleanup()
     }
 
@@ -1525,6 +1527,7 @@ class DWSMRoutineFlowTest {
             state,
             "enterRoutineOverview should set routineFlowState to Overview",
         )
+        assertTrue(state.allowAutoStart)
         assertEquals(
             0,
             state.selectedExerciseIndex,
@@ -1691,6 +1694,7 @@ class DWSMRoutineFlowTest {
             state,
             "returnToOverview should transition back to Overview",
         )
+        assertFalse(state.allowAutoStart)
         assertEquals(
             0,
             state.selectedExerciseIndex,
@@ -2392,6 +2396,39 @@ class DWSMRoutineFlowTest {
         )
 
         harness.cleanup()
+    }
+
+    @Test
+    fun sameExercise_skipRestKeepsEditedRepsAtManualModeChange() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val routine = createLegsStyleRoutine()
+            routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.setActiveSummaryCountdownSeconds(5)
+            harness.dwsm.loadRoutine(routine)
+            advanceUntilIdle()
+            harness.coordinator._currentSetIndex.value = 1
+            harness.coordinator._workoutState.value = WorkoutState.Resting(
+                restSecondsRemaining = 20,
+                nextExerciseName = "Lunge",
+                isLastExercise = false,
+                currentSet = 0,
+                totalSets = 1,
+            )
+            harness.dwsm.updateWorkoutParameters(harness.coordinator.workoutParameters.value.copy(reps = 11))
+            harness.dwsm.skipRest()
+            advanceUntilIdle()
+
+            val ready = assertIs<RoutineFlowState.SetReady>(harness.coordinator.routineFlowState.value)
+            assertEquals(1, ready.exerciseIndex)
+            assertIs<WorkoutState.Idle>(harness.coordinator.workoutState.value)
+            assertEquals(ProgramMode.TUT, harness.coordinator.workoutParameters.value.programMode)
+            assertEquals(11, ready.adjustedReps)
+            assertEquals(11, harness.coordinator.workoutParameters.value.reps)
+        } finally {
+            harness.cleanup()
+        }
     }
 
     /**

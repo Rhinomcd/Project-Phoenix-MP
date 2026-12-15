@@ -42,6 +42,7 @@ import com.devil.phoenixproject.data.repository.ProfileContextUnavailableExcepti
 import com.devil.phoenixproject.data.repository.ProfileEquipmentRackRepository
 import com.devil.phoenixproject.data.repository.RepNotification
 import com.devil.phoenixproject.data.repository.RestoredTeardownSeedSnapshot
+import com.devil.phoenixproject.data.repository.SourceSetDefaults
 import com.devil.phoenixproject.data.repository.StaleProfileContextException
 import com.devil.phoenixproject.data.repository.TrainingCycleRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
@@ -1270,21 +1271,28 @@ class ActiveSessionEngine(
         val coordinatePlans = plannedSets.filter { it.setNumber == document.sourceSetIndex }
         if (coordinatePlans.size > 1) return false
         val plannedSet = coordinatePlans.singleOrNull()
-        val copiedTarget = preparation.matchesCopiedSettings(source) &&
-            !source.isAmrap && !source.isTimed && !source.isBodyweight &&
-            source.targetReps == source.commandTemplate.reps
+        val defaults = document.sourceSetDefaults
+        if (defaults != null) {
+            if (document.addedSets.isEmpty() || preparation.sourceExercise.addedSet(document.sourceSetIndex) != null) return false
+            if (defaults != preparation.sourceExercise.setDefaults(document.sourceSetIndex)) return false
+        }
+        val editedTarget = defaults != null && !source.isAmrap && !source.isTimed && !source.isBodyweight
+        if (editedTarget && source.targetReps != source.commandTemplate.reps) return false
         val plannedSetMatches = if (document.plannedSetId == null) {
             plannedSet == null &&
                 document.logicalSetKey.setKind == preparation.semanticSetType &&
-                (source.targetReps == preparation.targetReps || copiedTarget) &&
+                (source.targetReps == preparation.targetReps || editedTarget) &&
                 source.isAmrap == (preparation.semanticSetType == SetType.AMRAP)
         } else {
             plannedSet?.id == document.plannedSetId &&
                 plannedSet.routineExerciseId == document.routineExerciseId &&
                 plannedSet.setType == document.logicalSetKey.setKind &&
-                ((plannedSetTargetMatchesSourceCommand(plannedSet, source) &&
-                    source.targetReps == plannedSet.executionTargetReps(source)) ||
-                    (copiedTarget && plannedSet.targetReps == preparation.targetReps)) &&
+                (if (editedTarget) {
+                    plannedSet.targetReps == preparation.targetReps
+                } else {
+                    plannedSetTargetMatchesSourceCommand(plannedSet, source) &&
+                        source.targetReps == plannedSet.executionTargetReps(source)
+                }) &&
                 source.isAmrap == (plannedSet.setType == SetType.AMRAP) &&
                 sameNullableMachineWeight(plannedSet.targetWeightKg, source.programmedBaseWeightPerCableKg)
         }
@@ -1391,7 +1399,7 @@ class ActiveSessionEngine(
             source.isBodyweight == exercise.exercise.isBodyweight &&
             source.isCableExercise == !exercise.exercise.isBodyweight &&
             source.physicalCableCount == exercise.exercise.preferredCableCount &&
-            sourceCommandMatchesPreparation(source, preparation) &&
+            sourceCommandMatchesPreparation(source, preparation, document.sourceSetDefaults) &&
             document.restTransitionPlan != null
     }
 
@@ -1409,35 +1417,31 @@ class ActiveSessionEngine(
         setType == SetType.AMRAP || source.isTimed || source.isBodyweight
     }
 
-    // The user can edit the original set before tapping Add set. In that case the copy
-    // records the settings the source ran, while the saved routine retains its defaults.
-    private fun RoutineRecoveryPreparation.matchesCopiedSettings(source: RestoredRetrySourceContext): Boolean {
-        val command = source.commandTemplate
-        return sourceExercise.addedSets.any { set ->
-            set.copiedFrom == sourceSetIndex &&
-                (if (source.isAmrap) set.reps == null else set.reps == command.reps) &&
-                (!source.isEcho || (set.echoLevel == command.echoLevel && set.eccentricLoad == command.eccentricLoad)) &&
-                sameMachineWeight(set.progressionKg, command.progressionRegressionKg)
-        }
-    }
+    private fun RoutineExercise.setDefaults(index: Int) = SourceSetDefaults(
+        reps = setReps.getOrNull(index).takeUnless { isAmrapSet(index) },
+        echoLevel = getEchoLevelForSet(index),
+        eccentricLoad = getEccentricLoadForSet(index),
+        progressionKg = getProgressionForSet(index),
+    )
+
+    private fun SourceSetDefaults.matches(command: WorkoutParameters): Boolean =
+        (reps == null || reps == command.reps) &&
+            echoLevel == command.echoLevel &&
+            eccentricLoad == command.eccentricLoad &&
+            sameMachineWeight(progressionKg, command.progressionRegressionKg)
 
     private fun sourceCommandMatchesPreparation(
         source: RestoredRetrySourceContext,
         preparation: RoutineRecoveryPreparation,
+        savedDefaults: SourceSetDefaults?,
     ): Boolean {
         val exercise = preparation.sourceExercise
         val template = source.commandTemplate
         val expectedAmrap = preparation.semanticSetType == SetType.AMRAP
-        val expectedReps = exercise.setReps.getOrNull(preparation.sourceSetIndex) ?: exercise.reps
         val expectedWarmupReps = if (source.isBodyweight) 0 else Constants.DEFAULT_WARMUP_REPS
-        val index = preparation.sourceSetIndex
-        // AMRAP has no rep target. Autoplay sends zero, while Set Ready may retain a count.
-        val settingsMatch = (expectedAmrap || template.reps == expectedReps) &&
-            template.echoLevel == exercise.getEchoLevelForSet(index) &&
-            template.eccentricLoad == exercise.getEccentricLoadForSet(index) &&
-            sameMachineWeight(template.progressionRegressionKg, exercise.getProgressionForSet(index))
+        // An edited set already matched its saved routine defaults before the durability check.
         return template.programMode == exercise.programMode &&
-            (settingsMatch || preparation.matchesCopiedSettings(source)) &&
+            (savedDefaults != null || exercise.setDefaults(preparation.sourceSetIndex).matches(template)) &&
             template.selectedExerciseId == exercise.exercise.id &&
             template.stopAtTop == exercise.stopAtTop &&
             template.stallDetectionEnabled == exercise.stallDetectionEnabled &&
@@ -13333,6 +13337,9 @@ class ActiveSessionEngine(
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
             addedSets = additions,
+            sourceSetDefaults = if (additions.isNotEmpty() && sourceExercise.addedSet(identity.setIndex) == null) {
+                sourceExercise.setDefaults(identity.setIndex).takeUnless { it.matches(command) }
+            } else null,
             completedSets = coordinator._completedRoutineSetKeys.value.groupBy({ exercises[it.first].id }, { it.second }),
             exerciseSubstitutions = exerciseSubstitutionsOf(coordinator._loadedRoutine.value),
             performedAlternates = (

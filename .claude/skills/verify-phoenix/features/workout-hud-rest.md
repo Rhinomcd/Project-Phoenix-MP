@@ -18,9 +18,10 @@ During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep coun
 No trainer on the emulator, so these run as host tests that render the production `WorkoutTab`:
 
 - **Warm-up.** `UxWorkoutHudTest` renders `WorkoutTab` with `Scenario.WARMUP` (`RepCount(warmupReps = 1, isWarmupComplete = false)`); the counter reads `1 / 3`.
-- **Rest.** Render `WorkoutTab` with `WorkoutState.Resting(nextExerciseIndex = …, currentSet = …)` and a `loadedRoutine`; `Issue1360RestTimerUiTest` drives `RestTimerCard` directly.
+- **Rest.** `UxWorkoutProgressTest` renders rest after set two of three. Check for `Exercise 4 of 6 · 7 sets left`. The next exercise begins at `Exercise 5 of 6 · 6 sets left`. Inspect `rest-progress-393x852.png` for `UP NEXT`, `Overhead Press` and `Set 3 of 3`. The test asserts the progress line only.
+- **Rest controls.** `UxBetweenSetsLayoutTest` checks the paused buttons and verifies that the upcoming exercise index selects cable or bodyweight controls.
 - **Fit.** `UxWorkoutHudTest.smallPortrait|portrait|landscape|largeLandscape` render every HUD scenario at several text scales and fail on any clipped or overlapping text.
-- **Run.** `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxWorkoutHudTest*'`. PNGs: `shared/build/reports/ux-fix/hud-*.png`.
+- **Run.** `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' --tests '*UxBetweenSetsLayoutTest*'`. PNGs: `shared/build/reports/ux-fix/hud-*.png`.
 
 ## Gotchas
 

@@ -1,25 +1,20 @@
 #!/usr/bin/env bash
 # Read-only readiness check for the verify-phoenix device harness.
-# Usage: doctor.sh <agent-device-path>
+# Usage: doctor.sh <agent-device-path> <hostId from device_open>
 set -uo pipefail
 
 ad="${1:-}"
 pkg="com.devil.phoenixproject.debug"
 root="$(git rev-parse --show-toplevel)"
 apk="$root/androidApp/build/outputs/apk/debug/androidApp-debug.apk"
-inputs=(shared androidApp third_party gradle '*.gradle.kts')
 
 fail() { echo "FAIL $*"; exit 1; }
 
 [ -n "$ad" ] && [ -x "$ad" ] || fail "agent-device path missing; call device_open and pass its command path"
-[ -f "$apk" ] || fail "no debug APK at $apk; run ./gradlew -Pskip.supabase.check=true :androidApp:assembleDebug"
-
-# Checkouts and edits bump file mtimes, so an APK older than any build input was built from other code.
-apk_time=$(stat -c %Y "$apk")
-newest=$(cd "$root" && { git ls-files -z -- "${inputs[@]}"; git ls-files -z --others --exclude-standard -- "${inputs[@]}"; if [ -f local.properties ]; then printf "local.properties\0"; fi; } \
-  | xargs -0 stat -c '%Y %n' 2>/dev/null | sort -n | tail -1)
-[ "$apk_time" -ge "${newest%% *}" ] || fail "APK ($(date -d "@$apk_time" '+%F %T')) is older than ${newest#* } ($(date -d "@${newest%% *}" '+%F %T')); rebuild"
-echo "OK apk $(date -d "@$apk_time" '+%F %T') is newer than every build input at $(git -C "$root" rev-parse --short HEAD)"
+[ "${2:-}" = local ] || fail "the APK hash check requires the local Android host from device_open"
+[ -z "${ADB_SERVER_SOCKET:-}${ANDROID_ADB_SERVER_ADDRESS:-}${ANDROID_ADB_SERVER_PORT:-}" ] || fail "use the local default ADB server"
+"$root/.claude/skills/verify-phoenix/build-apk.sh" --check || fail "APK or inputs changed, or no build receipt. Run .claude/skills/verify-phoenix/build-apk.sh"
+echo "OK APK matches the build inputs at $(git -C "$root" rev-parse --short HEAD)"
 
 serial=$("$ad" devices --json 2>/dev/null | jq -r '.data.devices | select(length == 1) | .[0] | select(.platform == "android") | .id')
 [ -n "$serial" ] || fail "agent-device is not bound to exactly one Android device; call device_open again"

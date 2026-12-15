@@ -18,9 +18,9 @@ iOS shares the Compose UI (`shared/src/phoneMain`). No iOS simulator is driven b
 
 Device harness:
 
-1. Build: `./gradlew -Pskip.supabase.check=true :androidApp:assembleDebug` (several minutes cold). Output: `androidApp/build/outputs/apk/debug/androidApp-debug.apk`, package `com.devil.phoenixproject.debug`. Check the exit code and the APK's timestamp; a build piped through `tail` reports the pipe's status, not Gradle's.
+1. Run `.claude/skills/verify-phoenix/build-apk.sh` from the project root (several minutes cold). Output: `androidApp/build/outputs/apk/debug/androidApp-debug.apk`, package `com.devil.phoenixproject.debug`. Check the build helper’s exit code before installing.
    - `Timeout waiting to lock journal cache (~/.gradle/caches/journal-1)` means another project's Gradle daemon holds the shared cache. Don't stop it. Build with a private home that reads dependencies from the shared cache: `export GRADLE_USER_HOME=$HOME/.cache/phoenix-gradle GRADLE_RO_DEP_CACHE=$HOME/.gradle/caches`, after hard-linking the wrapper once: `mkdir -p $HOME/.cache/phoenix-gradle/wrapper/dists && cp -al $HOME/.gradle/wrapper/dists/gradle-9.8.2-bin $HOME/.cache/phoenix-gradle/wrapper/dists/` (match the version in `gradle/wrapper/gradle-wrapper.properties`). The first build in that home compiles cold.
-2. Open the emulator for this thread: `device_list`, then `device_open` with its `hostId` and `deviceId`. Keep the returned `agent-device` path; call it `$AD` below. It is bound to that device and session, so it takes no device flags. Never drive the device with `adb`/`simctl` UI commands.
+2. Choose an Android emulator on the local Linux host with the default ADB server. Run `device_list`, then `device_open` with its `hostId` and `deviceId`. Save the returned `agent-device` path as `$AD` and the returned `device.hostId` as `$HOST_ID`. The hash check requires the local host because emulator serials repeat across hosts. The command already selects the device and session. Never drive the device with `adb`/`simctl` UI commands.
 3. Install and launch: `$AD install com.devil.phoenixproject.debug androidApp/build/outputs/apk/debug/androidApp-debug.apk`, then `$AD open com.devil.phoenixproject.debug --relaunch`.
 4. Ready: `$AD snapshot -i` lists the bottom tabs `Analytics`, `Insights`, `Home`, `Profile`, `Settings`. An app with no accepted EULA (fresh install or cleared data) opens on the EULA instead; accept it once ([launch-splash](features/launch-splash.md#first-run-eula)), then the splash (about 2 s) hands off to Home. Installing over the existing app keeps the acceptance.
 
@@ -31,12 +31,12 @@ Shell harness: no launch. Each test class builds its own `RoutineCompleteRuntime
 Run before driving and whenever something looks off:
 
 ```bash
-.claude/skills/verify-phoenix/doctor.sh "$AD"
+.claude/skills/verify-phoenix/doctor.sh "$AD" "$HOST_ID"
 ```
 
 It prints four `OK` lines or the first `FAIL` (exit 1), and changes nothing:
 
-1. The debug APK is newer than every tracked or untracked build input (`shared`, `androidApp`, `third_party`, `gradle`, `*.gradle.kts`, `local.properties`). A checkout or edit bumps those mtimes, so an APK from another branch fails.
+1. The debug APK and inputs match the SHA-256 digests recorded by the build helper. The check includes added and deleted files, `local.properties` and integration environment variables. Run the helper again after changing inputs.
 2. The installed `com.devil.phoenixproject.debug` is that exact APK: the sha256 of its `base.apk` on the device (read with `adb shell`, serial from `$AD devices --json`) matches the local file. `versionName` is the same for every debug build, so it proves nothing.
 3. The foreground package (`$AD appstate`) is exactly `com.devil.phoenixproject.debug`. Another app with a `Settings` or `Home` label fails.
 4. The first-run EULA is not showing.
@@ -77,4 +77,4 @@ Use `@Config(sdk = [34], qualifiers = "w402dp-h874dp-xxhdpi")` (iPhone 17 Pro po
 
 ## Helpers
 
-- `doctor.sh <agent-device-path>`: read-only readiness check (above).
+- `doctor.sh <agent-device-path> <hostId>`: read-only readiness check (above).

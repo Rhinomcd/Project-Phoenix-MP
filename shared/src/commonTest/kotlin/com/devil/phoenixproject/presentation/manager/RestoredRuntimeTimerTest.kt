@@ -197,6 +197,49 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
+    fun `restart keeps the queued Echo set independent of later edits to the original`() = runTest {
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 1, repsPerSet = 8)
+        val press = plan.exercises.single().copy(programMode = ProgramMode.Echo)
+        val routine = plan.copy(exercises = listOf(press))
+        for (originalReps in listOf(8, 7)) {
+            val live = setReadyDWSM(routine)
+            val fresh = DWSMTestHarness(this)
+            val changed = DWSMTestHarness(this)
+            try {
+                live.setActiveSummaryCountdownSeconds(10)
+                live.fakeBleRepo.simulateConnect("Vee_Test")
+                runCurrent()
+                live.dwsm.updateSetReadyReps(6)
+                live.dwsm.updateSetReadyEccentricLoad(50)
+                live.dwsm.addSetFromReady()
+                live.dwsm.updateSetReadyReps(originalReps)
+                live.dwsm.startSetFromReady()
+                runCurrent()
+                val saved = finishToRest(live, reps = originalReps)
+                assertEquals(originalReps, saved.sourceAuthority.targetReps)
+                resumeAfterRest(fresh, routine, saved)
+                assertEquals(1, fresh.coordinator.currentSetIndex.value)
+                assertEquals(6, fresh.coordinator.workoutParameters.value.reps)
+                assertEquals(EccentricLoad.LOAD_50, fresh.coordinator.workoutParameters.value.eccentricLoad)
+
+                val edited = routine.copy(exercises = listOf(press.copy(setReps = listOf(9))))
+                changed.fakeExerciseRepo.addExercise(press.exercise)
+                installExistingTimerRuntime(changed, edited, saved)
+                runCurrent()
+                val handle = assertIs<RoutineResumeDiscovery.Candidate>(
+                    changed.dwsm.discoverRoutineResume(edited, RoutineLaunchOrigin.DAILY_ROUTINES),
+                ).handle
+                assertIs<ActiveWorkoutRuntimeResumeResult.ManualSetReady>(changed.dwsm.resumeRoutine(handle))
+            } finally {
+                live.cleanup()
+                fresh.cleanup()
+                changed.cleanup()
+                runCurrent()
+            }
+        }
+    }
+
+    @Test
     fun `restart honors edits made on the added set after it was queued`() = runTest {
         val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
         val routine = plan.copy(exercises = plan.exercises.map {

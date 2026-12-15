@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
 interface FitnessHubTelemetry {
+    /** Only sessions with recorded reps or a completed timer qualify for upload. */
     suspend fun revisions(sessions: List<WorkoutSession>): Map<String, String>
     suspend fun encode(session: WorkoutSession, revision: String): String
 }
@@ -50,6 +51,9 @@ internal class SqlFitnessHubTelemetry(
         val byId = sessions.associateBy { it.id }
         byId.keys.chunked(500).flatMap { ids ->
             queries.selectHubRevisions(ids).executeAsList()
+        }.filter { row ->
+            val session = byId.getValue(row.id)
+            session.workingReps > 0 || session.totalReps > 0 || (session.duration > 0 && row.timedCount > 0)
         }.associate { row ->
             val session = byId.getValue(row.id)
             check(row.profile_id == session.profileId)

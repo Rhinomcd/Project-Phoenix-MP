@@ -88,10 +88,12 @@ class FitnessHubSync(
         var span: Span? = null
         try {
             val windowStartMs = recentWindowStartMs()
-            val sessions = workoutRepository.getAllSessions(profileId).first()
-                .filter { it.workingReps > 0 || it.totalReps > 0 }
+            val candidates = workoutRepository.getAllSessions(profileId).first()
+                .filter { it.profileId == profileId }
                 .filter { window == FitnessHubWindow.ALL || it.timestamp >= windowStartMs }
                 .sortedBy { it.timestamp }
+            val revisions = telemetry.revisions(candidates)
+            val sessions = candidates.filter { it.id in revisions }
             if (sessions.isEmpty()) {
                 setStatus(_status.value.copy(sending = false))
                 return
@@ -100,16 +102,28 @@ class FitnessHubSync(
             // A failed or interrupted send must still retry after the seven-day window rolls over.
             val backfilled = settings.getBoolean(backfillKey(profileId), false)
             settings.putBoolean(backfillKey(profileId), false)
-            val revisions = telemetry.revisions(sessions)
             val csv = withContext(Dispatchers.Default) {
                 CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE, revisions)
             }
             val missing = client.importWorkouts(config, csv, force).toSet()
             val byId = sessions.associateBy { it.id }
+            var incomplete = false
             for (id in missing) {
                 val session = byId.getValue(id)
-                client.importRecording(config, id, telemetry.encode(session, revisions.getValue(id)))
+                try {
+                    val recording = telemetry.encode(session, revisions.getValue(id))
+                    client.importRecording(config, id, recording)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: FitnessHubException) {
+                    if (e.failure != FitnessHubFailure.RECORDING) throw e
+                    incomplete = true
+                } catch (_: Exception) {
+                    // One unreadable local curve must not starve all newer sets on every retry.
+                    incomplete = true
+                }
             }
+            if (incomplete) throw FitnessHubException(FitnessHubFailure.RECORDING)
             if (backfilled || window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
             setStatus(FitnessHubStatus(configured = true, lastSuccessMs = nowMs(), consecutiveFailures = 0))
         } catch (e: CancellationException) {
@@ -153,6 +167,7 @@ class FitnessHubSync(
 
     private fun activeProfileId(): String? =
         (userProfileRepository.activeProfileContext.value as? ActiveProfileContext.Ready)?.profile?.id
+            ?.takeIf { it == "default" } // This personal build has one owner's hub, shared by no other profile.
 
     private fun backfillKey(profileId: String) = "fitness_hub_telemetry_v1_$profileId"
 

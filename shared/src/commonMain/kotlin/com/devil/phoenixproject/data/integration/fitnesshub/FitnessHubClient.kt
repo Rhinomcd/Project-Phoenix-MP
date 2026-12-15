@@ -20,6 +20,7 @@ enum class FitnessHubFailure(val message: String) {
     REJECTED("Hub rejected the token"),
     UNREACHABLE("Hub unreachable (is Tailscale on?)"),
     SERVER("Hub returned an error"),
+    RECORDING("Some sets could not be sent. Will retry."),
 }
 
 class FitnessHubException(val failure: FitnessHubFailure) : Exception(failure.message)
@@ -76,7 +77,11 @@ class FitnessHubClient(httpClientEngine: HttpClientEngine? = null) {
         val status = response.status
         if (status.isSuccess()) return response.bodyAsText()
         throw FitnessHubException(
-            if (status.value == 401 || status.value == 403) FitnessHubFailure.REJECTED else FitnessHubFailure.SERVER,
+            when (status.value) {
+                401, 403 -> FitnessHubFailure.REJECTED
+                400, 413 -> FitnessHubFailure.RECORDING
+                else -> FitnessHubFailure.SERVER
+            },
         )
     }
 

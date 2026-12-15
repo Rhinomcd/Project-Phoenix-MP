@@ -69,7 +69,13 @@ object CsvExporter {
                 val setOrder = (setOrderByExercise[exerciseKey] ?: 0) + 1
                 setOrderByExercise[exerciseKey] = setOrder
 
-                val row = buildRow(session, setOrder, weightUnit, timeZone)
+                // A completed timer can have a rep target but zero actual reps.
+                val exported = if (hubRevisions != null && session.totalReps == 0) {
+                    session.copy(reps = session.workingReps)
+                } else {
+                    session
+                }
+                val row = buildRow(exported, setOrder, weightUnit, timeZone)
                 sb.append(row)
                 if (hubRevisions != null) {
                     sb.append(',').append(escapeCsvField(session.id))

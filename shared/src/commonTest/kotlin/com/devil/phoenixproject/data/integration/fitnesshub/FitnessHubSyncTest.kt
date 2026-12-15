@@ -57,6 +57,33 @@ class FitnessHubSyncTest {
     }
 
     @Test
+    fun guestProfilesCannotSendToThePersonalHub() = runTest {
+        val fixture = Fixture()
+        fixture.profiles.setActiveProfileForTest("guest")
+        fixture.add("today", TODAY_MS, "Squat", profile = "guest")
+        fixture.sync().syncAutomatically()
+        fixture.sync().resend(FitnessHubWindow.ALL)
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test
+    fun unreadableOldCurveDoesNotBlockNewerSetsOrAcknowledgeHistory() = runTest {
+        val fixture = Fixture()
+        fixture.add("bad", OLD_MS, "Squat")
+        fixture.add("today", TODAY_MS, "RDL")
+        fixture.reply = """{"missingTelemetry":["bad","today"]}"""
+        fixture.recordingReply = """{"received":"today"}"""
+        val sync = fixture.sync()
+        sync.syncAutomatically()
+        assertTrue(fixture.bodies.last().contains("today"))
+        assertEquals(FitnessHubFailure.RECORDING.message, sync.status.value.lastError)
+        fixture.reply = """{"missingTelemetry":["bad"]}"""
+        sync.syncAutomatically()
+        assertTrue(fixture.bodies.last().contains(",bad,1.42"))
+        assertNull(sync.status.value.lastSuccessMs)
+    }
+
+    @Test
     fun withoutConfigMakesNoHttpCalls() = runTest {
         val fixture = Fixture()
         fixture.sync(config = null).syncAutomatically()
@@ -189,9 +216,10 @@ class FitnessHubSyncTest {
             },
         )
 
-        suspend fun add(id: String, timestamp: Long, exercise: String, reps: Int = 5) = workouts.saveSession(
+        suspend fun add(id: String, timestamp: Long, exercise: String, reps: Int = 5, profile: String = "default") = workouts.saveSession(
             WorkoutSession(
                 id = id,
+                profileId = profile,
                 timestamp = timestamp,
                 mode = "OldSchool",
                 reps = reps,
@@ -211,8 +239,12 @@ class FitnessHubSyncTest {
             userProfileRepository = profiles,
             settings = settings,
             telemetry = object : FitnessHubTelemetry {
-                override suspend fun revisions(sessions: List<WorkoutSession>) = sessions.associate { it.id to "1.42" }
-                override suspend fun encode(session: WorkoutSession, revision: String) = """{"id":"${session.id}","revision":"$revision"}"""
+                override suspend fun revisions(sessions: List<WorkoutSession>) =
+                    sessions.filter { it.totalReps > 0 }.associate { it.id to "1.42" }
+                override suspend fun encode(session: WorkoutSession, revision: String): String {
+                    check(session.id != "bad")
+                    return """{"id":"${session.id}","revision":"$revision"}"""
+                }
             },
             nowMs = { NOW_MS },
         )

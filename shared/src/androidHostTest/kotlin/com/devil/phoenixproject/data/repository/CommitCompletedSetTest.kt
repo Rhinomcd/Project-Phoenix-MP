@@ -101,6 +101,32 @@ class CommitCompletedSetTest {
     }
 
     @Test
+    fun `FitnessHub qualifies completed timed holds without inventing reps`() = runTest {
+        val hold = session().copy(totalReps = 0, workingReps = 0)
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
+        )
+        repository.saveSession(hold)
+        assertTrue(hub.revisions(listOf(hold)).isEmpty())
+        repository.commitCompletedSet(
+            session = hold,
+            metrics = emptyList(),
+            completedSet = completedSet().copy(
+                actualReps = 0, setEndReason = com.devil.phoenixproject.domain.model.SetEndReason.TIMER_EXPIRED,
+            ),
+            repMetrics = emptyList(),
+            repBiomechanics = emptyList(),
+        )
+        val revisions = hub.revisions(listOf(hold))
+        assertTrue(hold.id in revisions)
+        val csv = com.devil.phoenixproject.data.integration.CsvExporter.generateStrongCsv(
+            listOf(hold), com.devil.phoenixproject.domain.model.WeightUnit.LB, hubRevisions = revisions,
+        )
+        assertEquals("0", csv.lines().last().split(",")[6])
+    }
+
+    @Test
     fun `FitnessHub exports the saved set with both cables, curves and late heart data`() = runTest {
         repository.commitCompletedSet(
             session = session(rpe = 8),

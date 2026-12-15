@@ -1,5 +1,7 @@
 package com.devil.phoenixproject.data.integration.fitnesshub
 
+import com.devil.phoenixproject.data.auth.sha256
+import com.devil.phoenixproject.data.auth.toBase64UrlNoPad
 import com.devil.phoenixproject.data.integration.intervals.PersistedBiomechanicsRepDto
 import com.devil.phoenixproject.data.integration.intervals.PersistedCompletedSetDto
 import com.devil.phoenixproject.data.integration.intervals.PersistedRepMetricDto
@@ -15,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -63,10 +66,19 @@ internal class SqlFitnessHubTelemetry(
             val session = byId.getValue(row.id)
             check(row.profile_id == session.profileId)
             row.id to listOf(
-                1, session.hashCode(), row.local_sync_generation, row.completedCount, row.repCount,
+                1, summaryDigest(session), row.local_sync_generation, row.completedCount, row.repCount,
                 row.biomechanicsCount, row.sampleCount, row.phaseCount, row.beatCount, row.ecgCount,
             ).joinToString(".")
         }
+    }
+
+    private fun summaryDigest(session: WorkoutSession): String = try {
+        // Kotlin's data class hash treats missing recovery and a measured zero alike.
+        val summary = json.encodeToString(PersistedSessionDto.from(session))
+        sha256(summary.encodeToByteArray()).toBase64UrlNoPad()
+    } catch (_: SerializationException) {
+        // Keep this set pending. The upload loop handles encoding errors one set at a time.
+        "unencodable"
     }
 
     private fun isBodyweightInterval(session: WorkoutSession): Boolean {

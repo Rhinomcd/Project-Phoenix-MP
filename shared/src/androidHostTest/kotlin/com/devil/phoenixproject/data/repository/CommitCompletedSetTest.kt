@@ -155,6 +155,21 @@ class CommitCompletedSetTest {
     }
 
     @Test
+    fun `FitnessHub keeps later sets in the manifest when one summary cannot be encoded`() = runTest {
+        repository.saveSession(session().copy(id = "bad", avgRrIntervalMs = Float.POSITIVE_INFINITY))
+        repository.saveSession(session())
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
+        )
+        val bad = assertNotNull(repository.getSession("bad"))
+        val good = assertNotNull(repository.getSession(SESSION_ID))
+        val revisions = hub.revisions(listOf(bad, good))
+        assertFailsWith<kotlinx.serialization.SerializationException> { hub.encode(bad, revisions.getValue(bad.id)) }
+        assertTrue(hub.encode(good, revisions.getValue(good.id)).isNotEmpty())
+    }
+
+    @Test
     fun `FitnessHub exports the saved set with both cables, curves and late heart data`() = runTest {
         repository.commitCompletedSet(
             session = session(rpe = 8),
@@ -185,11 +200,16 @@ class CommitCompletedSetTest {
         assertEquals("[40.0, 40.0]", payload.getValue("samples").jsonArray.single().jsonArray.slice(5..6).toString())
         assertEquals("120", payload.getValue("beats").jsonArray.single().jsonArray[2].toString())
         assertEquals("9007199254740993", payload.getValue("ecg").jsonArray.single().jsonArray[0].jsonPrimitive.content)
-        database.phoenixDatabaseQueries.updateSessionPolarRecovery(hrr60Bpm = 23L, hrr300Bpm = null, id = SESSION_ID)
+        database.phoenixDatabaseQueries.updateSessionPolarRecovery(hrr60Bpm = 0L, hrr300Bpm = null, id = SESSION_ID)
         assertFailsWith<IllegalStateException> { hub.encode(saved, revision) }
         val fresh = assertNotNull(repository.getSession(SESSION_ID))
-        val updated = hub.encode(fresh, hub.revisions(listOf(fresh)).getValue(SESSION_ID))
-        assertEquals("23", Json.parseToJsonElement(updated).jsonObject.getValue("session").jsonObject.getValue("hrr60Bpm").toString())
+        val recoveryRevision = hub.revisions(listOf(fresh)).getValue(SESSION_ID)
+        assertTrue(revision != recoveryRevision, "A recorded zero must replace the missing recovery reading")
+        val updated = hub.encode(fresh, recoveryRevision)
+        assertEquals("0", Json.parseToJsonElement(updated).jsonObject.getValue("session").jsonObject.getValue("hrr60Bpm").toString())
+        database.phoenixDatabaseQueries.updateSessionPolarRecovery(hrr60Bpm = 0L, hrr300Bpm = 23L, id = SESSION_ID)
+        val later = assertNotNull(repository.getSession(SESSION_ID))
+        assertTrue(recoveryRevision != hub.revisions(listOf(later)).getValue(SESSION_ID))
     }
 
     @Test

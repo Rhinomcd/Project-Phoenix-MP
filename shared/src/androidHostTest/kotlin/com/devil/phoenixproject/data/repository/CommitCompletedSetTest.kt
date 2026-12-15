@@ -115,7 +115,7 @@ class CommitCompletedSetTest {
         )
         val hub = SqlFitnessHubTelemetry(
             database, SqlDelightCompletedSetRepository(database),
-            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
         )
         val saved = assertNotNull(repository.getSession(hold.id))
         val revisions = hub.revisions(listOf(saved))
@@ -133,7 +133,7 @@ class CommitCompletedSetTest {
         val hold = session().copy(totalReps = 0, workingReps = 0)
         val hub = SqlFitnessHubTelemetry(
             database, SqlDelightCompletedSetRepository(database),
-            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
         )
         repository.saveSession(hold)
         assertTrue(hub.revisions(listOf(hold)).isEmpty())
@@ -165,7 +165,7 @@ class CommitCompletedSetTest {
         )
         val hub = SqlFitnessHubTelemetry(
             database, SqlDelightCompletedSetRepository(database),
-            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
         )
         val saved = assertNotNull(repository.getSession(SESSION_ID))
         val initial = hub.revisions(listOf(saved)).getValue(SESSION_ID)
@@ -185,6 +185,11 @@ class CommitCompletedSetTest {
         assertEquals("[40.0, 40.0]", payload.getValue("samples").jsonArray.single().jsonArray.slice(5..6).toString())
         assertEquals("120", payload.getValue("beats").jsonArray.single().jsonArray[2].toString())
         assertEquals("9007199254740993", payload.getValue("ecg").jsonArray.single().jsonArray[0].jsonPrimitive.content)
+        database.phoenixDatabaseQueries.updateSessionPolarRecovery(hrr60Bpm = 23L, hrr300Bpm = null, id = SESSION_ID)
+        assertFailsWith<IllegalStateException> { hub.encode(saved, revision) }
+        val fresh = assertNotNull(repository.getSession(SESSION_ID))
+        val updated = hub.encode(fresh, hub.revisions(listOf(fresh)).getValue(SESSION_ID))
+        assertEquals("23", Json.parseToJsonElement(updated).jsonObject.getValue("session").jsonObject.getValue("hrr60Bpm").toString())
     }
 
     @Test

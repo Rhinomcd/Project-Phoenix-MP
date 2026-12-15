@@ -34,6 +34,7 @@ class MyIntegrationsStatusTest {
         fun line(s: FitnessHubStatus) = MyIntegrationsStatus.fitnessHub(s, now, zone)
         assertEquals(StatusLine("Not set up", StatusTone.NEUTRAL), line(FitnessHubStatus()))
         assertEquals(StatusLine("Not sent yet", StatusTone.NEUTRAL), line(FitnessHubStatus(configured = true)))
+        assertEquals("Default profile only", line(FitnessHubStatus(configured = true, profileEligible = false)).text)
         assertEquals(
             StatusLine("Sent today 9:05 AM", StatusTone.OK),
             line(FitnessHubStatus(configured = true, lastSuccessMs = at(2026, 12, 5, 9, 5))),

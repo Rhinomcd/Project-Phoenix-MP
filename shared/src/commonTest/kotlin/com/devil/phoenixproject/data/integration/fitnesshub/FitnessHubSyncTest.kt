@@ -9,6 +9,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpStatusCode
 import io.ktor.content.TextContent
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,9 +62,13 @@ class FitnessHubSyncTest {
         val fixture = Fixture()
         fixture.profiles.setActiveProfileForTest("guest")
         fixture.add("today", TODAY_MS, "Squat", profile = "guest")
-        fixture.sync().syncAutomatically()
-        fixture.sync().resend(FitnessHubWindow.ALL)
+        val sync = fixture.sync()
+        assertTrue(!sync.visibleStatus.first().profileEligible)
+        sync.syncAutomatically()
+        sync.resend(FitnessHubWindow.ALL)
         assertTrue(fixture.requests.isEmpty())
+        fixture.profiles.setActiveProfileForTest()
+        assertTrue(sync.visibleStatus.first().profileEligible)
     }
 
     @Test

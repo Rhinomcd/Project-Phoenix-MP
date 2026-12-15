@@ -16,7 +16,7 @@ val fitnessHubModule = module {
             workoutRepository = get(),
             userProfileRepository = get(),
             settings = get(),
-            telemetry = SqlFitnessHubTelemetry(get(), get(), get(), get()),
+            telemetry = SqlFitnessHubTelemetry(get(), get(), get(), get(), get()),
         )
     }
 }

@@ -53,6 +53,7 @@ import com.devil.phoenixproject.data.integration.ExternalActivityRepository
 import com.devil.phoenixproject.data.integration.HealthIntegration
 import com.devil.phoenixproject.data.integration.WatchCompanionState
 import com.devil.phoenixproject.data.integration.WatchCompanionStatusSource
+import com.devil.phoenixproject.data.integration.fitnesshub.FitnessHubStatus
 import com.devil.phoenixproject.data.integration.fitnesshub.FitnessHubSync
 import com.devil.phoenixproject.data.integration.fitnesshub.FitnessHubWindow
 import com.devil.phoenixproject.data.integration.routinefeed.RoutineFeedSync
@@ -95,7 +96,7 @@ fun MyIntegrationsCard(
 
     val syncTriggerManager: SyncTriggerManager = koinInject()
     val portalSyncError by syncTriggerManager.hasPersistentError.collectAsState()
-    val hubStatus by fitnessHub.status.collectAsState()
+    val hubStatus by fitnessHub.visibleStatus.collectAsState(initial = FitnessHubStatus(configured = false))
     val feedStatus by routineFeed.status.collectAsState()
     val watchState by remember { watchSource?.state ?: MutableStateFlow(WatchCompanionState.UNSUPPORTED) }.collectAsState()
     val healthProvider = if (isIosPlatform) IntegrationProvider.APPLE_HEALTH else IntegrationProvider.GOOGLE_HEALTH
@@ -155,7 +156,7 @@ fun MyIntegrationsCard(
             StatusRow(
                 title = "Fitness hub",
                 line = MyIntegrationsStatus.fitnessHub(hubStatus, nowMs, zone),
-                actionLabel = "Send now".takeIf { hubStatus.configured },
+                actionLabel = "Send now".takeIf { hubStatus.configured && hubStatus.profileEligible },
                 actionEnabled = !hubStatus.sending,
                 onAction = { fitnessHub.resendInBackground(FitnessHubWindow.RECENT) },
             )

@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +38,7 @@ data class FitnessHubStatus(
     val consecutiveFailures: Int = 0,
     val lastError: String? = null,
     val sending: Boolean = false,
+    val profileEligible: Boolean = true,
 )
 
 /**
@@ -56,6 +58,9 @@ class FitnessHubSync(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<FitnessHubStatus> = _status.asStateFlow()
+    val visibleStatus = combine(status, userProfileRepository.activeProfileContext) { value, profile ->
+        if (activeProfileId(profile) != null) value else FitnessHubStatus(value.configured, profileEligible = false)
+    }
 
     /** Foreground/workout-complete trigger: full history until the first success, then the last 7 days. */
     suspend fun syncAutomatically() {
@@ -165,8 +170,8 @@ class FitnessHubSync(
         lastError = settings.getString(KEY_LAST_ERROR, "").ifEmpty { null },
     )
 
-    private fun activeProfileId(): String? =
-        (userProfileRepository.activeProfileContext.value as? ActiveProfileContext.Ready)?.profile?.id
+    private fun activeProfileId(context: ActiveProfileContext = userProfileRepository.activeProfileContext.value): String? =
+        (context as? ActiveProfileContext.Ready)?.profile?.id
             ?.takeIf { it == "default" } // This personal build has one owner's hub, shared by no other profile.
 
     private fun backfillKey(profileId: String) = "fitness_hub_telemetry_v1_$profileId"

@@ -7,6 +7,7 @@ import com.devil.phoenixproject.data.integration.intervals.PersistedSessionDto
 import com.devil.phoenixproject.data.repository.BiomechanicsRepository
 import com.devil.phoenixproject.data.repository.CompletedSetRepository
 import com.devil.phoenixproject.data.repository.RepMetricRepository
+import com.devil.phoenixproject.data.repository.WorkoutRepository
 import com.devil.phoenixproject.database.PhoenixDatabase
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.WorkoutSession
@@ -43,6 +44,7 @@ internal class SqlFitnessHubTelemetry(
     private val completedSets: CompletedSetRepository,
     private val metrics: RepMetricRepository,
     private val biomechanics: BiomechanicsRepository,
+    private val workouts: WorkoutRepository,
 ) : FitnessHubTelemetry {
     private val queries = database.phoenixDatabaseQueries
     private val json = Json { encodeDefaults = true }
@@ -125,7 +127,9 @@ internal class SqlFitnessHubTelemetry(
                 ))
             },
         )
-        check(revisions(listOf(session))[id] == revision)
+        // A recovery-only Polar update changes the parent without adding samples.
+        val current = checkNotNull(workouts.getSession(id))
+        check(current == session && revisions(listOf(current))[id] == revision)
         json.encodeToString(recording)
     }
 }

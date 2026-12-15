@@ -37,6 +37,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import com.devil.phoenixproject.data.integration.fitnesshub.SqlFitnessHubTelemetry
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -93,6 +98,39 @@ class CommitCompletedSetTest {
     fun tearDown() {
         failOnSqlFragment = null
         realDriver.close()
+    }
+
+    @Test
+    fun `FitnessHub exports the saved set with both cables, curves and late heart data`() = runTest {
+        repository.commitCompletedSet(
+            session = session(rpe = 8),
+            metrics = listOf(metric()),
+            completedSet = completedSet(),
+            repMetrics = listOf(repMetric()),
+            repBiomechanics = listOf(repBiomechanics()),
+        )
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
+        )
+        val saved = assertNotNull(repository.getSession(SESSION_ID))
+        val initial = hub.revisions(listOf(saved)).getValue(SESSION_ID)
+        database.phoenixDatabaseQueries.insertPolarBeatSample(SESSION_ID, 123L, "work", 120L, 500.0, null, null, null, null)
+        database.phoenixDatabaseQueries.insertPolarEcgSegment(SESSION_ID, 9007199254740993L, 123L, "work", "-7,9")
+        val revision = hub.revisions(listOf(saved)).getValue(SESSION_ID)
+        assertTrue(initial != revision)
+        val encoded = hub.encode(saved, revision)
+        val payload = Json.parseToJsonElement(encoded).jsonObject
+        assertEquals("8", payload.getValue("session").jsonObject.getValue("rpe").jsonPrimitive.content)
+        assertEquals(SET_ID, payload.getValue("completedSets").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content)
+        val rep = payload.getValue("repMetrics").jsonArray.single().jsonObject
+        assertEquals("500.0", rep.getValue("rangeOfMotionMm").toString())
+        assertEquals("[0.0,50.0]", rep.getValue("concentricPositions").toString())
+        val velocity = payload.getValue("repBiomechanics").jsonArray.single().jsonObject.getValue("velocity").jsonObject
+        assertEquals("450.0", velocity.getValue("meanConcentricVelocityMmS").toString())
+        assertEquals("[40.0, 40.0]", payload.getValue("samples").jsonArray.single().jsonArray.slice(5..6).toString())
+        assertEquals("120", payload.getValue("beats").jsonArray.single().jsonArray[2].toString())
+        assertEquals("9007199254740993", payload.getValue("ecg").jsonArray.single().jsonArray[0].jsonPrimitive.content)
     }
 
     @Test

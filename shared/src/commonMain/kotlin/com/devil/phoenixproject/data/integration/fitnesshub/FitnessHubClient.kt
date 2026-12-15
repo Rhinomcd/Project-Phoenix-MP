@@ -8,10 +8,13 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 enum class FitnessHubFailure(val message: String) {
     REJECTED("Hub rejected the token"),
@@ -37,22 +40,41 @@ class FitnessHubClient(httpClientEngine: HttpClientEngine? = null) {
         http = if (httpClientEngine == null) HttpClient(configure) else HttpClient(httpClientEngine, configure)
     }
 
-    /** POSTs a Strong-format CSV in lb. Throws [FitnessHubException] on any non-2xx or transport failure. */
-    suspend fun importWorkouts(config: FitnessHubConfig, csv: String) {
-        val status = try {
+    @Serializable
+    private data class ManifestReply(val missingTelemetry: List<String>)
+
+    @Serializable
+    private data class Receipt(val received: String)
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun importWorkouts(config: FitnessHubConfig, csv: String, force: Boolean): List<String> {
+        val body = post(config, ContentType.Text.CSV, csv, force)
+        return json.decodeFromString<ManifestReply>(body).missingTelemetry
+    }
+
+    suspend fun importRecording(config: FitnessHubConfig, sessionId: String, recording: String) {
+        val body = post(config, ContentType.Application.Json, recording)
+        check(json.decodeFromString<Receipt>(body).received == sessionId)
+    }
+
+    private suspend fun post(config: FitnessHubConfig, type: ContentType, body: String, force: Boolean = false): String {
+        val response = try {
             http.post("${config.baseUrl}/api/import/workouts") {
                 parameter("source", "phoenix")
                 parameter("unit", "lb")
+                if (force) parameter("resend", "1")
                 header("Authorization", "Bearer ${config.token}")
-                contentType(ContentType.Text.CSV)
-                setBody(csv)
-            }.status
+                contentType(type)
+                setBody(body)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             throw FitnessHubException(FitnessHubFailure.UNREACHABLE)
         }
-        if (status.isSuccess()) return
+        val status = response.status
+        if (status.isSuccess()) return response.bodyAsText()
         throw FitnessHubException(
             if (status.value == 401 || status.value == 403) FitnessHubFailure.REJECTED else FitnessHubFailure.SERVER,
         )

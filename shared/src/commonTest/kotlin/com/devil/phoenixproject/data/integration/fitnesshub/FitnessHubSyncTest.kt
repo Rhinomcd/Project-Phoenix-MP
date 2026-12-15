@@ -18,6 +18,45 @@ import kotlin.test.assertTrue
 
 class FitnessHubSyncTest {
     @Test
+    fun upgradeRetriesHistoryAfterBadReceiptAndOnlySendsRequestedRecordings() = runTest {
+        val fixture = Fixture()
+        fixture.settings.putBoolean("fitness_hub_backfilled_default", true)
+        fixture.add("old", OLD_MS, "Squat")
+        fixture.add("today", TODAY_MS, "RDL")
+        fixture.reply = """{"missingTelemetry":["old"]}"""
+        fixture.recordingReply = """{"received":"wrong-id"}"""
+        val sync = fixture.sync()
+        sync.syncAutomatically()
+        assertEquals(1, sync.status.value.consecutiveFailures)
+        assertTrue(fixture.bodies.first().contains("Phoenix Session Id,Phoenix Revision"))
+        assertTrue(fixture.bodies.first().contains(",old,1.42"))
+        assertEquals("""{"id":"old","revision":"1.42"}""", fixture.bodies.last())
+        assertEquals("Bearer test-token", fixture.requests.last().headers["Authorization"])
+        fixture.recordingReply = """{"received":"old"}"""
+        sync.syncAutomatically()
+        assertEquals(0, sync.status.value.consecutiveFailures)
+        assertEquals(4, fixture.requests.size)
+        fixture.reply = """{"missingTelemetry":[]}"""
+        sync.syncAutomatically()
+        assertEquals(5, fixture.requests.size)
+        assertTrue(!fixture.bodies.last().contains(",old,"))
+        sync.resend(FitnessHubWindow.ALL)
+        assertEquals("1", fixture.requests.last().url.parameters["resend"])
+    }
+
+    @Test
+    fun legacyResponseDoesNotAcknowledgeBackfill() = runTest {
+        val fixture = Fixture()
+        fixture.add("old", OLD_MS, "Squat")
+        fixture.reply = """{"workouts":1}"""
+        val sync = fixture.sync()
+        sync.syncAutomatically()
+        assertNull(sync.status.value.lastSuccessMs)
+        sync.syncAutomatically()
+        assertEquals(2, fixture.requests.size)
+    }
+
+    @Test
     fun withoutConfigMakesNoHttpCalls() = runTest {
         val fixture = Fixture()
         fixture.sync(config = null).syncAutomatically()
@@ -140,11 +179,13 @@ class FitnessHubSyncTest {
         val requests = mutableListOf<HttpRequestData>()
         val bodies = mutableListOf<String>()
         var respondWith = HttpStatusCode.OK
+        var reply = """{"workouts":1,"missingTelemetry":[]}"""
+        var recordingReply = """{"received":"old"}"""
         private val client = FitnessHubClient(
             MockEngine { request ->
                 requests += request
                 bodies += (request.body as TextContent).text
-                respond("""{"workouts":1}""", respondWith)
+                respond(if (bodies.last().startsWith("{")) recordingReply else reply, respondWith)
             },
         )
 
@@ -169,6 +210,10 @@ class FitnessHubSyncTest {
             workoutRepository = workouts,
             userProfileRepository = profiles,
             settings = settings,
+            telemetry = object : FitnessHubTelemetry {
+                override suspend fun revisions(sessions: List<WorkoutSession>) = sessions.associate { it.id to "1.42" }
+                override suspend fun encode(session: WorkoutSession, revision: String) = """{"id":"${session.id}","revision":"$revision"}"""
+            },
             nowMs = { NOW_MS },
         )
     }

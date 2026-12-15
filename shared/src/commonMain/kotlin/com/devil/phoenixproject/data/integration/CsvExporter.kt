@@ -48,11 +48,13 @@ object CsvExporter {
         sessions: List<WorkoutSession>,
         weightUnit: WeightUnit,
         timeZone: TimeZone = TimeZone.currentSystemDefault(),
+        hubRevisions: Map<String, String>? = null,
     ): String {
-        if (sessions.isEmpty()) return STRONG_HEADER
+        val header = if (hubRevisions == null) STRONG_HEADER else "$STRONG_HEADER,Phoenix Session Id,Phoenix Revision"
+        if (sessions.isEmpty()) return header
 
         val sb = StringBuilder()
-        sb.appendLine(STRONG_HEADER)
+        sb.appendLine(header)
 
         // Group sessions: routine sessions by routineSessionId, standalone by their own id.
         // Within each group, track per-exercise set order.
@@ -68,7 +70,12 @@ object CsvExporter {
                 setOrderByExercise[exerciseKey] = setOrder
 
                 val row = buildRow(session, setOrder, weightUnit, timeZone)
-                sb.appendLine(row)
+                sb.append(row)
+                if (hubRevisions != null) {
+                    sb.append(',').append(escapeCsvField(session.id))
+                    sb.append(',').append(escapeCsvField(hubRevisions.getValue(session.id)))
+                }
+                sb.appendLine()
             }
         }
 

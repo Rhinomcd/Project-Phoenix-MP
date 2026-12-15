@@ -49,6 +49,7 @@ class FitnessHubSync(
     private val workoutRepository: WorkoutRepository,
     private val userProfileRepository: UserProfileRepository,
     private val settings: Settings,
+    private val telemetry: FitnessHubTelemetry,
     private val nowMs: () -> Long = ::currentTimeMillis,
 ) {
     private val mutex = Mutex()
@@ -79,10 +80,10 @@ class FitnessHubSync(
     suspend fun resend(window: FitnessHubWindow) {
         val profileId = activeProfileId() ?: return
         if (config == null) return
-        mutex.withLock { push(config, profileId, window) }
+        mutex.withLock { push(config, profileId, window, force = true) }
     }
 
-    private suspend fun push(config: FitnessHubConfig, profileId: String, window: FitnessHubWindow) {
+    private suspend fun push(config: FitnessHubConfig, profileId: String, window: FitnessHubWindow, force: Boolean = false) {
         setStatus(_status.value.copy(sending = true))
         var span: Span? = null
         try {
@@ -96,18 +97,27 @@ class FitnessHubSync(
                 return
             }
             span = Tracing.start("fitness_hub.push", attributes = mapOf("window" to window.name, "sessions" to sessions.size))
+            // A failed or interrupted send must still retry after the seven-day window rolls over.
+            val backfilled = settings.getBoolean(backfillKey(profileId), false)
+            settings.putBoolean(backfillKey(profileId), false)
+            val revisions = telemetry.revisions(sessions)
             val csv = withContext(Dispatchers.Default) {
-                CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE)
+                CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE, revisions)
             }
-            client.importWorkouts(config, csv)
-            if (window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
+            val missing = client.importWorkouts(config, csv, force).toSet()
+            val byId = sessions.associateBy { it.id }
+            for (id in missing) {
+                val session = byId.getValue(id)
+                client.importRecording(config, id, telemetry.encode(session, revisions.getValue(id)))
+            }
+            if (backfilled || window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
             setStatus(FitnessHubStatus(configured = true, lastSuccessMs = nowMs(), consecutiveFailures = 0))
         } catch (e: CancellationException) {
             setStatus(_status.value.copy(sending = false))
             throw e
         } catch (e: Exception) {
             val message = (e as? FitnessHubException)?.failure?.message ?: "Hub send failed"
-            Logger.w(e) { "Fitness hub push failed: $message" }
+            Logger.w { "Fitness hub push failed: $message" }
             span?.fail(message)
             setStatus(
                 _status.value.copy(
@@ -144,7 +154,7 @@ class FitnessHubSync(
     private fun activeProfileId(): String? =
         (userProfileRepository.activeProfileContext.value as? ActiveProfileContext.Ready)?.profile?.id
 
-    private fun backfillKey(profileId: String) = "fitness_hub_backfilled_$profileId"
+    private fun backfillKey(profileId: String) = "fitness_hub_telemetry_v1_$profileId"
 
     companion object {
         val HUB_TIME_ZONE: TimeZone = TimeZone.of("America/Los_Angeles")

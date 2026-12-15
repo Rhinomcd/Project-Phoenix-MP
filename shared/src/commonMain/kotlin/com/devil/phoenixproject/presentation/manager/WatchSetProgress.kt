@@ -192,7 +192,11 @@ private class WatchSetProjection(
                 // A restored rest holds the finished set's command, even when the same lift is next.
                 val liveIsNext = !state.isRestored && params.selectedExerciseId == next.exercise.id && !next.exercise.isBodyweight
                 if (warmup != null) {
-                    val workingKg = if (liveIsNext) params.weightPerCableKg else next.setWeightsPerCableKg.getOrNull(0) ?: next.weightPerCableKg
+                    val workingKg = if (liveIsNext) {
+                        params.weightPerCableKg
+                    } else {
+                        state.restoredNextWeightPerCableKg ?: next.setWeightsPerCableKg.getOrNull(0) ?: next.weightPerCableKg
+                    }
                     val echoLevel = params.echoLevel.takeIf { liveIsNext }
                     described.copy(load = load(next, 0, workingKg * next.warmupSets[warmup].percentOfWorking / 100f, echoLevel))
                 } else if (liveIsNext) {
@@ -205,7 +209,7 @@ private class WatchSetProjection(
                     described.copy(
                         targetReps = next.setReps.getOrNull(nextSet).takeIf { next.duration == null && !next.isAmrapSet(nextSet) },
                         amrap = true.takeIf { next.duration == null && next.isAmrapSet(nextSet) },
-                        load = load(next, nextSet, null, null),
+                        load = load(next, nextSet, state.restoredNextWeightPerCableKg, null),
                     )
                 }
             }

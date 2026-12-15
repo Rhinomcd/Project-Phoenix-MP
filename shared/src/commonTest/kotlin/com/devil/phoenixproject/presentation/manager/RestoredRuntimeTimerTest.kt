@@ -24,6 +24,7 @@ import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.RoutineLaunchOrigin
 import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.SetType
+import com.devil.phoenixproject.domain.model.WarmupSet
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.DropSetCandidateResolver
@@ -42,6 +43,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -107,6 +109,7 @@ class RestoredRuntimeTimerTest {
             val installed = installTimerRuntime(
                 harness = harness,
                 routineSessionId = "restored-up-next",
+                loadOverlays = listOf(ExerciseLoadOverlay(routine.exercises.first().id, 0.8f)),
                 restDeadlineEpochMs = wallClockEpochMs + 30_000L,
                 routineOverride = routine,
             )
@@ -131,12 +134,16 @@ class RestoredRuntimeTimerTest {
             )
 
             assertTrue(resting.isRestored)
+            val watch = harness.coordinator.watchSetProgress(formatWeight = { "${it.toInt()} kg" }).first()
+            assertEquals(8, watch.targetReps)
+            assertEquals("20 kg/cable", watch.load)
             val plan = assertNotNull(harness.restTransitionPlan.value)
             assertIs<RestTransitionReduction.DispatchNormal>(
                 harness.activeSessionEngine.applyRestTransitionAwait(RestTransitionCommand.SkipRest(plan.actionIdentity())),
             )
             runCurrent()
             assertEquals(8, harness.coordinator.workoutParameters.value.reps)
+            assertEquals(20f, harness.coordinator.workoutParameters.value.weightPerCableKg)
         } finally {
             harness.cleanup()
         }
@@ -196,6 +203,34 @@ class RestoredRuntimeTimerTest {
             assertEquals(40, harness.coordinator._restSecondsRemaining.value)
         } finally {
             harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `rest resumes after a working rep edit and a custom warmup without queued sets`() = runTest {
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2, repsPerSet = 8)
+        val routine = plan.copy(exercises = plan.exercises.map { it.copy(warmupSets = listOf(WarmupSet(5, 50))) })
+        val live = setReadyDWSM(routine)
+        val fresh = DWSMTestHarness(this)
+        try {
+            live.setActiveSummaryCountdownSeconds(10)
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.updateSetReadyReps(10)
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            assertEquals(5, live.coordinator.workoutParameters.value.reps)
+            val engine = live.activeSessionEngine
+            engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
+            advanceTimeBy(1_000)
+            val saved = finishToRest(live, reps = 10)
+            assertEquals(10, saved.sourceAuthority.targetReps)
+            resumeAfterRest(fresh, routine, saved)
+            assertEquals(1, fresh.coordinator.currentSetIndex.value)
+            assertEquals(8, fresh.coordinator.workoutParameters.value.reps)
+        } finally {
+            live.cleanup()
+            fresh.cleanup()
         }
     }
 
@@ -1158,6 +1193,7 @@ class RestoredRuntimeTimerTest {
         exerciseSubstitutions: List<ExerciseSubstitutionSnapshot> = emptyList(),
         recordedExercise: com.devil.phoenixproject.domain.model.Exercise? = null,
         performedAlternates: List<ExerciseSubstitutionSnapshot> = emptyList(),
+        loadOverlays: List<ExerciseLoadOverlay> = emptyList(),
     ): InstalledTimerRuntime {
         val routine = routineOverride ?: WorkoutStateFixtures.createTestRoutine(
             exerciseCount = 1,
@@ -1183,6 +1219,7 @@ class RestoredRuntimeTimerTest {
             pausedRestRemainingSeconds = pausedRestRemainingSeconds,
             isRestPaused = isRestPaused,
             planCase = planCase,
+            loadOverlays = loadOverlays,
         ).copy(exerciseSubstitutions = exerciseSubstitutions, performedAlternates = performedAlternates)
         harness.fakeCompletedSetRepo.setSessionRoutine(sourceStableSessionId, routineSessionId)
         harness.fakeCompletedSetRepo.insertCompletedSet(
@@ -1263,6 +1300,7 @@ class RestoredRuntimeTimerTest {
         pausedRestRemainingSeconds: Int?,
         isRestPaused: Boolean,
         planCase: TimerPlanCase,
+        loadOverlays: List<ExerciseLoadOverlay>,
     ): ActiveWorkoutRuntimeDocument {
         val sourceExecutionId = "42"
         val normalPlan = RestTransitionPlan.NormalAdvance(
@@ -1294,6 +1332,7 @@ class RestoredRuntimeTimerTest {
             sourceExerciseIndex = 0,
             sourceSetIndex = 0,
             sourceAuthority = sourceAuthority,
+            exerciseLoadOverlays = loadOverlays,
             teardownSeed = RestoredTeardownSeedSnapshot(
                 sourceExecutionId = sourceExecutionId.toLong(),
                 sourceStableSessionId = sourceStableSessionId,

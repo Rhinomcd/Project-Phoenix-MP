@@ -22,6 +22,7 @@ Run these host tests against the production workout screens with a simulated tra
 - On iOS, run `./gradlew -Pskip.supabase.check=true :shared:iosSimulatorArm64Test --tests '*RestRetryPreviewTest*'`. After restoring a failed final set, check that the retry offer appears without “Workout Complete”.
 - `restUpNextShowsTheNextExerciseAsRepsTimesSetsLeft` checks that two sets of eight show `Next: 8 × 2`.
 - `restoredRestPreviewsThePlanAndLiveRestAllowsEdits` and `RestoredRuntimeTimerTest` cover a 12, 8, 8 exercise. After recovery, the first rest shows `Next: 8 × 2`. Skip Rest opens Set Ready at 8 reps. Change the slider to 10 during a live rest and check for `Next: 10, 8`.
+- `RestoredRuntimeTimerTest` also restarts after changing 8 reps to 10 before a custom warmup. Check that rest resumes and the second set still calls for 8. After a 20% drop from 25 kg per cable, the watch preview and Set Ready both show 20 kg per cable.
 - `UxWorkoutProgressTest` checks the progress line after set two of three. Look for `Exercise 4 of 6 · 7 sets left`, then `Exercise 5 of 6 · 6 sets left` on the next exercise. Inspect `rest-progress-393x852.png` for the exercise name and set count.
 - `UxBetweenSetsLayoutTest` checks the pause controls and the cable and bodyweight controls for the upcoming exercise.
 

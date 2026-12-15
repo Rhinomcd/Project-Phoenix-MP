@@ -149,6 +149,8 @@ sealed class WorkoutState {
         /** Index in the loaded routine of the exercise whose next set the rest screen configures. */
         val nextExerciseIndex: Int? = null,
         val isRestored: Boolean = false,
+        /** The next set's load includes any drop already accepted for this exercise. */
+        val restoredNextWeightPerCableKg: Float? = null,
     ) : WorkoutState()
 }
 

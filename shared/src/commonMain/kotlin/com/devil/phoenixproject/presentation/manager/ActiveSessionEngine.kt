@@ -1273,7 +1273,8 @@ class ActiveSessionEngine(
         val plannedSet = coordinatePlans.singleOrNull()
         val defaults = document.sourceSetDefaults
         if (defaults != null) {
-            if (document.addedSets.isEmpty() || preparation.sourceExercise.addedSet(document.sourceSetIndex) != null) return false
+            if (document.addedSets.isEmpty() && document.restTransitionPlan !is RestTransitionPlan.NormalAdvance) return false
+            if (preparation.sourceExercise.addedSet(document.sourceSetIndex) != null) return false
             if (defaults != preparation.sourceExercise.setDefaults(document.sourceSetIndex)) return false
         }
         val editedTarget = defaults != null && !source.isAmrap && !source.isTimed && !source.isBodyweight
@@ -1725,14 +1726,16 @@ class ActiveSessionEngine(
         val routine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
         val next = flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
         val upcoming = next?.let { routine.exercises.getOrNull(it.first) }
+        val upcomingSet = next?.second ?: 0
         coordinator._workoutState.value = WorkoutState.Resting(
             restSecondsRemaining = remainingSeconds,
             nextExerciseName = upcoming?.exercise?.displayName.orEmpty(),
             isLastExercise = next == null,
-            currentSet = next?.second ?: 0,
+            currentSet = upcomingSet,
             totalSets = upcoming?.sets ?: 0,
             nextExerciseIndex = next?.first,
             isRestored = true,
+            restoredNextWeightPerCableKg = upcoming?.let { resolveOccurrenceSetWeight(it, upcomingSet) },
         )
         beforeRestoredRoutineFlowPublicationForTest?.invoke()
         coordinator._routineFlowState.value = RoutineFlowState.SetReady(
@@ -13305,6 +13308,7 @@ class ActiveSessionEngine(
         )
         val exercises = coordinator._loadedRoutine.value?.exercises.orEmpty()
         val command = completion.logicalPreRackCommandTemplate
+        val plan = buildRestTransitionPlan(normalAdvance, eligibility)
         val additions = exercises.filter { it.addedSets.isNotEmpty() }.associate { exercise ->
             exercise.id to exercise.addedSets.map { set ->
                 // Set Ready and rest edits can change the queued prescription before it runs.
@@ -13338,11 +13342,13 @@ class ActiveSessionEngine(
             exerciseLoadOverlays = prior?.exerciseLoadOverlays.orEmpty(),
             attemptStates = prior?.attemptStates.orEmpty()
                 .filterNot { it.logicalSetKey == identity.logicalSetKey } + attemptState,
-            restTransitionPlan = buildRestTransitionPlan(normalAdvance, eligibility),
+            restTransitionPlan = plan,
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
             addedSets = additions,
-            sourceSetDefaults = if (additions.isNotEmpty() && sourceExercise.addedSet(identity.setIndex) == null) {
+            sourceSetDefaults = if (
+                (plan is RestTransitionPlan.NormalAdvance || additions.isNotEmpty()) && sourceExercise.addedSet(identity.setIndex) == null
+            ) {
                 sourceExercise.setDefaults(identity.setIndex).takeUnless { it.matches(command) }
             } else null,
             completedSets = coordinator._completedRoutineSetKeys.value.groupBy({ exercises[it.first].id }, { it.second }),

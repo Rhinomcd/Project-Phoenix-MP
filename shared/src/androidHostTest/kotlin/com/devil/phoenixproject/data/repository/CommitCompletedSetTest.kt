@@ -101,6 +101,27 @@ class CommitCompletedSetTest {
     }
 
     @Test
+    fun `FitnessHub includes a saved bodyweight interval without a CompletedSet`() = runTest {
+        val hold = session().copy(
+            routineSessionId = "pull", totalReps = 0, workingReps = 0,
+            exerciseId = "One_Handed_Hang", exerciseName = "One Handed Hang",
+        )
+        database.seedExercise("One_Handed_Hang")
+        realDriver.execute(null, "UPDATE Exercise SET isBodyweight = 1 WHERE id = 'One_Handed_Hang'", 0)
+        repository.commitCompletedSet(
+            session = hold, metrics = emptyList(), completedSet = null,
+            repMetrics = emptyList(), repBiomechanics = emptyList(),
+        )
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
+        )
+        val saved = assertNotNull(repository.getSession(hold.id))
+        assertTrue(saved.id in hub.revisions(listOf(saved)))
+        assertTrue(hub.revisions(listOf(saved.copy(duration = 0))).isEmpty())
+    }
+
+    @Test
     fun `FitnessHub qualifies completed timed holds without inventing reps`() = runTest {
         val hold = session().copy(totalReps = 0, workingReps = 0)
         val hub = SqlFitnessHubTelemetry(

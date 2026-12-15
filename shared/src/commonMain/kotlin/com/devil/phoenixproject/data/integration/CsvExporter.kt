@@ -50,7 +50,7 @@ object CsvExporter {
         timeZone: TimeZone = TimeZone.currentSystemDefault(),
         hubRevisions: Map<String, String>? = null,
     ): String {
-        val header = if (hubRevisions == null) STRONG_HEADER else "$STRONG_HEADER,Phoenix Session Id,Phoenix Revision"
+        val header = if (hubRevisions == null) STRONG_HEADER else "$STRONG_HEADER,Phoenix Session Id,Phoenix Revision,Phoenix Routine Session Id"
         if (sessions.isEmpty()) return header
 
         val sb = StringBuilder()
@@ -80,6 +80,7 @@ object CsvExporter {
                 if (hubRevisions != null) {
                     sb.append(',').append(escapeCsvField(session.id))
                     sb.append(',').append(escapeCsvField(hubRevisions.getValue(session.id)))
+                    sb.append(',').append(escapeCsvField(session.routineSessionId.orEmpty()))
                 }
                 sb.appendLine()
             }

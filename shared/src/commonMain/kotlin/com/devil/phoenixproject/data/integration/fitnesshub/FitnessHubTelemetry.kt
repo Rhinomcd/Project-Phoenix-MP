@@ -8,6 +8,7 @@ import com.devil.phoenixproject.data.repository.BiomechanicsRepository
 import com.devil.phoenixproject.data.repository.CompletedSetRepository
 import com.devil.phoenixproject.data.repository.RepMetricRepository
 import com.devil.phoenixproject.database.PhoenixDatabase
+import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.WorkoutSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -54,10 +55,8 @@ internal class SqlFitnessHubTelemetry(
         }.filter { row ->
             val session = byId.getValue(row.id)
             // Zero-rep bodyweight confirmations save a session without a CompletedSet.
-            val bodyweightInterval = session.routineSessionId != null && row.completedCount == 0L &&
-                (row.bodyweightCount > 0 || row.bodyweightTimerCount > 0)
             session.workingReps > 0 || session.totalReps > 0 ||
-                (session.duration > 0 && (row.timedCount > 0 || bodyweightInterval))
+                (session.duration > 0 && (row.timedCount > 0 || (row.completedCount == 0L && isBodyweightInterval(session))))
         }.associate { row ->
             val session = byId.getValue(row.id)
             check(row.profile_id == session.profileId)
@@ -66,6 +65,21 @@ internal class SqlFitnessHubTelemetry(
                 row.biomechanicsCount, row.sampleCount, row.phaseCount, row.beatCount, row.ecgCount,
             ).joinToString(".")
         }
+    }
+
+    private fun isBodyweightInterval(session: WorkoutSession): Boolean {
+        if (session.routineSessionId == null) return false
+        val id = session.exerciseId ?: return false
+        val routine = session.routineId?.let { routineId ->
+            queries.selectExercisesByRoutine(routineId).executeAsList().firstOrNull { it.exerciseId == id }
+        }
+        val catalog = queries.selectExerciseById(id).executeAsOneOrNull()
+        return Exercise(
+            name = session.exerciseName.orEmpty(),
+            muscleGroup = "",
+            equipment = catalog?.equipment ?: routine?.exerciseEquipment ?: return false,
+            isBodyweightOverride = (routine?.isBodyweight ?: catalog?.isBodyweight)?.let { it != 0L },
+        ).isBodyweight
     }
 
     override suspend fun encode(session: WorkoutSession, revision: String): String = withContext(Dispatchers.IO) {

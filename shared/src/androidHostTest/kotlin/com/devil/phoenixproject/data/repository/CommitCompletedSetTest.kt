@@ -37,7 +37,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import com.devil.phoenixproject.data.integration.CsvExporter
 import com.devil.phoenixproject.data.integration.fitnesshub.SqlFitnessHubTelemetry
+import com.devil.phoenixproject.domain.model.WeightUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -106,8 +108,7 @@ class CommitCompletedSetTest {
             routineSessionId = "pull", totalReps = 0, workingReps = 0,
             exerciseId = "One_Handed_Hang", exerciseName = "One Handed Hang",
         )
-        database.seedExercise("One_Handed_Hang")
-        realDriver.execute(null, "UPDATE Exercise SET isBodyweight = 1 WHERE id = 'One_Handed_Hang'", 0)
+        database.seedExercise("One_Handed_Hang", equipment = "other")
         repository.commitCompletedSet(
             session = hold, metrics = emptyList(), completedSet = null,
             repMetrics = emptyList(), repBiomechanics = emptyList(),
@@ -117,8 +118,14 @@ class CommitCompletedSetTest {
             SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database),
         )
         val saved = assertNotNull(repository.getSession(hold.id))
-        assertTrue(saved.id in hub.revisions(listOf(saved)))
+        val revisions = hub.revisions(listOf(saved))
+        assertTrue(saved.id in revisions)
+        val csv = CsvExporter.generateStrongCsv(listOf(saved), WeightUnit.LB, hubRevisions = revisions)
+        assertTrue(csv.lines().first().endsWith(",Phoenix Routine Session Id"))
+        assertTrue(csv.lines().last().endsWith(",pull"))
         assertTrue(hub.revisions(listOf(saved.copy(duration = 0))).isEmpty())
+        realDriver.execute(null, "UPDATE Exercise SET equipment = 'BAR' WHERE id = 'One_Handed_Hang'", 0)
+        assertTrue(hub.revisions(listOf(saved)).isEmpty())
     }
 
     @Test

@@ -847,9 +847,6 @@ selectHubRevisions:
 SELECT w.id, w.profile_id, w.local_sync_generation,
     (SELECT COUNT(*) FROM CompletedSet WHERE session_id = w.id) AS completedCount,
     (SELECT COUNT(*) FROM CompletedSet WHERE session_id = w.id AND set_end_reason = 'TIMER_EXPIRED') AS timedCount,
-    (SELECT COUNT(*) FROM Exercise e WHERE e.id = w.exerciseId AND e.isBodyweight = 1) AS bodyweightCount,
-    (SELECT COUNT(*) FROM RoutineExercise r WHERE r.routineId = w.routineId AND r.exerciseId = w.exerciseId
-        AND r.duration > 0 AND r.isBodyweight = 1) AS bodyweightTimerCount,
     (SELECT COUNT(*) FROM RepMetric WHERE sessionId = w.id) AS repCount,
     (SELECT COUNT(*) FROM RepBiomechanics WHERE sessionId = w.id) AS biomechanicsCount,
     (SELECT COUNT(*) FROM MetricSample WHERE sessionId = w.id) AS sampleCount,

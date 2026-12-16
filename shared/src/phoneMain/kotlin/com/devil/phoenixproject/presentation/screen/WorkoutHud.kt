@@ -49,6 +49,7 @@ import com.devil.phoenixproject.domain.model.*
 import com.devil.phoenixproject.domain.model.BiomechanicsRepResult
 import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
 import com.devil.phoenixproject.domain.usecase.SetTarget
+import com.devil.phoenixproject.presentation.manager.DefaultWorkoutSessionManager
 import com.devil.phoenixproject.presentation.components.AnimatedRepCounter
 import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.CircularForceGauge
@@ -110,6 +111,7 @@ fun WorkoutHud(
     loadedRoutine: Routine?,
     currentExerciseIndex: Int,
     currentSetIndex: Int,
+    onAddSet: (RoutineExercise, Int) -> Unit,
     enableVideoPlayback: Boolean,
     onStopWorkout: () -> Unit,
     formatWeight: (Float, WeightUnit) -> String,
@@ -195,6 +197,11 @@ fun WorkoutHud(
                                 exerciseName = exerciseName,
                                 currentSetIndex = currentSetIndex,
                                 totalSets = totalSets,
+                                onAddSet = if (currentRoutineExercise != null && currentSetIndex in 0 until totalSets &&
+                                    !loadedRoutine.id.startsWith(DefaultWorkoutSessionManager.TEMP_SINGLE_EXERCISE_PREFIX)
+                                ) {
+                                    { onAddSet(currentRoutineExercise, currentSetIndex) }
+                                } else null,
                                 timedExerciseRemainingSeconds = timedExerciseRemainingSeconds,
                                 isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
                                 isExerciseTimerPaused = isExerciseTimerPaused,
@@ -539,6 +546,7 @@ private fun ExecutionPage(
     exerciseName: String? = null, // Current exercise name (null for Just Lift)
     currentSetIndex: Int = 0, // Current set (0-based)
     totalSets: Int = 0, // Total number of sets for current exercise
+    onAddSet: (() -> Unit)? = null,
     timedExerciseRemainingSeconds: Int? = null, // Issue #192: Countdown for timed exercises
     isCurrentExerciseBodyweight: Boolean = false,
     isExerciseTimerPaused: Boolean = false,
@@ -549,10 +557,10 @@ private fun ExecutionPage(
     workingTarget: SetTarget? = null,
 ) {
     val headerName = exerciseName?.takeUnless { workoutParameters.isJustLift }
-    val header = @Composable { name: String, nameStyle: TextStyle, maxNameLines: Int ->
+    val header = @Composable { name: String, landscape: Boolean, maxNameLines: Int ->
         Text(
             text = name,
-            style = nameStyle,
+            style = if (landscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
@@ -565,12 +573,31 @@ private fun ExecutionPage(
 
         // Set Counter: "Set X / Y" - prominent secondary text
         if (totalSets > 0) {
-            Text(
-                text = "Set ${currentSetIndex + 1} / $totalSets",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Set ${currentSetIndex + 1} / $totalSets",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onAddSet != null) {
+                    val label = stringResource(Res.string.cd_add_set)
+                    if (landscape) {
+                        FilledTonalIconButton(onClick = onAddSet) {
+                            Icon(Icons.Default.Add, contentDescription = label)
+                        }
+                    } else {
+                        FilledTonalButton(onClick = onAddSet, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            }
         }
 
         // Issue #646: set-type badge (Warmup Reps / Warm-up Set N / Working Set)
@@ -773,7 +800,11 @@ private fun ExecutionPage(
             val nameLines = with(LocalDensity.current) {
                 val nameLine = measurer.measure("A", nameStyle).size.height.toDp()
                 val setTypeLine = measurer.measure("A", MaterialTheme.typography.labelLarge).size.height.toDp()
-                val setLine = if (totalSets > 0) nameLine else 0.dp
+                val setLine = when {
+                    totalSets == 0 -> 0.dp
+                    onAddSet != null -> maxOf(nameLine, 48.dp)
+                    else -> nameLine
+                }
                 ((maxHeight - 8.dp - setLine - setTypeLine) / nameLine).toInt().coerceIn(1, 3)
             }
             Row(
@@ -781,7 +812,7 @@ private fun ExecutionPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (headerName != null) {
-                    HudPane { header(headerName, nameStyle, nameLines) }
+                    HudPane { header(headerName, true, nameLines) }
                 }
                 HudPane {
                     repSection(counterStyle)
@@ -791,7 +822,7 @@ private fun ExecutionPage(
         } else {
             val counterStyle = workoutCounterStyle.ignoringFontScale()
             PortraitExecutionLayout(
-                header = headerName?.let { name -> @Composable { header(name, MaterialTheme.typography.headlineMedium, 2) } },
+                header = headerName?.let { name -> @Composable { header(name, false, 2) } },
                 reps = { repSection(counterStyle) },
                 gauge = { forceSection(gaugeBaseSize) },
                 maxGaugeSize = gaugeBaseSize,

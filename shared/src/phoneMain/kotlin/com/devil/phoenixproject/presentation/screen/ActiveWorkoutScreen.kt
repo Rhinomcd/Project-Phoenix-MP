@@ -528,6 +528,7 @@ fun ActiveWorkoutScreen(
             onRetryWorkoutTeardown = { viewModel.retryWorkoutTeardown() },
             onReconnectWorkoutTeardown = { viewModel.reconnectWorkoutTeardown() },
             onStopWorkout = { showExitConfirmation = true },
+            onAddSet = viewModel::addSetDuringWorkout,
             onSkipRest = { viewModel.skipRest() },
             onSkipRestWithIdentity = { identity -> viewModel.skipRest(identity) },
             onAcceptDropSetAction = { identity, percentage -> viewModel.acceptDropSet(identity, percentage) },

@@ -5,6 +5,7 @@ During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep coun
 ## Sub-features
 
 - `hud-warmup` shows `WARMUP n / 3` and, under it, the working set's target (`Then 10 working reps`, `Then AMRAP`, or `Then a 45s working set` for a timed cable set). Custom warmups keep the working target you chose on Set Ready.
+- `hud-add-set` queues another working set on this exercise for the current workout. In landscape, use the plus icon beside the set count.
 - `hud-working` shows the working counter and `n / target`.
 - `rest-up-next` shows the next exercise and `Next: <reps × sets>`; differing targets read `10, 8 × 2`. After a restart, the phone and watch show the planned next set. A drop-set offer or retry replaces the normal preview on the phone.
 - `rest-controls` shows `+30s`, `Pause`, `Reset`, `Skip Rest`, `End Workout`.
@@ -17,6 +18,7 @@ During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep coun
 
 Run these host tests against the production workout screens with a simulated trainer.
 
+- `UxSetReadySetPickerTest.addSetDuringCalibrationKeepsTheCurrentSetRunning` taps Add set during Echo calibration. Compare `live-set-before.png` and `live-set-after.png`. The counter changes from Set 1 / 1 to Set 1 / 2 and the remaining count increases by one. The warmup stays at 0 / 3 with 10 working reps to follow. `RestoredRuntimeTimerTest` runs the extra set and checks recovery during rest.
 - `UxWorkoutHudTest` checks that `1 / 3` warmup reps appear with `Then 12 working reps`. It covers a five-rep custom warmup, AMRAP and a 45-second timed set. The layout tests check text at multiple sizes in portrait and landscape.
 - `WarmupProgressionTest` changes 8 to 10 on Set Ready and checks both warmups and the working set. `DWSMRoutineFlowTest` edits the reps during rest before the same lift changes mode. Skip Rest must open Set Ready with the edit.
 - On iOS, run `./gradlew -Pskip.supabase.check=true :shared:iosSimulatorArm64Test --tests '*RestRetryPreviewTest*'`. After restoring a failed final set, check that the retry offer appears without “Workout Complete”.
@@ -28,7 +30,7 @@ Run these host tests against the production workout screens with a simulated tra
 
 ```sh
 ./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest \
-  --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' \
+  --tests '*UxSetReadySetPickerTest*' --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' \
   --tests '*UxBetweenSetsLayoutTest*' --tests '*RestoredRuntimeTimerTest*'
 ```
 

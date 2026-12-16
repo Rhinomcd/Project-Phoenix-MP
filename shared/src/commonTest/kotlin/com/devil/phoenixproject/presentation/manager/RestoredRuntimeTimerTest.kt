@@ -235,7 +235,49 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
-    fun `restart during rest keeps added sets before and after one has run`() = runTest {
+    fun `adding during a custom warmup queues the working set and survives rest recovery`() = runTest {
+        val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 1, repsPerSet = 8)
+        val lift = plan.exercises.single().copy(warmupSets = listOf(WarmupSet(5, 50)))
+        val routine = plan.copy(exercises = listOf(lift))
+        val live = setReadyDWSM(routine)
+        val fresh = DWSMTestHarness(this)
+        try {
+            live.setActiveSummaryCountdownSeconds(10)
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.updateSetReadyReps(10)
+            live.dwsm.updateSetReadyWeight(20f)
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val current = assertNotNull(live.coordinator.loadedRoutine.value).exercises.single()
+            live.dwsm.addSetDuringWorkout(current, 0)
+            live.dwsm.addSetDuringWorkout(current, 0)
+            val queued = assertNotNull(live.coordinator.loadedRoutine.value).exercises.single()
+            assertEquals(listOf<Int?>(8, 10), queued.setReps)
+            assertEquals(5, live.coordinator.workoutParameters.value.reps)
+            val engine = live.activeSessionEngine
+            engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
+            advanceTimeBy(1_000)
+            val saved = finishToRest(live, reps = 10)
+            live.dwsm.addSetDuringWorkout(queued, 0)
+            assertEquals(queued, live.coordinator.loadedRoutine.value?.exercises?.single())
+            resumeAfterRest(fresh, routine, saved)
+            assertEquals(1, fresh.coordinator.currentSetIndex.value)
+            assertEquals(10, fresh.coordinator.workoutParameters.value.reps)
+            assertEquals(20f, fresh.coordinator.workoutParameters.value.weightPerCableKg)
+        } finally {
+            live.cleanup()
+            fresh.cleanup()
+        }
+    }
+
+    @Test
+    fun `restart during rest keeps sets added on set ready`() = checkAddedSetsAfterRestart(addWhileActive = false)
+
+    @Test
+    fun `restart during rest keeps sets added during the lift`() = checkAddedSetsAfterRestart(addWhileActive = true)
+
+    private fun checkAddedSetsAfterRestart(addWhileActive: Boolean) = runTest {
         val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 8)
         val press = plan.exercises.first().copy(programMode = ProgramMode.Echo)
         for (amrap in listOf(false, true)) {
@@ -247,9 +289,13 @@ class RestoredRuntimeTimerTest {
                 runCurrent()
                 live.dwsm.updateSetReadyEccentricLoad(50)
                 if (!amrap) live.dwsm.updateSetReadyReps(6)
-                live.dwsm.addSetFromReady()
+                if (!addWhileActive) live.dwsm.addSetFromReady()
                 live.dwsm.startSetFromReady()
                 runCurrent()
+                if (addWhileActive) {
+                    val exercise = assertNotNull(live.coordinator.loadedRoutine.value).exercises.first()
+                    live.dwsm.addSetDuringWorkout(exercise, 0)
+                }
                 for (index in 0..1) {
                     val saved = finishToRest(live, reps = if (amrap) 8 else 6)
                     assertEquals(index, saved.sourceSetIndex)

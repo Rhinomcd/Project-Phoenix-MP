@@ -22,11 +22,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import com.devil.phoenixproject.data.ble.HrmBleManager
+import com.devil.phoenixproject.data.repository.GamificationRepository
+import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RoutineFlowState
+import com.devil.phoenixproject.domain.model.WorkoutState
+import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
+import com.devil.phoenixproject.domain.voice.SafeWordDetectionManager
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
 import com.devil.phoenixproject.ui.theme.PhoenixTheme
+import com.devil.phoenixproject.ui.theme.ThemeMode
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -34,6 +41,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -125,6 +135,69 @@ class UxSetReadySetPickerTest {
             assertEquals(routine, runBlocking { fixture.fakeWorkoutRepository.getRoutineById(routine.id) })
         } finally {
             fixture.close()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-xxhdpi")
+    fun addSetDuringCalibrationKeepsTheCurrentSetRunning() {
+        val fixture = RoutineCompleteRuntimeFixture()
+        val vm = fixture.viewModel
+        try {
+            startKoin {
+                modules(module {
+                    single<UserProfileRepository> { fixture.fakeUserProfileRepository }
+                    single<GamificationRepository> { fixture.fakeGamificationRepository }
+                    single { RoutineTimeEstimator(fixture.fakeWorkoutRepository) }
+                    single { HrmBleManager() }
+                    single { SafeWordDetectionManager(get(), UnavailableSafeWordListenerFactory) }
+                })
+            }
+            val base = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1)
+            val first = base.exercises.first()
+            val curls = first.copy(
+                exercise = first.exercise.copy(name = "Cable Hammer Curls - Rope Attachment"),
+                programMode = ProgramMode.Echo,
+                echoLevel = EchoLevel.HARD,
+                setRestSeconds = listOf(90),
+            )
+            val routine = base.copy(exercises = listOf(curls, base.exercises.last()))
+            routine.exercises.forEach { fixture.fakeExerciseRepository.addExercise(it.exercise) }
+            fixture.fakeWorkoutRepository.addRoutine(routine)
+            fixture.fakeBleRepository.simulateConnect("Vee_Test")
+            vm.enterRoutineOverview(routine)
+            rule.waitUntil(5_000) { vm.routineFlowState.value is RoutineFlowState.Overview }
+            vm.skipSessionBodyWeightPrompt()
+            vm.enterSetReady(0, 0)
+            vm.startSetFromReady()
+            rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Active }
+            rule.setContent {
+                PhoenixTheme(ThemeMode.DARK) {
+                    ActiveWorkoutScreen(rememberNavController(), vm, fixture.fakeExerciseRepository, "live-curls")
+                }
+            }
+            rule.onNodeWithText("Set 1 / 1").assertIsDisplayed()
+            rule.onNodeWithText("2 sets left", substring = true).assertIsDisplayed()
+            rule.onNodeWithText("Then 10 working reps").assertIsDisplayed()
+            saveScreenshot("live-set-before.png")
+            val sent = fixture.fakeBleRepository.commandsReceived.size
+            val reps = vm.repCount.value
+            rule.onNodeWithText("Add set").assertIsDisplayed().performClick()
+            rule.onNodeWithText("Set 1 / 2").assertIsDisplayed()
+            rule.onNodeWithText("3 sets left", substring = true).assertIsDisplayed()
+            rule.onNodeWithText("Then 10 working reps").assertIsDisplayed()
+            saveScreenshot("live-set-after.png")
+            assertEquals(WorkoutState.Active, vm.workoutState.value)
+            assertEquals(sent, fixture.fakeBleRepository.commandsReceived.size)
+            assertEquals(reps, vm.repCount.value)
+            val extended = requireNotNull(vm.loadedRoutine.value).exercises.first()
+            assertEquals(listOf(10, 10), extended.setReps)
+            assertEquals(90, extended.getRestForSet(1))
+            assertEquals(EchoLevel.HARD, extended.getEchoLevelForSet(1))
+            assertEquals(routine, runBlocking { fixture.fakeWorkoutRepository.getRoutineById(routine.id) })
+        } finally {
+            fixture.close()
+            stopKoin()
         }
     }
 

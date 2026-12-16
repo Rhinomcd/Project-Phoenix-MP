@@ -1728,6 +1728,7 @@ class RoutineFlowManager(
         coordinator._routineFlowState.value = RoutineFlowState.Overview(
             routine = routine,
             selectedExerciseIndex = coordinator._currentExerciseIndex.value,
+            allowAutoStart = false,
         )
     }
 

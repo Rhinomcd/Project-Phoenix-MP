@@ -126,31 +126,17 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     val userPreferences by viewModel.userPreferences.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
 
-    // Get the current routine from flow state
-    val routine = when (val state = routineFlowState) {
-        is RoutineFlowState.Overview -> state.routine
-        else -> null
-    }
-
-    // If no routine is loaded, just return early
-    // Don't auto-navigate here - the caller (dialog, back button) handles navigation
-    // Auto-navigating causes double-back issues when exitRoutineFlow() clears the routine
-    if (routine == null) {
-        return
-    }
-    // Issue #190: Auto-start routine — skip overview and enter SetReady for exercise 0
-    // The launcher runs it at most once, and never after the user taps Start.
-    // Guard conditions: pref enabled, routine non-empty, no resumable progress, and the trainer
-    // connected unless the first exercise is bodyweight.
+    val overview = routineFlowState as? RoutineFlowState.Overview ?: return
+    val routine = overview.routine
+    val autoStart = overview.allowAutoStart && userPreferences.autoStartRoutine && routine.exercises.isNotEmpty()
     val firstRequiresMachine = routine.exercises.firstOrNull()?.exercise?.isBodyweight != true
     val setStartLauncher = remember { SetStartLauncher() }
 
     // 1. Attempt auto-connection once when entering the screen if auto-start is enabled.
     // We exclude connectionState from the keys to avoid infinite loops on connection failure/cancellation.
-    LaunchedEffect(routine.id, userPreferences.autoStartRoutine) {
+    LaunchedEffect(routine.id, autoStart) {
         if (
-            userPreferences.autoStartRoutine &&
-            routine.exercises.isNotEmpty() &&
+            autoStart &&
             !viewModel.hasResumableProgress(routine.id) &&
             routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.CONNECT
         ) {
@@ -163,10 +149,9 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     }
 
     // 2. Handle the actual auto-start navigation once the first exercise can start.
-    LaunchedEffect(routine.id, userPreferences.autoStartRoutine, connectionState) {
+    LaunchedEffect(routine.id, autoStart, connectionState) {
         if (
-            userPreferences.autoStartRoutine &&
-            routine.exercises.isNotEmpty() &&
+            autoStart &&
             !viewModel.hasResumableProgress(routine.id) &&
             routineAutoStart(firstRequiresMachine, connectionState) == RoutineAutoStart.ENTER_SET_READY
         ) {
@@ -182,7 +167,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     }
 
     val pagerState = rememberPagerState(
-        initialPage = (routineFlowState as? RoutineFlowState.Overview)?.selectedExerciseIndex ?: 0,
+        initialPage = overview.selectedExerciseIndex,
         pageCount = { routine.exercises.size },
     )
     val overviewSizing = routineOverviewSizing()

@@ -180,6 +180,20 @@ class WatchSetProgressTest {
     }
 
     @Test
+    fun aRestoredRestShowsTheNextTargetsEvenForTheSameLift() {
+        val exercise = routineExercise().copy(setReps = listOf(12, 8, 8))
+        val rest = project(
+            sources(exercise).copy(
+                workoutState = resting(nextExerciseIndex = 0, nextSet = 1).copy(isRestored = true),
+                parameters = WorkoutParameters(
+                    programMode = ProgramMode.OldSchool, reps = 12, weightPerCableKg = 45f, selectedExerciseId = exercise.exercise.id,
+                ),
+            ),
+        )
+        assertEquals(Triple(2, 8, "40 kg/cable"), Triple(rest.setNumber, rest.targetReps, rest.load))
+    }
+
+    @Test
     fun aWarmUpScalesTheNextExercisesLoadAsEditedOnTheRestScreen() {
         val first = routineExercise()
         val second = routineExercise(warmupSets = listOf(WarmupSet(reps = 5, percentOfWorking = 50)))

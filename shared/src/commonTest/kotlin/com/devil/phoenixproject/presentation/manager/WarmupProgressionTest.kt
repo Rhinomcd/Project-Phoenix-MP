@@ -7,6 +7,8 @@ import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.WarmupSet
 import com.devil.phoenixproject.domain.model.WorkoutMetric
+import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
+import com.devil.phoenixproject.domain.usecase.SetTarget
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.TestFixtures
 import com.devil.phoenixproject.util.BleConstants
@@ -32,6 +34,62 @@ class WarmupProgressionTest {
 
     /** First activation (0x04) packet captured by the fake BLE repo. */
     private fun DWSMTestHarness.firstActivationPacket(): ByteArray = fakeBleRepo.commandsReceived.first { it.firstOrNull() == 0x04.toByte() }
+
+    @Test
+    fun `custom warmup restores AMRAP for the working set`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val base = warmupRoutine()
+            val routine = base.copy(exercises = base.exercises.map { it.copy(setReps = listOf(null)) })
+            routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.dwsm.loadRoutine(routine)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+            assertEquals(false, harness.coordinator.workoutParameters.value.isAMRAP)
+            harness.activeSessionEngine.handleSetCompletion(
+                harness.activeSessionEngine.currentExecutionLeaseForTest(),
+                com.devil.phoenixproject.domain.model.SetEndReason.TARGET_REPS_REACHED,
+            )
+            advanceUntilIdle()
+            assertEquals(-1, harness.coordinator.currentWarmupSetIndex.value)
+            assertTrue(harness.coordinator.workoutParameters.value.isAMRAP)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun `Set Ready rep edit survives every variable warmup and reaches the working set`() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val base = warmupRoutine()
+            val lift = base.exercises.single().copy(warmupSets = listOf(WarmupSet(5, 50), WarmupSet(3, 75)))
+            harness.fakeExerciseRepo.addExercise(lift.exercise)
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            harness.dwsm.loadRoutine(base.copy(exercises = listOf(lift)))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            harness.dwsm.updateSetReadyReps(10)
+            harness.dwsm.startSetFromReady()
+            advanceUntilIdle()
+            for ((index, warmup) in lift.warmupSets.withIndex()) {
+                val params = harness.coordinator.workoutParameters.value
+                assertEquals(warmup.reps, params.reps)
+                assertEquals(SetTarget.Reps(10), RemainingSetTargets.workingTarget(params, lift, 0, index))
+                harness.activeSessionEngine.handleSetCompletion(
+                    harness.activeSessionEngine.currentExecutionLeaseForTest(),
+                    com.devil.phoenixproject.domain.model.SetEndReason.TARGET_REPS_REACHED,
+                )
+                advanceUntilIdle()
+            }
+            assertEquals(-1, harness.coordinator.currentWarmupSetIndex.value)
+            assertEquals(10, harness.coordinator.workoutParameters.value.reps)
+        } finally {
+            harness.cleanup()
+        }
+    }
 
     private fun warmupRoutine(): Routine {
         val exercise = RoutineExercise(

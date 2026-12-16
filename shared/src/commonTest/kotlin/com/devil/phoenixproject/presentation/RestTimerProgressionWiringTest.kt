@@ -23,7 +23,7 @@ class RestTimerProgressionWiringTest {
             "WorkoutTab.kt must pass WorkoutParameters.progressionRegressionKg into RestTimerCard during WorkoutState.Resting.",
         )
         assertTrue(
-            src.contains("workoutParameters.copy(progressionRegressionKg = newValueKg)"),
+            src.contains("nextParameters.copy(progressionRegressionKg = newValueKg)"),
             "Rest Timer progression edits must update WorkoutParameters through onUpdateParameters(...copy(progressionRegressionKg=...)).",
         )
         assertTrue(

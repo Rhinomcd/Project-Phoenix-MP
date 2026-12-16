@@ -85,6 +85,9 @@ data class WorkoutUiState(
     // Phase 35C: Variable warm-up set state for HUD display
     // -1 = not in warm-up phase, 0+ = current warm-up set index
     val currentWarmupSetIndex: Int = -1,
+    // The user edited workoutParameters for the next set; otherwise they may still hold the
+    // finished set's command (a rest restored after the app was killed).
+    val nextSetUsesEditedParameters: Boolean = false,
     // Issue #113: Just Lift visual rest countdown (null = not resting, 0 = done)
     val justLiftRestCountdown: Int? = null,
     // Issue #190: Exercise timer pause state for timed exercise controls

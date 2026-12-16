@@ -149,6 +149,7 @@ fun ActiveWorkoutScreen(
     val activePolarCooldownSessionId by hrmBleManager.activeCooldownSessionId.collectAsState()
     // Phase 35C: Variable warm-up set state
     val currentWarmupSetIndex by viewModel.currentWarmupSetIndex.collectAsState()
+    val nextSetUsesEditedParameters by viewModel.nextSetUsesEditedParameters.collectAsState()
     // Issue #113: Just Lift visual rest countdown
     val justLiftRestCountdown by viewModel.justLiftRestCountdown.collectAsState()
     val recentJustLiftExerciseIds by viewModel.recentJustLiftExerciseIds.collectAsState()
@@ -456,7 +457,7 @@ fun ActiveWorkoutScreen(
         timedExerciseRemainingSeconds, isCurrentExerciseBodyweight, latestRepQuality,
         latestBiomechanicsResult,
         motionStartHoldProgress, isRestPaused,
-        currentWarmupSetIndex,
+        currentWarmupSetIndex, nextSetUsesEditedParameters,
         justLiftRestCountdown, isExerciseTimerPaused,
         userPreferences.vbtEnabled,
         userPreferences.velocityLossThresholdPercent,
@@ -496,6 +497,7 @@ fun ActiveWorkoutScreen(
             motionStartHoldProgress = motionStartHoldProgress,
             isRestPaused = isRestPaused,
             currentWarmupSetIndex = currentWarmupSetIndex,
+            nextSetUsesEditedParameters = nextSetUsesEditedParameters,
             justLiftRestCountdown = justLiftRestCountdown,
             isExerciseTimerPaused = isExerciseTimerPaused,
             vbtEnabled = userPreferences.vbtEnabled,

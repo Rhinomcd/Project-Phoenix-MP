@@ -129,6 +129,7 @@ kotlin {
                 implementation(libs.androidx.lifecycle.viewmodel.compose)
                 implementation(libs.androidx.lifecycle.runtime.compose)
                 implementation(libs.androidx.navigation.compose)
+                implementation(libs.androidx.navigationevent.compose)
                 implementation(libs.androidx.savedstate)
                 implementation(libs.koin.compose)
                 implementation(libs.koin.compose.viewmodel)

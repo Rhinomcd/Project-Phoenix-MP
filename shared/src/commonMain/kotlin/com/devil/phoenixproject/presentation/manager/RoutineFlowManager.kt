@@ -6,6 +6,7 @@ import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.SqlDelightWorkoutRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.data.repository.WorkoutRepository
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
 import com.devil.phoenixproject.domain.model.AppliedRoutineModifier
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
@@ -172,8 +173,10 @@ class RoutineFlowManager(
          */
         fun rebindTerminalSuccessor(newExerciseIndex: Int): Boolean
 
-        /** Exercise alternates: false while a restored (cold-recovered) runtime owns the rest. */
-        fun canSwapExerciseNow(): Boolean = true
+        fun occurrenceLoadMultiplier(routineExerciseId: String): Float
+
+        /** A configuration edit would cancel a restored rest. */
+        fun canEditRoutineNow(): Boolean = true
 
         /** Exercise alternates: persist the loaded routine's swaps into the rest runtime document. */
         fun persistExerciseSubstitutions() {}
@@ -331,7 +334,26 @@ class RoutineFlowManager(
     /**
      * Determine the next step (Exercise Index, Set Index) in the workout sequence.
      */
-    internal fun getNextStep(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
+    internal fun getNextStep(
+        routine: Routine,
+        currentExIndex: Int,
+        currentSetIndex: Int,
+        completed: Set<Pair<Int, Int>> = coordinator._completedRoutineSetKeys.value,
+    ): Pair<Int, Int>? {
+        val exercise = routine.exercises.getOrNull(currentExIndex) ?: return null
+        val extra = exercise.addedSet(currentSetIndex)
+        // Jumping straight to an extra set can put it ahead of an unfinished superset partner.
+        val start = if (extra != null && exercise.isInSuperset) exercise.addedSets.first().index - 1 else currentSetIndex
+        var next = nextPlannedStep(routine, currentExIndex, start) ?: return null
+        if (extra != null || routine.exercises[next.first].addedSet(next.second) != null) {
+            while (next in completed || next == (currentExIndex to currentSetIndex)) {
+                next = nextPlannedStep(routine, next.first, next.second) ?: return null
+            }
+        }
+        return next
+    }
+
+    private fun nextPlannedStep(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
         val currentExercise = routine.exercises.getOrNull(currentExIndex) ?: return null
         val skippedIndices = coordinator._skippedExercises.value
 
@@ -517,7 +539,7 @@ class RoutineFlowManager(
      */
     fun hasNextStep(exerciseIndex: Int, setIndex: Int): Boolean {
         val routine = coordinator._loadedRoutine.value ?: return false
-        return getNextStep(routine, exerciseIndex, setIndex) != null
+        return nextPlannedStep(routine, exerciseIndex, setIndex) != null
     }
 
     /**
@@ -726,8 +748,8 @@ class RoutineFlowManager(
                             reps = swapped.setReps.getOrNull(nextSetIndex) ?: 0,
                             programMode = swapped.programMode,
                             echoLevel = swapped.getEchoLevelForSet(nextSetIndex),
-                            eccentricLoad = swapped.eccentricLoad,
-                            progressionRegressionKg = swapped.progressionKg,
+                            eccentricLoad = swapped.getEccentricLoadForSet(nextSetIndex),
+                            progressionRegressionKg = swapped.getProgressionForSet(nextSetIndex),
                             selectedExerciseId = newExercise.id,
                             isAMRAP = swapped.isAmrapSet(nextSetIndex),
                             stallDetectionEnabled = swapped.stallDetectionEnabled,
@@ -810,7 +832,7 @@ class RoutineFlowManager(
             // Single Exercise and Just Lift run no routine; their saved defaults belong to one exercise.
             return false
         }
-        if (!lifecycleDelegate.canSwapExerciseNow()) {
+        if (!lifecycleDelegate.canEditRoutineNow()) {
             Logger.d { "SWAP: refused - a restored rest owns the workout" }
             return false
         }
@@ -978,7 +1000,12 @@ class RoutineFlowManager(
                 }
                 exercise.copy(
                     weightPerCableKg = resolved.baseWeight,
-                    setWeightsPerCableKg = resolved.setWeights,
+                    setWeightsPerCableKg = if (exercise.addedSets.isEmpty()) resolved.setWeights else {
+                        // Added sets keep the selected load even if the PR changed during the workout.
+                        List(exercise.sets) { index ->
+                            exercise.addedSet(index)?.weightPerCableKg ?: resolved.setWeights.getOrElse(index) { resolved.baseWeight }
+                        }
+                    },
                 )
             } else {
                 exercise
@@ -1392,9 +1419,10 @@ class RoutineFlowManager(
         val progressionKg = if (preserveRestEditedProgression) {
             coordinator._workoutParameters.value.progressionRegressionKg
         } else {
-            exercise.progressionKg
+            exercise.getProgressionForSet(setIndex)
         }
         val echoLevel = exercise.getEchoLevelForSet(setIndex)
+        val eccentricLoad = exercise.getEccentricLoadForSet(setIndex)
         val readyState = RoutineFlowState.SetReady(
             exerciseIndex = exerciseIndex,
             setIndex = setIndex,
@@ -1402,7 +1430,7 @@ class RoutineFlowManager(
             adjustedReps = setReps,
             adjustedProgressionKg = progressionKg,
             echoLevel = if (exercise.programMode is ProgramMode.Echo) echoLevel else null,
-            eccentricLoadPercent = if (exercise.programMode is ProgramMode.Echo) exercise.eccentricLoad.percentage else null,
+            eccentricLoadPercent = if (exercise.programMode is ProgramMode.Echo) eccentricLoad.percentage else null,
         )
         val isSetAmrap = exercise.isAmrapSet(setIndex)
         val initializeWarmups = (isNewExercise || reinitializeWarmups) && setIndex == 0
@@ -1412,7 +1440,7 @@ class RoutineFlowManager(
             weightPerCableKg = setWeight,
             reps = setReps,
             echoLevel = echoLevel,
-            eccentricLoad = exercise.eccentricLoad,
+            eccentricLoad = eccentricLoad,
             selectedExerciseId = exercise.exercise.id,
             stallDetectionEnabled = exercise.stallDetectionEnabled,
             repCountTiming = exercise.repCountTiming,
@@ -1476,10 +1504,10 @@ class RoutineFlowManager(
         val progressionKg = if (preserveRestEditedProgression) {
             coordinator._workoutParameters.value.progressionRegressionKg
         } else {
-            exercise.progressionKg
+            exercise.getProgressionForSet(setIndex)
         }
         val echoLevel = adjustedEchoLevel ?: exercise.getEchoLevelForSet(setIndex)
-        val eccentricLoad = adjustedEccentricLoad ?: exercise.eccentricLoad
+        val eccentricLoad = adjustedEccentricLoad ?: exercise.getEccentricLoadForSet(setIndex)
         val readyState = RoutineFlowState.SetReady(
             exerciseIndex = exerciseIndex,
             setIndex = setIndex,
@@ -1533,6 +1561,56 @@ class RoutineFlowManager(
         }
         clearWeightRecommendationIfNotTarget(exercise.exercise.id, setIndex)
     }
+
+    fun canAddSetFromReady(): Boolean {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return false
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(ready.exerciseIndex) ?: return false
+        return ready.setIndex in exercise.setReps.indices &&
+            coordinator._workoutState.value is WorkoutState.Idle &&
+            !isSingleExerciseMode(coordinator) && !coordinator._workoutParameters.value.isJustLift &&
+            !coordinator.proceedFromSummaryInProgress.value && lifecycleDelegate.canEditRoutineNow()
+    }
+
+    fun addSetFromReady() {
+        val routine = coordinator._loadedRoutine.value ?: return
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return
+        val index = ready.exerciseIndex
+        val exercise = routine.exercises.getOrNull(index) ?: return
+        lifecycleDelegate.mutateConfigurationInputsIf(
+            candidateStillCurrent = {
+                coordinator._loadedRoutine.value === routine && coordinator._routineFlowState.value == ready &&
+                    canAddSetFromReady()
+            },
+        ) {
+            val extended = exercise.withExtraSet(ready)
+            val finished = index in coordinator._completedExercises.value ||
+                exercise.setReps.indices.all { (index to it) in coordinator._completedRoutineSetKeys.value }
+            coordinator._loadedRoutine.value = routine.copy(
+                exercises = routine.exercises.toMutableList().also { it[index] = extended },
+            )
+            markExerciseActive(index)
+            if (finished) {
+                coordinator._completedExercises.update { it - index }
+                coordinator._currentWarmupSetIndex.value = -1
+                coordinator._currentSetIndex.value = exercise.sets
+                coordinator._routineFlowState.value = ready.copy(setIndex = exercise.sets)
+            }
+        }
+    }
+
+    private fun RoutineExercise.withExtraSet(ready: RoutineFlowState.SetReady): RoutineExercise = withAddedSet(
+        AddedRoutineSet(
+            index = sets,
+            copiedFrom = ready.setIndex,
+            reps = if (isAmrapSet(ready.setIndex)) null else ready.adjustedReps,
+            // Execution applies the drop-set multiplier to the programmed per-cable weight.
+            weightPerCableKg = ready.adjustedWeight / lifecycleDelegate.occurrenceLoadMultiplier(id),
+            restSeconds = getRestForSet(ready.setIndex),
+            echoLevel = ready.echoLevel,
+            eccentricLoad = ready.eccentricLoadPercent?.let { EccentricLoad.nearest(it) } ?: getEccentricLoadForSet(ready.setIndex),
+            progressionKg = ready.adjustedProgressionKg,
+        ),
+    )
 
     /**
      * Update weight in set-ready state.
@@ -1927,7 +2005,7 @@ class RoutineFlowManager(
         if (state !is RoutineFlowState.SetReady) return
         val routine = coordinator._loadedRoutine.value ?: return
 
-        getNextStep(routine, state.exerciseIndex, state.setIndex)?.let { (exIdx, setIdx) ->
+        nextPlannedStep(routine, state.exerciseIndex, state.setIndex)?.let { (exIdx, setIdx) ->
             enterSetReady(exIdx, setIdx)
         }
     }

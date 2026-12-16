@@ -30,6 +30,15 @@ Set Ready needs a connected trainer, which the emulator lacks. Render the produc
 - **Set Ready.** Click `START EXERCISE`; the route is `set_ready`.
 - **Back.** Run `rule.activity.onBackPressedDispatcher.onBackPressed()` inside `rule.runOnIdle`. The route is `routine_overview` and the overview shows the first exercise and `START EXERCISE`.
 
+## Add a set
+
+Run `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxSetReadySetPickerTest*' --tests '*DWSMRoutineFlowTest.adding*' --tests '*RestoredRuntimeTimerTest*'`.
+
+- On Set Ready, tap `Add set` beside `Set 1 of 1`. The counter reads `Set 1 of 2`. Tap `Next` to reach the extra set. The saved routine still has one set.
+- On an Echo set, change the eccentric load from 100% to 50% and tap `Add set`. The extra set keeps 50%. Resume during rest before and after it runs and check that the next set is correct.
+- Finish the press and the first curl. From the second curl, tap `Previous` twice, then `Add set`. Finish the extra press. The workout records both presses and returns to the second curl.
+- Screenshots land in `shared/build/reports/ux-fix/add-set-*.png`.
+
 ## Gotchas
 
 - `START EXERCISE` on a cable exercise starts a trainer scan on the emulator. It never connects; press `Back` to leave.

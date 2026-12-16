@@ -393,7 +393,8 @@ class DefaultWorkoutSessionManager(
             override fun beginRoutineCompletedRuntimeCleanup() = activeSessionEngine.beginRoutineCompletedRuntimeCleanup()
             override fun beginRoutineAbandonmentRuntimeCleanup() = activeSessionEngine.beginRoutineAbandonmentRuntimeCleanup()
             override fun rebindTerminalSuccessor(newExerciseIndex: Int): Boolean = activeSessionEngine.rebindTerminalSuccessor(newExerciseIndex)
-            override fun canSwapExerciseNow(): Boolean = activeSessionEngine.canSwapExerciseNow()
+            override fun occurrenceLoadMultiplier(routineExerciseId: String): Float = activeSessionEngine.occurrenceLoadMultiplier(routineExerciseId)
+            override fun canEditRoutineNow(): Boolean = activeSessionEngine.canEditRoutineNow()
             override fun persistExerciseSubstitutions() = activeSessionEngine.persistExerciseSubstitutions()
         }
     }
@@ -510,8 +511,14 @@ class DefaultWorkoutSessionManager(
             override fun skipCurrentExerciseAndEnterNextStep(): Boolean = routineFlowManager.skipCurrentExerciseAndEnterNextStep()
             override fun showRoutineComplete() = routineFlowManager.showRoutineComplete()
             override fun getCurrentExercise(): RoutineExercise? = routineFlowManager.getCurrentExercise()
-            override fun getNextStepForRecovery(routine: Routine, exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? =
-                routineFlowManager.getNextStep(routine, exerciseIndex, setIndex)
+            override fun getNextStepForRecovery(
+                routine: Routine,
+                exerciseIndex: Int,
+                setIndex: Int,
+                completed: Set<Pair<Int, Int>>?,
+            ): Pair<Int, Int>? = routineFlowManager.getNextStep(
+                routine, exerciseIndex, setIndex, completed ?: coordinator._completedRoutineSetKeys.value,
+            )
             override fun getNextStep(routine: Routine, exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? {
                 restTransitionNavigationLookupsForTest++
                 restTransitionNavigationLookupObserverForTest?.invoke()
@@ -1038,6 +1045,8 @@ class DefaultWorkoutSessionManager(
         adjustedEchoLevel,
         adjustedEccentricLoad,
     )
+    fun canAddSetFromReady(): Boolean = routineFlowManager.canAddSetFromReady()
+    fun addSetFromReady() = routineFlowManager.addSetFromReady()
     fun updateSetReadyWeight(weight: Float) = routineFlowManager.updateSetReadyWeight(weight)
     fun updateSetReadyReps(reps: Int) = routineFlowManager.updateSetReadyReps(reps)
     fun updateSetReadyProgressionKg(valueKg: Float) = routineFlowManager.updateSetReadyProgressionKg(valueKg)
@@ -1523,9 +1532,9 @@ class DefaultWorkoutSessionManager(
                                 weightPerCableKg = nextSetWeight,
                                 reps = nextSetReps ?: 0,
                                 programMode = nextExercise.programMode,
-                                echoLevel = nextExercise.echoLevel,
-                                eccentricLoad = nextExercise.eccentricLoad,
-                                progressionRegressionKg = nextExercise.progressionKg,
+                                echoLevel = nextExercise.getEchoLevelForSet(nextSetIdx),
+                                eccentricLoad = nextExercise.getEccentricLoadForSet(nextSetIdx),
+                                progressionRegressionKg = nextExercise.getProgressionForSet(nextSetIdx),
                                 selectedExerciseId = nextExercise.exercise.id,
                                 isAMRAP = nextIsAMRAP,
                                 stallDetectionEnabled = nextExercise.stallDetectionEnabled,

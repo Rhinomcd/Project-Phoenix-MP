@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -108,6 +111,7 @@ import projectphoenix.shared.generated.resources.action_cancel
 import projectphoenix.shared.generated.resources.action_exit
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_includes
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_more
+import projectphoenix.shared.generated.resources.cd_add_set
 import projectphoenix.shared.generated.resources.cd_next
 import projectphoenix.shared.generated.resources.cd_previous
 import projectphoenix.shared.generated.resources.cd_stop
@@ -129,7 +133,7 @@ import projectphoenix.shared.generated.resources.workout_teardown_finishing
  * Set Ready Screen - Focused view for a single exercise/set.
  * Allows parameter adjustments before starting.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerciseRepository: ExerciseRepository) {
     val routineFlowState by viewModel.routineFlowState.collectAsState()
@@ -190,7 +194,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     var pendingOverridesToSave by remember { mutableStateOf<Map<String, RackItemBehavior>>(emptyMap()) }
 
     val isEchoMode = currentExercise.programMode is ProgramMode.Echo
-    val isAMRAP = currentExercise.isAMRAP
+    val isAMRAP = currentExercise.isAmrapSet(setReadyState.setIndex)
 
     // #635: explicit stored flag with equipment-derivation fallback
     val isBodyweight = currentExercise.exercise.isBodyweight
@@ -420,23 +424,11 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         textAlign = TextAlign.Center,
                     )
-                    // Swap this exercise to an alternate before its set starts.
-                    if (viewModel.canSwapExercise(setReadyState.exerciseIndex)) {
-                        ExerciseSwapControl(
-                            routineExercise = currentExercise,
-                            onClick = { showSwapSheet = true },
-                        )
-                    }
                     Spacer(Modifier.height(4.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SetPicker(
-                            setIndex = setReadyState.setIndex,
-                            setCount = currentExercise.setReps.size,
-                            onPickSet = { viewModel.enterSetReady(setReadyState.exerciseIndex, it) },
-                        )
                         Text(
                             text = if (isBodyweight) {
                                 val durationText = currentExercise.duration?.let { "${it}s" } ?: "Timed"
@@ -461,6 +453,39 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                             )
                             SetTypeLabel.Calibration -> Unit
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                            SetPicker(
+                                setIndex = setReadyState.setIndex,
+                                setCount = currentExercise.setReps.size,
+                                onPickSet = { viewModel.enterSetReady(setReadyState.exerciseIndex, it) },
+                            )
+                        }
+                        if (viewModel.canAddSetFromReady()) {
+                            Button(
+                                onClick = viewModel::addSetFromReady,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(Res.string.cd_add_set))
+                            }
+                        }
+                        if (viewModel.canSwapExercise(setReadyState.exerciseIndex)) {
+                            ExerciseSwapControl(
+                                routineExercise = currentExercise,
+                                onClick = { showSwapSheet = true },
+                            )
                         }
                     }
                 }

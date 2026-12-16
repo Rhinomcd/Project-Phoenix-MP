@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.data.repository
 
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
@@ -202,6 +203,15 @@ data class ExerciseSubstitutionSnapshot(
     val exerciseName: String,
 )
 
+/** Routine settings before a per-set edit. The command and any queued copies can both differ. */
+@Serializable
+data class SourceSetDefaults(
+    val reps: Int?,
+    val echoLevel: EchoLevel,
+    val eccentricLoad: EccentricLoad,
+    val progressionKg: Float,
+)
+
 @Serializable
 data class ActiveWorkoutRuntimeDocument(
     val version: Int = CURRENT_VERSION,
@@ -237,6 +247,10 @@ data class ActiveWorkoutRuntimeDocument(
      * nothing else, so an edited template never validates a stale exercise.
      */
     val performedAlternates: List<ExerciseSubstitutionSnapshot> = emptyList(),
+    // Session-only additions and the work to skip after them, keyed by routine exercise id.
+    val addedSets: Map<String, List<AddedRoutineSet>> = emptyMap(),
+    val completedSets: Map<String, List<Int>> = emptyMap(),
+    val sourceSetDefaults: SourceSetDefaults? = null,
 ) {
     init {
         require(version == CURRENT_VERSION)

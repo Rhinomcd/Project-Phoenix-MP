@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -28,9 +30,11 @@ import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RoutineFlowState
+import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
 import com.devil.phoenixproject.domain.voice.SafeWordDetectionManager
+import com.devil.phoenixproject.presentation.manager.completionFixture
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
 import com.devil.phoenixproject.ui.theme.PhoenixTheme
 import com.devil.phoenixproject.ui.theme.ThemeMode
@@ -194,6 +198,14 @@ class UxSetReadySetPickerTest {
             assertEquals(listOf(10, 10), extended.setReps)
             assertEquals(90, extended.getRestForSet(1))
             assertEquals(EchoLevel.HARD, extended.getEchoLevelForSet(1))
+
+            val engine = vm.workoutSessionManager.activeSessionEngine
+            val lease = engine.currentExecutionLeaseForTest()
+            val completion = completionFixture(lease, SetEndReason.TARGET_REPS_REACHED)
+            assertTrue(engine.executionGuard.tryClaimCompletion(completion))
+            rule.onNodeWithText("Add set").assertIsNotEnabled()
+            engine.executionGuard.releaseCompletionClaim(lease)
+            rule.onNodeWithText("Add set").assertIsEnabled()
             assertEquals(routine, runBlocking { fixture.fakeWorkoutRepository.getRoutineById(routine.id) })
         } finally {
             fixture.close()

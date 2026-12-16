@@ -762,6 +762,7 @@ class MainViewModel(
     // ===== Workout State Delegation =====
 
     val workoutState: StateFlow<WorkoutState> get() = workoutSessionManager.coordinator.workoutState
+    val isCompletingSet: StateFlow<Boolean> get() = workoutSessionManager.isCompletingSet
     val machineTeardownState: StateFlow<MachineTeardownState>
         get() = workoutSessionManager.machineTeardownState
     val isWorkoutActive: Boolean get() = workoutSessionManager.coordinator.isWorkoutActive

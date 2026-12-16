@@ -104,6 +104,7 @@ class WorkoutHudLayoutTest {
                             enableVideoPlayback = false,
                             onStopWorkout = {},
                             onAddSet = { _, _ -> },
+                            addSetEnabled = true,
                             formatWeight = { kg, _ -> "$kg lb" },
                             kgToDisplay = WeightDisplayFormatter::toDisplayWeight,
                             currentHeuristicKgMax = 2.5f,

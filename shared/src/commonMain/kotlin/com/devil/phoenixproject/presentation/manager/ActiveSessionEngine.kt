@@ -4486,6 +4486,7 @@ class ActiveSessionEngine(
     private val repFreshnessGate: RepNotificationFreshnessGate
         get() = executionGuard.repFreshnessGate
 
+    val isCompletingSet: StateFlow<Boolean> get() = executionGuard.isCompletingSet
     val machineTeardownState: StateFlow<MachineTeardownState>
         get() = executionGuard.machineTeardownState
 
@@ -12120,6 +12121,7 @@ class ActiveSessionEngine(
             val warmupSetIdx = coordinator._currentWarmupSetIndex.value
             if (warmupSetIdx >= 0 && currentExercise != null) {
                 val workingReps = params.workingRepsAfterWarmup ?: currentExercise.reps
+                val workingWeight = completion.logicalPreRackCommandTemplate.weightPerCableKg
                 val nextWarmupIdx = warmupSetIdx + 1
                 if (nextWarmupIdx < currentExercise.warmupSets.size) {
                     // More warm-up sets remaining
@@ -12133,8 +12135,6 @@ class ActiveSessionEngine(
                     resetAutoStopState()
                     executionGuard.releaseCompletionClaim(lease)
                     coordinator.stopWorkoutInProgress.value = false
-                    // Restore working weight in params before startWorkout overrides it
-                    val workingWeight = resolveOccurrenceSetWeight(currentExercise, 0)
                     coordinator._workoutParameters.update { p ->
                         p.copy(weightPerCableKg = workingWeight, reps = workingReps, workingRepsAfterWarmup = null)
                     }
@@ -12154,8 +12154,6 @@ class ActiveSessionEngine(
                     resetAutoStopState()
                     executionGuard.releaseCompletionClaim(lease)
                     coordinator.stopWorkoutInProgress.value = false
-                    // Restore working weight/reps
-                    val workingWeight = resolveOccurrenceSetWeight(currentExercise, 0)
                     coordinator._workoutParameters.update { p ->
                         p.copy(
                             weightPerCableKg = workingWeight,

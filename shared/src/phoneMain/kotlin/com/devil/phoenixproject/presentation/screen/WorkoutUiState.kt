@@ -102,6 +102,7 @@ data class WorkoutUiState(
     val activeRackItemIds: List<String> = emptyList(),
     val activeRackBehaviorOverrides: Map<String, RackItemBehavior> = emptyMap(),
     val machineTeardownState: MachineTeardownState = MachineTeardownState.Ready,
+    val isCompletingSet: Boolean = false,
     val restTransitionPlan: RestTransitionPlan? = null,
     // Issue #850: newest-first IDs behind the Just Lift tagging picker's Recent chip
     val recentJustLiftExerciseIds: List<String> = emptyList(),

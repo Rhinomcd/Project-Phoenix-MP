@@ -112,6 +112,7 @@ fun WorkoutHud(
     currentExerciseIndex: Int,
     currentSetIndex: Int,
     onAddSet: (RoutineExercise, Int) -> Unit,
+    addSetEnabled: Boolean,
     enableVideoPlayback: Boolean,
     onStopWorkout: () -> Unit,
     formatWeight: (Float, WeightUnit) -> String,
@@ -197,6 +198,7 @@ fun WorkoutHud(
                                 exerciseName = exerciseName,
                                 currentSetIndex = currentSetIndex,
                                 totalSets = totalSets,
+                                addSetEnabled = addSetEnabled,
                                 onAddSet = if (currentRoutineExercise != null && currentSetIndex in 0 until totalSets &&
                                     !loadedRoutine.id.startsWith(DefaultWorkoutSessionManager.TEMP_SINGLE_EXERCISE_PREFIX)
                                 ) {
@@ -547,6 +549,7 @@ private fun ExecutionPage(
     currentSetIndex: Int = 0, // Current set (0-based)
     totalSets: Int = 0, // Total number of sets for current exercise
     onAddSet: (() -> Unit)? = null,
+    addSetEnabled: Boolean,
     timedExerciseRemainingSeconds: Int? = null, // Issue #192: Countdown for timed exercises
     isCurrentExerciseBodyweight: Boolean = false,
     isExerciseTimerPaused: Boolean = false,
@@ -586,11 +589,15 @@ private fun ExecutionPage(
                 if (onAddSet != null) {
                     val label = stringResource(Res.string.cd_add_set)
                     if (landscape) {
-                        FilledTonalIconButton(onClick = onAddSet) {
+                        FilledTonalIconButton(onClick = onAddSet, enabled = addSetEnabled) {
                             Icon(Icons.Default.Add, contentDescription = label)
                         }
                     } else {
-                        FilledTonalButton(onClick = onAddSet, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        FilledTonalButton(
+                            onClick = onAddSet,
+                            enabled = addSetEnabled,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                        ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(label)

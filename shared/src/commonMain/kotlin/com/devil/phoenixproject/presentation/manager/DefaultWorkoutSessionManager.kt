@@ -1140,6 +1140,7 @@ class DefaultWorkoutSessionManager(
     }
     fun skipCountdown() = activeSessionEngine.skipCountdown()
     fun stopWorkout(exitingWorkout: Boolean = false) = activeSessionEngine.stopWorkout(exitingWorkout)
+    val isCompletingSet: StateFlow<Boolean> get() = activeSessionEngine.isCompletingSet
     val machineTeardownState: StateFlow<MachineTeardownState>
         get() = activeSessionEngine.machineTeardownState
     fun retryMachineTeardown() = activeSessionEngine.retryMachineTeardown()

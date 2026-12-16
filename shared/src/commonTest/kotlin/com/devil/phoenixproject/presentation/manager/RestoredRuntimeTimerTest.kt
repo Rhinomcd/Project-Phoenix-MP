@@ -237,7 +237,11 @@ class RestoredRuntimeTimerTest {
     @Test
     fun `adding during a custom warmup queues the working set and survives rest recovery`() = runTest {
         val plan = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 1, repsPerSet = 8)
-        val lift = plan.exercises.single().copy(warmupSets = listOf(WarmupSet(5, 50)))
+        val lift = plan.exercises.single().copy(
+            weightPerCableKg = 25f,
+            setWeightsPerCableKg = listOf(25f),
+            warmupSets = listOf(WarmupSet(5, 50)),
+        )
         val routine = plan.copy(exercises = listOf(lift))
         val live = setReadyDWSM(routine)
         val fresh = DWSMTestHarness(this)
@@ -258,6 +262,7 @@ class RestoredRuntimeTimerTest {
             val engine = live.activeSessionEngine
             engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
             advanceTimeBy(1_000)
+            assertEquals(20f, live.coordinator.workoutParameters.value.weightPerCableKg)
             val saved = finishToRest(live, reps = 10)
             live.dwsm.addSetDuringWorkout(queued, 0)
             assertEquals(queued, live.coordinator.loadedRoutine.value?.exercises?.single())

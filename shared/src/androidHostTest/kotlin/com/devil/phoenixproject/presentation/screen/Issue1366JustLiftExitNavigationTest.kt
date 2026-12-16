@@ -908,7 +908,7 @@ class Issue1366JustLiftExitNavigationTest {
 }
 
 /** Safe-word listener that can never arm: exercises the production unavailable path. */
-private object UnavailableSafeWordListenerFactory : SafeWordListenerFactory {
+internal object UnavailableSafeWordListenerFactory : SafeWordListenerFactory {
     override fun create(safeWord: String): SafeWordListener = UnavailableSafeWordListener
 }
 

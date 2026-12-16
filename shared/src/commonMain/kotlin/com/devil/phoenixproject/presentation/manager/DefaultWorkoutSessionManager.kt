@@ -1047,6 +1047,7 @@ class DefaultWorkoutSessionManager(
     )
     fun canAddSetFromReady(): Boolean = routineFlowManager.canAddSetFromReady()
     fun addSetFromReady() = routineFlowManager.addSetFromReady()
+    fun addSetDuringWorkout(exercise: RoutineExercise, setIndex: Int) = activeSessionEngine.addSetDuringWorkout(exercise, setIndex)
     fun updateSetReadyWeight(weight: Float) = routineFlowManager.updateSetReadyWeight(weight)
     fun updateSetReadyReps(reps: Int) = routineFlowManager.updateSetReadyReps(reps)
     fun updateSetReadyProgressionKg(valueKg: Float) = routineFlowManager.updateSetReadyProgressionKg(valueKg)
@@ -1139,6 +1140,7 @@ class DefaultWorkoutSessionManager(
     }
     fun skipCountdown() = activeSessionEngine.skipCountdown()
     fun stopWorkout(exitingWorkout: Boolean = false) = activeSessionEngine.stopWorkout(exitingWorkout)
+    val isCompletingSet: StateFlow<Boolean> get() = activeSessionEngine.isCompletingSet
     val machineTeardownState: StateFlow<MachineTeardownState>
         get() = activeSessionEngine.machineTeardownState
     fun retryMachineTeardown() = activeSessionEngine.retryMachineTeardown()

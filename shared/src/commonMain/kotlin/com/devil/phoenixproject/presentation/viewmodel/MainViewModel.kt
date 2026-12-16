@@ -762,6 +762,7 @@ class MainViewModel(
     // ===== Workout State Delegation =====
 
     val workoutState: StateFlow<WorkoutState> get() = workoutSessionManager.coordinator.workoutState
+    val isCompletingSet: StateFlow<Boolean> get() = workoutSessionManager.isCompletingSet
     val machineTeardownState: StateFlow<MachineTeardownState>
         get() = workoutSessionManager.machineTeardownState
     val isWorkoutActive: Boolean get() = workoutSessionManager.coordinator.isWorkoutActive
@@ -1224,6 +1225,7 @@ class MainViewModel(
     )
     fun canAddSetFromReady(): Boolean = workoutSessionManager.canAddSetFromReady()
     fun addSetFromReady() = workoutSessionManager.addSetFromReady()
+    fun addSetDuringWorkout(exercise: RoutineExercise, setIndex: Int) = workoutSessionManager.addSetDuringWorkout(exercise, setIndex)
     fun updateSetReadyWeight(weight: Float) = workoutSessionManager.updateSetReadyWeight(weight)
     fun updateSetReadyReps(reps: Int) = workoutSessionManager.updateSetReadyReps(reps)
     fun updateSetReadyProgressionKg(valueKg: Float) = workoutSessionManager.updateSetReadyProgressionKg(valueKg)

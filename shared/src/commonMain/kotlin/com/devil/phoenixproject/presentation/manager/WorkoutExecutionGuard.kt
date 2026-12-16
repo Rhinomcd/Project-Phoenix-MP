@@ -230,7 +230,13 @@ internal class WorkoutExecutionGuard(
     private var teardownJobLease: ExecutionLease? = null
     private var restoredTeardownRecord: RestoredTeardownRecord? = null
     private var restoredTeardownJob: Job? = null
+    private val _isCompletingSet = MutableStateFlow(false)
+    val isCompletingSet: StateFlow<Boolean> = _isCompletingSet.asStateFlow()
     private var completionClaim: SetExecutionCompletion? = null
+        set(value) {
+            field = value
+            _isCompletingSet.value = value != null
+        }
     private var jobOwnershipClosed = false
     private val _machineTeardownState = MutableStateFlow<MachineTeardownState>(MachineTeardownState.Ready)
 

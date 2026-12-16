@@ -102,6 +102,7 @@ data class WorkoutUiState(
     val activeRackItemIds: List<String> = emptyList(),
     val activeRackBehaviorOverrides: Map<String, RackItemBehavior> = emptyMap(),
     val machineTeardownState: MachineTeardownState = MachineTeardownState.Ready,
+    val isCompletingSet: Boolean = false,
     val restTransitionPlan: RestTransitionPlan? = null,
     // Issue #850: newest-first IDs behind the Just Lift tagging picker's Recent chip
     val recentJustLiftExerciseIds: List<String> = emptyList(),
@@ -129,6 +130,8 @@ interface WorkoutActions {
 
     /** Stop the current workout */
     fun onStopWorkout()
+
+    fun onAddSet(exercise: RoutineExercise, setIndex: Int)
 
     /** Skip rest timer and proceed immediately */
     fun onSkipRest()
@@ -235,6 +238,7 @@ fun workoutActions(
     onRetryWorkoutTeardown: () -> Unit = {},
     onReconnectWorkoutTeardown: () -> Unit = {},
     onStopWorkout: () -> Unit,
+    onAddSet: (RoutineExercise, Int) -> Unit = { _, _ -> },
     onSkipRest: () -> Unit,
     onSkipRestWithIdentity: (RestActionIdentity) -> Unit = { onSkipRest() },
     onAcceptDropSetAction: (RestActionIdentity, DropPercentage) -> Unit = { _, _ -> },
@@ -272,6 +276,7 @@ fun workoutActions(
     override fun onRetryWorkoutTeardown() = onRetryWorkoutTeardown()
     override fun onReconnectWorkoutTeardown() = onReconnectWorkoutTeardown()
     override fun onStopWorkout() = onStopWorkout()
+    override fun onAddSet(exercise: RoutineExercise, setIndex: Int) = onAddSet(exercise, setIndex)
     override fun onSkipRest() = onSkipRest()
     override fun onSkipRest(identity: RestActionIdentity) = onSkipRestWithIdentity(identity)
     override fun onAcceptDropSet(identity: RestActionIdentity, percentage: DropPercentage) = onAcceptDropSetAction(identity, percentage)

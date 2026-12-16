@@ -61,7 +61,7 @@ class WarmupProgressionTest {
     }
 
     @Test
-    fun `Set Ready rep edit survives every variable warmup and reaches the working set`() = runTest {
+    fun `Set Ready reps and weight survive every variable warmup and reach the working set`() = runTest {
         val harness = DWSMTestHarness(this)
         try {
             val base = warmupRoutine()
@@ -72,11 +72,13 @@ class WarmupProgressionTest {
             advanceUntilIdle()
             harness.dwsm.enterSetReady(0, 0)
             harness.dwsm.updateSetReadyReps(10)
+            harness.dwsm.updateSetReadyWeight(20f)
             harness.dwsm.startSetFromReady()
             advanceUntilIdle()
             for ((index, warmup) in lift.warmupSets.withIndex()) {
                 val params = harness.coordinator.workoutParameters.value
                 assertEquals(warmup.reps, params.reps)
+                assertEquals(20f * warmup.percentOfWorking / 100f, params.weightPerCableKg)
                 assertEquals(SetTarget.Reps(10), RemainingSetTargets.workingTarget(params, lift, 0, index))
                 harness.activeSessionEngine.handleSetCompletion(
                     harness.activeSessionEngine.currentExecutionLeaseForTest(),
@@ -86,6 +88,7 @@ class WarmupProgressionTest {
             }
             assertEquals(-1, harness.coordinator.currentWarmupSetIndex.value)
             assertEquals(10, harness.coordinator.workoutParameters.value.reps)
+            assertEquals(20f, harness.coordinator.workoutParameters.value.weightPerCableKg)
         } finally {
             harness.cleanup()
         }

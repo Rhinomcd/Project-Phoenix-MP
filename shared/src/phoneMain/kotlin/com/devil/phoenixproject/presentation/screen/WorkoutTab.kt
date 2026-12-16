@@ -277,6 +277,8 @@ fun WorkoutTab(
                 loadedRoutine = loadedRoutine,
                 currentExerciseIndex = currentExerciseIndex,
                 currentSetIndex = currentSetIndex,
+                onAddSet = actions::onAddSet,
+                addSetEnabled = !state.isCompletingSet,
                 enableVideoPlayback = enableVideoPlayback,
                 onStopWorkout = onStopWorkout,
                 formatWeight = formatWeight,

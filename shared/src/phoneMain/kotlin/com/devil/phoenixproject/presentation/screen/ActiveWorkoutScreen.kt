@@ -157,6 +157,7 @@ fun ActiveWorkoutScreen(
     val isExerciseTimerPaused by viewModel.isExerciseTimerPaused.collectAsState()
     val currentRackLoadAdjustment by viewModel.currentRackLoadAdjustment.collectAsState()
     val machineTeardownState by viewModel.machineTeardownState.collectAsState()
+    val isCompletingSet by viewModel.isCompletingSet.collectAsState()
     val restTransitionPlan by viewModel.restTransitionPlan.collectAsState()
 
     val connectionError by viewModel.connectionError.collectAsState()
@@ -465,6 +466,7 @@ fun ActiveWorkoutScreen(
         currentRackLoadAdjustment,
         rackItems, activeRackItemIds, activeRackBehaviorOverrides,
         machineTeardownState,
+        isCompletingSet,
         restTransitionPlan,
         recentJustLiftExerciseIds,
     ) {
@@ -508,6 +510,7 @@ fun ActiveWorkoutScreen(
             activeRackItemIds = activeRackItemIds,
             activeRackBehaviorOverrides = activeRackBehaviorOverrides,
             machineTeardownState = machineTeardownState,
+            isCompletingSet = isCompletingSet,
             restTransitionPlan = restTransitionPlan,
             recentJustLiftExerciseIds = recentJustLiftExerciseIds,
             // Issue #1018: terminal routine set summary (session query, not list position).
@@ -528,6 +531,7 @@ fun ActiveWorkoutScreen(
             onRetryWorkoutTeardown = { viewModel.retryWorkoutTeardown() },
             onReconnectWorkoutTeardown = { viewModel.reconnectWorkoutTeardown() },
             onStopWorkout = { showExitConfirmation = true },
+            onAddSet = viewModel::addSetDuringWorkout,
             onSkipRest = { viewModel.skipRest() },
             onSkipRestWithIdentity = { identity -> viewModel.skipRest(identity) },
             onAcceptDropSetAction = { identity, percentage -> viewModel.acceptDropSet(identity, percentage) },

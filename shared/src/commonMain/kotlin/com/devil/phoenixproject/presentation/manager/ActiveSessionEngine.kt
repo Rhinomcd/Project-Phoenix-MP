@@ -60,6 +60,7 @@ import com.devil.phoenixproject.domain.model.ConnectionStatus
 import com.devil.phoenixproject.domain.model.DropPercentage
 import com.devil.phoenixproject.domain.model.DropSetCandidateResolution
 import com.devil.phoenixproject.domain.model.DropSetConfiguration
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
@@ -4420,6 +4421,39 @@ class ActiveSessionEngine(
         this.routineId == routineId &&
         this.routineSessionId == routineSessionId
 
+    internal fun addSetDuringWorkout(exercise: RoutineExercise, setIndex: Int) {
+        val context = executionContext ?: return
+        val facts = context.completionFacts
+        val identity = facts.routineIdentity ?: return
+        val index = identity.exerciseIndex
+        // Serialize with completion so the successor and recovery snapshot see the same set list.
+        executionGuard.commitIfCurrent(context.lease) {
+            val routine = coordinator._loadedRoutine.value ?: return@commitIfCurrent
+            if (coordinator._workoutState.value !is WorkoutState.Active ||
+                executionGuard.claimedCompletion(context.lease) != null || coordinator.stopWorkoutInProgress.value ||
+                facts.isJustLift || isSingleExerciseMode(coordinator) ||
+                routine.exercises.getOrNull(index) !== exercise || identity.routineExerciseId != exercise.id ||
+                identity.setIndex != setIndex || setIndex !in exercise.setReps.indices
+            ) return@commitIfCurrent
+
+            // The start command still has the working prescription during calibration and custom warmups.
+            val command = facts.logicalPreRackCommandTemplate
+            val extra = AddedRoutineSet(
+                index = exercise.sets,
+                copiedFrom = setIndex,
+                reps = command.reps.takeUnless { facts.isAmrap },
+                weightPerCableKg = command.weightPerCableKg / occurrenceLoadMultiplier(exercise.id),
+                restSeconds = exercise.getRestForSet(setIndex),
+                echoLevel = command.echoLevel.takeIf { facts.isEcho },
+                eccentricLoad = command.eccentricLoad,
+                progressionKg = command.progressionRegressionKg,
+            )
+            coordinator._loadedRoutine.value = routine.copy(
+                exercises = routine.exercises.toMutableList().also { it[index] = exercise.withAddedSet(extra) },
+            )
+        }
+    }
+
     internal fun occurrenceLoadMultiplier(routineExerciseId: String): Float {
         val document = activeRuntimeDocument ?: return 1f
         val profile = (userProfileRepository.activeProfileContext.value as? ActiveProfileContext.Ready)?.profile ?: return 1f
@@ -4452,6 +4486,7 @@ class ActiveSessionEngine(
     private val repFreshnessGate: RepNotificationFreshnessGate
         get() = executionGuard.repFreshnessGate
 
+    val isCompletingSet: StateFlow<Boolean> get() = executionGuard.isCompletingSet
     val machineTeardownState: StateFlow<MachineTeardownState>
         get() = executionGuard.machineTeardownState
 
@@ -12086,6 +12121,7 @@ class ActiveSessionEngine(
             val warmupSetIdx = coordinator._currentWarmupSetIndex.value
             if (warmupSetIdx >= 0 && currentExercise != null) {
                 val workingReps = params.workingRepsAfterWarmup ?: currentExercise.reps
+                val workingWeight = completion.logicalPreRackCommandTemplate.weightPerCableKg
                 val nextWarmupIdx = warmupSetIdx + 1
                 if (nextWarmupIdx < currentExercise.warmupSets.size) {
                     // More warm-up sets remaining
@@ -12099,8 +12135,6 @@ class ActiveSessionEngine(
                     resetAutoStopState()
                     executionGuard.releaseCompletionClaim(lease)
                     coordinator.stopWorkoutInProgress.value = false
-                    // Restore working weight in params before startWorkout overrides it
-                    val workingWeight = resolveOccurrenceSetWeight(currentExercise, 0)
                     coordinator._workoutParameters.update { p ->
                         p.copy(weightPerCableKg = workingWeight, reps = workingReps, workingRepsAfterWarmup = null)
                     }
@@ -12120,8 +12154,6 @@ class ActiveSessionEngine(
                     resetAutoStopState()
                     executionGuard.releaseCompletionClaim(lease)
                     coordinator.stopWorkoutInProgress.value = false
-                    // Restore working weight/reps
-                    val workingWeight = resolveOccurrenceSetWeight(currentExercise, 0)
                     coordinator._workoutParameters.update { p ->
                         p.copy(
                             weightPerCableKg = workingWeight,

@@ -12747,7 +12747,7 @@ class ActiveSessionEngine(
                 null
             }
 
-            val isLastSetOfCurrentExercise = coordinator._currentSetIndex.value >= (currentExercise?.setReps?.size ?: 1) - 1
+            val isLastSetOfCurrentExercise = currentExercise?.isLastPlannedSet(coordinator._currentSetIndex.value) != false
             val isLastExerciseOverall = when {
                 cachedNavigation != null -> cachedNavigation.nextStep == null
                 deferredTransition -> false
@@ -13188,7 +13188,7 @@ class ActiveSessionEngine(
         val displaySetIndex = nextSetIndex ?: (document.sourceSetIndex + 1)
         val displayTotalSets = nextExercise?.setReps?.size ?: currentExercise.setReps.size
         val isLastExercise = normalPlan != null && navigation != null && nextStep == null
-        val isLastSetOfCurrentExercise = document.sourceSetIndex >= currentExercise.setReps.size - 1
+        val isLastSetOfCurrentExercise = currentExercise.isLastPlannedSet(document.sourceSetIndex)
         val isTransitioningToNextExercise = nextStep != null &&
             nextStep.first != document.sourceExerciseIndex &&
             isLastSetOfCurrentExercise &&

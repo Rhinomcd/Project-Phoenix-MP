@@ -1431,37 +1431,20 @@ class DefaultWorkoutSessionManager(
                     "  currentExerciseIndex=${coordinator._currentExerciseIndex.value}, currentSetIndex=${coordinator._currentSetIndex.value}"
                 }
 
-                // A routine completion owns an immutable rest transition.  Install and
-                // durably publish that plan before any completion/finality/navigation
-                // lookup, including the manual (autoplay-off) summary path.
-                if (routine != null && !isJustLift && completion?.routineIdentity != null) {
-                    val currentExercise = routine.exercises.getOrNull(coordinator._currentExerciseIndex.value)
-                    val isLastSetOfExercise = coordinator._currentSetIndex.value >=
-                        (currentExercise?.setReps?.size ?: 1) - 1
-                    val summary = coordinator._workoutState.value as? WorkoutState.SetSummary
-                    val completedWorkingReps = summary?.workingReps ?: 0
-                    if (isLastSetOfExercise && completedWorkingReps > 0) {
-                        val currentExerciseIndex = coordinator._currentExerciseIndex.value
-                        coordinator._completedExercises.value = coordinator._completedExercises.value + currentExerciseIndex
-                        coordinator._skippedExercises.value = coordinator._skippedExercises.value - currentExerciseIndex
-                    }
-                    coordinator._currentSetRpe.value = null
-                    activeSessionEngine.startRestTimer(completion)
-                    return@launch
-                }
-
-                // Check if routine is complete (for routine mode, not Just Lift)
                 if (routine != null && !isJustLift) {
-                    val currentExercise = routine.exercises.getOrNull(coordinator._currentExerciseIndex.value)
-                    val isLastSetOfExercise = coordinator._currentSetIndex.value >= (currentExercise?.setReps?.size ?: 1) - 1
-
-                    // Mark exercise as completed if this was the last set of THIS exercise and it has valid working reps.
+                    val index = coordinator._currentExerciseIndex.value
+                    val exercise = routine.exercises.getOrNull(index)
                     val summary = coordinator._workoutState.value as? WorkoutState.SetSummary
-                    val completedWorkingReps = summary?.workingReps ?: 0
-                    if (isLastSetOfExercise && completedWorkingReps > 0) {
-                        val currentExerciseIndex = coordinator._currentExerciseIndex.value
-                        coordinator._completedExercises.value = coordinator._completedExercises.value + currentExerciseIndex
-                        coordinator._skippedExercises.value = coordinator._skippedExercises.value - currentExerciseIndex
+                    if (exercise?.isLastPlannedSet(coordinator._currentSetIndex.value) == true && (summary?.workingReps ?: 0) > 0) {
+                        coordinator._completedExercises.value = coordinator._completedExercises.value + index
+                        coordinator._skippedExercises.value = coordinator._skippedExercises.value - index
+                    }
+
+                    // Persist the transition before looking up a successor, even with autoplay off.
+                    if (completion?.routineIdentity != null) {
+                        coordinator._currentSetRpe.value = null
+                        activeSessionEngine.startRestTimer(completion)
+                        return@launch
                     }
 
                     // Check if there are ANY more steps using superset-aware navigation

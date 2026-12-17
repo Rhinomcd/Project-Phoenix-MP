@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -213,10 +214,12 @@ class ExerciseAlternatesUiTest {
             while (container != null && SemanticsActions.ScrollBy !in container.config) container = container.parent
             container ?: return this
             val viewport = container.boundsInRoot
-            val bounds = node.boundsInRoot
+            // boundsInRoot clips at the scroll viewport, hiding the distance still to scroll.
+            val top = node.positionInRoot.y
+            val bottom = top + node.size.height
             val delta = when {
-                bounds.bottom > viewport.bottom -> bounds.bottom - viewport.bottom
-                bounds.top < viewport.top -> bounds.top - viewport.top
+                bottom > viewport.bottom -> bottom - viewport.bottom
+                top < viewport.top -> top - viewport.top
                 else -> return this
             }
             val id = container.id
@@ -253,9 +256,9 @@ class ExerciseAlternatesUiTest {
 
     private fun assertRestCard(name: String) {
         val swap = rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())
-        assertTrue("$name: Repeat control is missing", exists("Repeat last set"))
+        rule.onNode(hasText("Repeat last set") and hasClickAction()).scrollIntoView().assertIsDisplayed()
         assertTrue("$name: Swap control is missing", swap.fetchSemanticsNodes().isNotEmpty())
-        swap[0].scrollIntoView()
+        swap[0].scrollIntoView().assertIsDisplayed()
         settle()
         save(name)
         assertTrue("$name: Up next still names the exercise", exists("Romanian Deadlift"))

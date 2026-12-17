@@ -223,6 +223,11 @@ data class RoutineExercise(
 
     fun repeatedSetIndex(index: Int): Int? = addedSet(index)?.takeIf { it.isRepeat }?.copiedFrom
 
+    val lastPlannedSetIndex: Int
+        get() = setReps.indices.lastOrNull { repeatedSetIndex(it) == null } ?: 0
+
+    fun isLastPlannedSet(index: Int): Boolean = (repeatedSetIndex(index) ?: index) >= lastPlannedSetIndex
+
     fun getEccentricLoadForSet(index: Int): EccentricLoad = addedSet(index)?.eccentricLoad ?: eccentricLoad
 
     fun getProgressionForSet(index: Int): Float = addedSet(index)?.progressionKg ?: progressionKg

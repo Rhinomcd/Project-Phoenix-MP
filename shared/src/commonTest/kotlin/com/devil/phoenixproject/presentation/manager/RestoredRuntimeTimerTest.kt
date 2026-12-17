@@ -319,6 +319,7 @@ class RestoredRuntimeTimerTest {
             assertEquals(0, live.coordinator.repCount.value.workingReps)
             assertFalse(live.coordinator.repCount.value.isWarmupComplete)
             val second = finishToRest(live, 6)
+            assertFalse(0 in live.coordinator.completedExercises.value, "The five-rep set is still pending")
             assertEquals(saved.logicalSetKey.copy(setIndex = 2), second.logicalSetKey)
             assertEquals(EccentricLoad.LOAD_0.name, saved.sourceAuthority.commandTemplate.eccentricLoadName)
             assertEquals(EccentricLoad.LOAD_100.name, second.sourceAuthority.commandTemplate.eccentricLoadName)
@@ -363,6 +364,11 @@ class RestoredRuntimeTimerTest {
             live.dwsm.setReadySkip()
             val ready = assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
             assertEquals(1 to 0, ready.exerciseIndex to ready.setIndex)
+            live.dwsm.enterSetReady(0, 2)
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            finishToRest(live, 10)
+            assertTrue(0 in live.coordinator.completedExercises.value, "Skipping the repeat leaves no pending set")
         } finally {
             live.cleanup()
         }

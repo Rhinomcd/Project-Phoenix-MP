@@ -1870,7 +1870,7 @@ class RoutineFlowManager(
         val currentExercise = routine.exercises.getOrNull(currentExIndex) ?: return
         // Pass the last set index so getNextStep treats all sets as complete
         // and advances to the next exercise (respecting superset grouping and skips).
-        val lastSetIndex = (currentExercise.setReps.size - 1).coerceAtLeast(0)
+        val lastSetIndex = currentExercise.lastPlannedSetIndex
         val next = getNextStep(routine, currentExIndex, currentSetIndex = lastSetIndex)
         if (next != null) {
             jumpToExercise(next.first)

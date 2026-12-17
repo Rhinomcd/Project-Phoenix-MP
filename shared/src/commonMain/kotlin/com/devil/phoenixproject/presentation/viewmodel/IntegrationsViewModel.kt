@@ -104,7 +104,8 @@ class IntegrationsViewModel(
     private val fitnessHubSync: FitnessHubSync,
 ) : ViewModel() {
 
-    val fitnessHubStatus: StateFlow<FitnessHubStatus> = fitnessHubSync.status
+    val fitnessHubStatus: StateFlow<FitnessHubStatus> = fitnessHubSync.visibleStatus
+        .stateIn(viewModelScope, SharingStarted.Eagerly, FitnessHubStatus(configured = false))
 
     fun resendToFitnessHub(window: FitnessHubWindow) {
         viewModelScope.launch { fitnessHubSync.resend(window) }

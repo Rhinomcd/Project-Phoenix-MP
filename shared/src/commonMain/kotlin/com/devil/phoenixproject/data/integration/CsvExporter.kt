@@ -48,11 +48,13 @@ object CsvExporter {
         sessions: List<WorkoutSession>,
         weightUnit: WeightUnit,
         timeZone: TimeZone = TimeZone.currentSystemDefault(),
+        hubRevisions: Map<String, String>? = null,
     ): String {
-        if (sessions.isEmpty()) return STRONG_HEADER
+        val header = if (hubRevisions == null) STRONG_HEADER else "$STRONG_HEADER,Phoenix Session Id,Phoenix Revision,Phoenix Routine Session Id"
+        if (sessions.isEmpty()) return header
 
         val sb = StringBuilder()
-        sb.appendLine(STRONG_HEADER)
+        sb.appendLine(header)
 
         // Group sessions: routine sessions by routineSessionId, standalone by their own id.
         // Within each group, track per-exercise set order.
@@ -67,8 +69,20 @@ object CsvExporter {
                 val setOrder = (setOrderByExercise[exerciseKey] ?: 0) + 1
                 setOrderByExercise[exerciseKey] = setOrder
 
-                val row = buildRow(session, setOrder, weightUnit, timeZone)
-                sb.appendLine(row)
+                // A completed timer can have a rep target but zero actual reps.
+                val exported = if (hubRevisions != null && session.totalReps == 0) {
+                    session.copy(reps = session.workingReps)
+                } else {
+                    session
+                }
+                val row = buildRow(exported, setOrder, weightUnit, timeZone)
+                sb.append(row)
+                if (hubRevisions != null) {
+                    sb.append(',').append(escapeCsvField(session.id))
+                    sb.append(',').append(escapeCsvField(hubRevisions.getValue(session.id)))
+                    sb.append(',').append(escapeCsvField(session.routineSessionId.orEmpty()))
+                }
+                sb.appendLine()
             }
         }
 

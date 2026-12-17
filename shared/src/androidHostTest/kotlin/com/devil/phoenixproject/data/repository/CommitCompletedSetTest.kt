@@ -37,6 +37,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import com.devil.phoenixproject.data.integration.CsvExporter
+import com.devil.phoenixproject.data.integration.fitnesshub.SqlFitnessHubTelemetry
+import com.devil.phoenixproject.domain.model.WeightUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -93,6 +100,116 @@ class CommitCompletedSetTest {
     fun tearDown() {
         failOnSqlFragment = null
         realDriver.close()
+    }
+
+    @Test
+    fun `FitnessHub includes a saved bodyweight interval without a CompletedSet`() = runTest {
+        val hold = session().copy(
+            routineSessionId = "pull", totalReps = 0, workingReps = 0,
+            exerciseId = "One_Handed_Hang", exerciseName = "One Handed Hang",
+        )
+        database.seedExercise("One_Handed_Hang", equipment = "other")
+        repository.commitCompletedSet(
+            session = hold, metrics = emptyList(), completedSet = null,
+            repMetrics = emptyList(), repBiomechanics = emptyList(),
+        )
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
+        )
+        val saved = assertNotNull(repository.getSession(hold.id))
+        val revisions = hub.revisions(listOf(saved))
+        assertTrue(saved.id in revisions)
+        val csv = CsvExporter.generateStrongCsv(listOf(saved), WeightUnit.LB, hubRevisions = revisions)
+        assertTrue(csv.lines().first().endsWith(",Phoenix Routine Session Id"))
+        assertTrue(csv.lines().last().endsWith(",pull"))
+        assertTrue(hub.revisions(listOf(saved.copy(duration = 0))).isEmpty())
+        realDriver.execute(null, "UPDATE Exercise SET equipment = 'BAR' WHERE id = 'One_Handed_Hang'", 0)
+        assertTrue(hub.revisions(listOf(saved)).isEmpty())
+    }
+
+    @Test
+    fun `FitnessHub qualifies completed timed holds without inventing reps`() = runTest {
+        val hold = session().copy(totalReps = 0, workingReps = 0)
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
+        )
+        repository.saveSession(hold)
+        assertTrue(hub.revisions(listOf(hold)).isEmpty())
+        repository.commitCompletedSet(
+            session = hold,
+            metrics = emptyList(),
+            completedSet = completedSet().copy(
+                actualReps = 0, setEndReason = com.devil.phoenixproject.domain.model.SetEndReason.TIMER_EXPIRED,
+            ),
+            repMetrics = emptyList(),
+            repBiomechanics = emptyList(),
+        )
+        val revisions = hub.revisions(listOf(hold))
+        assertTrue(hold.id in revisions)
+        val csv = com.devil.phoenixproject.data.integration.CsvExporter.generateStrongCsv(
+            listOf(hold), com.devil.phoenixproject.domain.model.WeightUnit.LB, hubRevisions = revisions,
+        )
+        assertEquals("0", csv.lines().last().split(",")[6])
+    }
+
+    @Test
+    fun `FitnessHub keeps later sets in the manifest when one summary cannot be encoded`() = runTest {
+        repository.saveSession(session().copy(id = "bad", avgRrIntervalMs = Float.POSITIVE_INFINITY))
+        repository.saveSession(session())
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
+        )
+        val bad = assertNotNull(repository.getSession("bad"))
+        val good = assertNotNull(repository.getSession(SESSION_ID))
+        val revisions = hub.revisions(listOf(bad, good))
+        assertFailsWith<kotlinx.serialization.SerializationException> { hub.encode(bad, revisions.getValue(bad.id)) }
+        assertTrue(hub.encode(good, revisions.getValue(good.id)).isNotEmpty())
+    }
+
+    @Test
+    fun `FitnessHub exports the saved set with both cables, curves and late heart data`() = runTest {
+        repository.commitCompletedSet(
+            session = session(rpe = 8),
+            metrics = listOf(metric()),
+            completedSet = completedSet(),
+            repMetrics = listOf(repMetric()),
+            repBiomechanics = listOf(repBiomechanics()),
+        )
+        val hub = SqlFitnessHubTelemetry(
+            database, SqlDelightCompletedSetRepository(database),
+            SqlDelightRepMetricRepository(database), SqlDelightBiomechanicsRepository(database), repository,
+        )
+        val saved = assertNotNull(repository.getSession(SESSION_ID))
+        val initial = hub.revisions(listOf(saved)).getValue(SESSION_ID)
+        database.phoenixDatabaseQueries.insertPolarBeatSample(SESSION_ID, 123L, "work", 120L, 500.0, null, null, null, null)
+        database.phoenixDatabaseQueries.insertPolarEcgSegment(SESSION_ID, 9007199254740993L, 123L, "work", "-7,9")
+        val revision = hub.revisions(listOf(saved)).getValue(SESSION_ID)
+        assertTrue(initial != revision)
+        val encoded = hub.encode(saved, revision)
+        val payload = Json.parseToJsonElement(encoded).jsonObject
+        assertEquals("8", payload.getValue("session").jsonObject.getValue("rpe").jsonPrimitive.content)
+        assertEquals(SET_ID, payload.getValue("completedSets").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content)
+        val rep = payload.getValue("repMetrics").jsonArray.single().jsonObject
+        assertEquals("500.0", rep.getValue("rangeOfMotionMm").toString())
+        assertEquals("[0.0,50.0]", rep.getValue("concentricPositions").toString())
+        val velocity = payload.getValue("repBiomechanics").jsonArray.single().jsonObject.getValue("velocity").jsonObject
+        assertEquals("450.0", velocity.getValue("meanConcentricVelocityMmS").toString())
+        assertEquals("[40.0, 40.0]", payload.getValue("samples").jsonArray.single().jsonArray.slice(5..6).toString())
+        assertEquals("120", payload.getValue("beats").jsonArray.single().jsonArray[2].toString())
+        assertEquals("9007199254740993", payload.getValue("ecg").jsonArray.single().jsonArray[0].jsonPrimitive.content)
+        database.phoenixDatabaseQueries.updateSessionPolarRecovery(hrr60Bpm = 0L, hrr300Bpm = null, id = SESSION_ID)
+        assertFailsWith<IllegalStateException> { hub.encode(saved, revision) }
+        val fresh = assertNotNull(repository.getSession(SESSION_ID))
+        val recoveryRevision = hub.revisions(listOf(fresh)).getValue(SESSION_ID)
+        assertTrue(revision != recoveryRevision, "A recorded zero must replace the missing recovery reading")
+        val updated = hub.encode(fresh, recoveryRevision)
+        assertEquals("0", Json.parseToJsonElement(updated).jsonObject.getValue("session").jsonObject.getValue("hrr60Bpm").toString())
+        database.phoenixDatabaseQueries.updateSessionPolarRecovery(hrr60Bpm = 0L, hrr300Bpm = 23L, id = SESSION_ID)
+        val later = assertNotNull(repository.getSession(SESSION_ID))
+        assertTrue(recoveryRevision != hub.revisions(listOf(later)).getValue(SESSION_ID))
     }
 
     @Test

@@ -22,6 +22,7 @@ object MyIntegrationsStatus {
 
     fun fitnessHub(status: FitnessHubStatus, nowMs: Long, zone: TimeZone): StatusLine = when {
         !status.configured -> notSetUp
+        !status.profileEligible -> StatusLine("Default profile only", StatusTone.NEUTRAL)
         status.sending -> StatusLine("Sending…", StatusTone.NEUTRAL)
         // Same threshold as the Integrations card: one offline open stays quiet.
         status.consecutiveFailures >= 2 && status.lastError != null ->

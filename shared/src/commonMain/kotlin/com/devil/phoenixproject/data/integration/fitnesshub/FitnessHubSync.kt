@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +38,7 @@ data class FitnessHubStatus(
     val consecutiveFailures: Int = 0,
     val lastError: String? = null,
     val sending: Boolean = false,
+    val profileEligible: Boolean = true,
 )
 
 /**
@@ -49,12 +51,16 @@ class FitnessHubSync(
     private val workoutRepository: WorkoutRepository,
     private val userProfileRepository: UserProfileRepository,
     private val settings: Settings,
+    private val telemetry: FitnessHubTelemetry,
     private val nowMs: () -> Long = ::currentTimeMillis,
 ) {
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _status = MutableStateFlow(loadStatus())
     val status: StateFlow<FitnessHubStatus> = _status.asStateFlow()
+    val visibleStatus = combine(status, userProfileRepository.activeProfileContext) { value, profile ->
+        if (activeProfileId(profile) != null) value else FitnessHubStatus(value.configured, profileEligible = false)
+    }
 
     /** Foreground/workout-complete trigger: full history until the first success, then the last 7 days. */
     suspend fun syncAutomatically() {
@@ -79,35 +85,58 @@ class FitnessHubSync(
     suspend fun resend(window: FitnessHubWindow) {
         val profileId = activeProfileId() ?: return
         if (config == null) return
-        mutex.withLock { push(config, profileId, window) }
+        mutex.withLock { push(config, profileId, window, force = true) }
     }
 
-    private suspend fun push(config: FitnessHubConfig, profileId: String, window: FitnessHubWindow) {
+    private suspend fun push(config: FitnessHubConfig, profileId: String, window: FitnessHubWindow, force: Boolean = false) {
         setStatus(_status.value.copy(sending = true))
         var span: Span? = null
         try {
             val windowStartMs = recentWindowStartMs()
-            val sessions = workoutRepository.getAllSessions(profileId).first()
-                .filter { it.workingReps > 0 || it.totalReps > 0 }
+            val candidates = workoutRepository.getAllSessions(profileId).first()
+                .filter { it.profileId == profileId }
                 .filter { window == FitnessHubWindow.ALL || it.timestamp >= windowStartMs }
                 .sortedBy { it.timestamp }
+            val revisions = telemetry.revisions(candidates)
+            val sessions = candidates.filter { it.id in revisions }
             if (sessions.isEmpty()) {
                 setStatus(_status.value.copy(sending = false))
                 return
             }
             span = Tracing.start("fitness_hub.push", attributes = mapOf("window" to window.name, "sessions" to sessions.size))
+            // A failed or interrupted send must still retry after the seven-day window rolls over.
+            val backfilled = settings.getBoolean(backfillKey(profileId), false)
+            settings.putBoolean(backfillKey(profileId), false)
             val csv = withContext(Dispatchers.Default) {
-                CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE)
+                CsvExporter.generateStrongCsv(sessions, WeightUnit.LB, HUB_TIME_ZONE, revisions)
             }
-            client.importWorkouts(config, csv)
-            if (window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
+            val missing = client.importWorkouts(config, csv, force).toSet()
+            val byId = sessions.associateBy { it.id }
+            var incomplete = false
+            for (id in missing) {
+                val session = byId.getValue(id)
+                try {
+                    val recording = telemetry.encode(session, revisions.getValue(id))
+                    client.importRecording(config, id, recording)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: FitnessHubException) {
+                    if (e.failure != FitnessHubFailure.RECORDING) throw e
+                    incomplete = true
+                } catch (_: Exception) {
+                    // One unreadable local curve must not starve all newer sets on every retry.
+                    incomplete = true
+                }
+            }
+            if (incomplete) throw FitnessHubException(FitnessHubFailure.RECORDING)
+            if (backfilled || window == FitnessHubWindow.ALL) settings.putBoolean(backfillKey(profileId), true)
             setStatus(FitnessHubStatus(configured = true, lastSuccessMs = nowMs(), consecutiveFailures = 0))
         } catch (e: CancellationException) {
             setStatus(_status.value.copy(sending = false))
             throw e
         } catch (e: Exception) {
             val message = (e as? FitnessHubException)?.failure?.message ?: "Hub send failed"
-            Logger.w(e) { "Fitness hub push failed: $message" }
+            Logger.w { "Fitness hub push failed: $message" }
             span?.fail(message)
             setStatus(
                 _status.value.copy(
@@ -141,10 +170,11 @@ class FitnessHubSync(
         lastError = settings.getString(KEY_LAST_ERROR, "").ifEmpty { null },
     )
 
-    private fun activeProfileId(): String? =
-        (userProfileRepository.activeProfileContext.value as? ActiveProfileContext.Ready)?.profile?.id
+    private fun activeProfileId(context: ActiveProfileContext = userProfileRepository.activeProfileContext.value): String? =
+        (context as? ActiveProfileContext.Ready)?.profile?.id
+            ?.takeIf { it == "default" } // This personal build has one owner's hub, shared by no other profile.
 
-    private fun backfillKey(profileId: String) = "fitness_hub_backfilled_$profileId"
+    private fun backfillKey(profileId: String) = "fitness_hub_telemetry_v1_$profileId"
 
     companion object {
         val HUB_TIME_ZONE: TimeZone = TimeZone.of("America/Los_Angeles")

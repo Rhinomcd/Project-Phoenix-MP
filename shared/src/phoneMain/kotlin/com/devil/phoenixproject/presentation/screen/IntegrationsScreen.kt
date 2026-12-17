@@ -720,6 +720,10 @@ private fun FitnessHubCard(
                 )
                 Text("Fitness hub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
+            if (!status.profileEligible) {
+                Text("Switch to the default profile to sync workouts.", style = MaterialTheme.typography.bodySmall)
+                return@Column
+            }
             Text(
                 "Workouts are sent automatically after each session and when the app opens.",
                 style = MaterialTheme.typography.bodySmall,

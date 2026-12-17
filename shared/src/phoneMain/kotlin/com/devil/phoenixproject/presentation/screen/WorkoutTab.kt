@@ -97,6 +97,7 @@ import com.devil.phoenixproject.presentation.components.formatRackLoadContributi
 import com.devil.phoenixproject.presentation.components.toStartGatePresentation
 import com.devil.phoenixproject.presentation.manager.MachineTeardownState
 import com.devil.phoenixproject.presentation.manager.RestActionIdentity
+import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
 import com.devil.phoenixproject.presentation.manager.actionIdentity
 import com.devil.phoenixproject.presentation.routine.buildDefaultRoutineExerciseForEditor
 import com.devil.phoenixproject.presentation.theme.phoenixStructuralContainerColor
@@ -735,8 +736,10 @@ fun WorkoutTab(
                     val isNextBodyweight = nextExercise?.exercise?.isBodyweight == true
                     val showNextProgression = !isNextBodyweight && workoutParameters.programMode != ProgramMode.Echo
 
+                    val normal = restTransitionPlan as? RestTransitionPlan.NormalAdvance
+                    val repeating = workoutState.repeatQueued
                     val targets = nextExercise?.let {
-                        RemainingSetTargets.forRest(it, workoutState.currentSet, workoutParameters, state.nextSetUsesEditedParameters)
+                        RemainingSetTargets.forRest(it, workoutState.currentSet, workoutParameters, repeating || state.nextSetUsesEditedParameters)
                     }.orEmpty()
                     val nextTarget = targets.firstOrNull()
                     // After recovery the command can still describe the completed set. An edit to
@@ -788,6 +791,11 @@ fun WorkoutTab(
                         ),
                         onAcceptDropSet = onAcceptDropSet,
                         onDeclineDropSet = onDeclineDropSet,
+                        repeatQueued = repeating,
+                        nextSetEdited = state.nextSetUsesEditedParameters,
+                        onRepeatLastSet = if (normal != null && workoutState.canRepeatLastSet) {
+                            { actions.onRepeatLastSet(normal.actionIdentity()) }
+                        } else null,
                         onSkipRest = {
                             val identity = restTransitionPlan?.actionIdentity()
                             if (identity != null) {

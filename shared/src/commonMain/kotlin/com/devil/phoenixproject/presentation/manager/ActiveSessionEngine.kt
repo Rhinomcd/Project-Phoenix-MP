@@ -951,7 +951,7 @@ class ActiveSessionEngine(
         } else {
             null
         }
-        val validationRoutine = withRecordedSourceExercise(substitutedRoutine, document.routineExerciseId, acceptedRecordedExercise)
+        val validationRoutine = withRecordedSourceExercise(substitutedRoutine, document, acceptedRecordedExercise)
         val preparation = try {
             recoveryPreparationCallsForTest++
             flowDelegate?.prepareRoutineForRecovery(
@@ -971,7 +971,12 @@ class ActiveSessionEngine(
             val publishRoutine = prepared.resolvedRoutine.copy(
                 exercises = prepared.resolvedRoutine.exercises.map { entry ->
                     if (currentEntry != null && entry.id == currentEntry.id) {
-                        entry.copy(exercise = currentEntry.exercise, swappedFrom = currentEntry.swappedFrom)
+                        entry.copy(
+                            exercise = currentEntry.exercise,
+                            swappedFrom = currentEntry.swappedFrom,
+                            defaultRackItemIds = currentEntry.defaultRackItemIds,
+                            rackBehaviorOverrides = currentEntry.rackBehaviorOverrides,
+                        )
                     } else {
                         entry
                     }
@@ -1601,6 +1606,7 @@ class ActiveSessionEngine(
         preparation: RoutineRecoveryPreparation,
         document: ActiveWorkoutRuntimeDocument,
     ): RoutineRackSelectionSnapshot {
+        if ((document.restTransitionPlan as? RestTransitionPlan.NormalAdvance)?.repeatLast == true) return preparation.rackSelection
         // The successor runs as the routine will be published (with its current swap).
         val publishedRoutine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
         val nextStep = flowDelegate?.getNextStepForRecovery(
@@ -1725,7 +1731,11 @@ class ActiveSessionEngine(
         )
         restoredTeardownRetryOwner = guardOwner
         val routine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
-        val next = flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
+        val next = if (plan is RestTransitionPlan.NormalAdvance && plan.repeatLast) {
+            document.sourceExerciseIndex to document.sourceSetIndex
+        } else {
+            flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
+        }
         val upcoming = next?.let { routine.exercises.getOrNull(it.first) }
         val upcomingSet = next?.second ?: 0
         coordinator._workoutState.value = WorkoutState.Resting(
@@ -1736,6 +1746,7 @@ class ActiveSessionEngine(
             totalSets = upcoming?.sets ?: 0,
             nextExerciseIndex = next?.first,
             isRestored = true,
+            repeatQueued = plan is RestTransitionPlan.NormalAdvance && plan.repeatLast,
             restoredNextWeightPerCableKg = upcoming?.let { resolveOccurrenceSetWeight(it, upcomingSet) },
         )
         beforeRestoredRoutineFlowPublicationForTest?.invoke()
@@ -1904,6 +1915,11 @@ class ActiveSessionEngine(
                 }
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.LIVE_IDENTITY_MISMATCH)
             }
+            if (command is RestTransitionCommand.RepeatLast &&
+                (coordinator._workoutState.value !is WorkoutState.Resting || !canRepeatLastSet(document))
+            ) {
+                return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
+            }
             if (command is RestTransitionCommand.Accept &&
                 (
                     document.attemptStates.groupingBy { it.logicalSetKey }.eachCount().values.any { it != 1 } ||
@@ -1944,6 +1960,10 @@ class ActiveSessionEngine(
             }
             val updatedDocument = document.copy(
                 restTransitionPlan = changed.plan,
+                sourceRackBehaviorOverrides = if (command is RestTransitionCommand.RepeatLast) {
+                    sourceRackBehaviorOverrides(lease)
+                        ?: return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.AUTHORITY_CHANGED)
+                } else document.sourceRackBehaviorOverrides,
                 attemptStates = canonicalAttemptStates(changed.attemptStates ?: document.attemptStates),
                 exerciseLoadOverlays = acceptedOverlay?.let { overlay ->
                     canonicalOverlays(
@@ -1961,6 +1981,12 @@ class ActiveSessionEngine(
             }
             setActiveRuntimeDocument(updatedDocument)
             coordinator._restTransitionPlan.value = changed.plan
+            if (command is RestTransitionCommand.RepeatLast) {
+                // Rest parameters normally belong to the next lift. Preview the completed command instead.
+                coordinator._workoutParameters.value = document.sourceAuthority.commandTemplate.toWorkoutParameters()
+                coordinator._userAdjustedWeightDuringRest = false
+                refreshActivePlanOwnedRestPresentationLocked()
+            }
             acceptedRetryPermission = if (
                 changed.plan is RestTransitionPlan.AcceptedRetry &&
                 settingsManager.autoplayEnabled.value &&
@@ -2052,6 +2078,9 @@ class ActiveSessionEngine(
     private suspend fun applyRestoredActionLocked(
         command: RestTransitionCommand,
     ): RestoredActionApplication {
+        if (command is RestTransitionCommand.RepeatLast) {
+            return RestoredActionApplication(RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH))
+        }
         val owner = restoredRuntimeOwner
             ?: return RestoredActionApplication(RestTransitionReduction.NoOp(RestTransitionNoOpReason.AUTHORITY_CHANGED))
         val document = activeRuntimeDocument
@@ -2107,7 +2136,7 @@ class ActiveSessionEngine(
                 ).also {
                     revokeRestoredActionAuthorityLocked(owner.guardOwner)
                 }
-            val clearedDocument = document.copy(restTransitionPlan = null)
+            val clearedDocument = document.afterRest(reduced.plan)
             val priorDocumentVersion = activeRuntimeDocumentVersion
             try {
                 if (!replaceRuntimeDocument(clearedDocument)) {
@@ -2123,6 +2152,7 @@ class ActiveSessionEngine(
                                 priorDocumentVersion = priorDocumentVersion,
                                 priorPlan = plan,
                                 committedDocument = clearedDocument,
+                                retirePlan = true,
                             )
                             if (reconciledOwner != null) {
                                 dispatchRestoredNormalAdvanceLocked(
@@ -2155,6 +2185,7 @@ class ActiveSessionEngine(
                 priorDocumentVersion = priorDocumentVersion,
                 priorPlan = plan,
                 committedDocument = clearedDocument,
+                retirePlan = true,
             ) ?: return RestoredActionApplication(
                 RestTransitionReduction.NoOp(RestTransitionNoOpReason.AUTHORITY_CHANGED),
             )
@@ -2240,6 +2271,7 @@ class ActiveSessionEngine(
         priorDocumentVersion: Long,
         priorPlan: RestTransitionPlan,
         committedDocument: ActiveWorkoutRuntimeDocument,
+        retirePlan: Boolean = false,
     ): RestoredRuntimeOwner? {
         if (activeRuntimeDocument != priorDocument ||
             activeRuntimeDocumentVersion != priorDocumentVersion ||
@@ -2253,7 +2285,7 @@ class ActiveSessionEngine(
         }
         val retainActionOwner = hasRestoredRestTransitionAuthority(owner, priorDocument, priorPlan)
         setActiveRuntimeDocument(committedDocument)
-        coordinator._restTransitionPlan.value = committedDocument.restTransitionPlan
+        coordinator._restTransitionPlan.value = if (retirePlan) null else committedDocument.restTransitionPlan
         acceptedRetryPermission = null
         persistedRestTimerOwner = null
         coordinator.restTimerJob = null
@@ -2263,7 +2295,7 @@ class ActiveSessionEngine(
             priorDocumentVersion = priorDocumentVersion,
             committedDocument = committedDocument,
             committedDocumentVersion = activeRuntimeDocumentVersion,
-            retainOwner = retainActionOwner,
+            retainOwner = retainActionOwner && !retirePlan,
         )
         val updatedOwner = if (retainActionOwner) {
             owner.copy(
@@ -2533,7 +2565,7 @@ class ActiveSessionEngine(
             revokeRestoredActionAuthorityLocked(dispatch.owner.guardOwner)
         }
         if (owner != dispatch.owner ||
-            document.restTransitionPlan != null ||
+            document.restTransitionPlan != dispatch.plan.takeIf { it.repeatLast } ||
             coordinator._restTransitionPlan.value != null ||
             document.sourceExerciseIndex != dispatch.exerciseIndex ||
             document.sourceSetIndex != dispatch.setIndex ||
@@ -2541,6 +2573,12 @@ class ActiveSessionEngine(
         ) {
             revokeRestoredActionAuthorityLocked(dispatch.owner.guardOwner)
             return false
+        }
+
+        if (dispatch.plan.repeatLast) {
+            revokeRestoredActionAuthorityLocked(owner.guardOwner)
+            enterRepeatedSetReady(document)
+            return true
         }
 
         val nextStep = try {
@@ -2620,13 +2658,43 @@ class ActiveSessionEngine(
             plan.transitionId == authority.transitionId &&
             plan.sourceExecutionId == authority.sourceExecutionId &&
             activeRuntimeDocumentVersion == clearedDocumentVersion &&
-            document.restTransitionPlan == null &&
+            document.restTransitionPlan == plan.takeIf { it.repeatLast } &&
             executionGuard.isCurrent(lease) &&
             lease.executionId.toString() == authority.sourceExecutionId &&
             coordinator.currentRoutineId == document.routineId &&
             coordinator.currentRoutineSessionId == document.routineSessionId &&
             coordinator._currentExerciseIndex.value == document.sourceExerciseIndex &&
             coordinator._currentSetIndex.value == document.sourceSetIndex
+    }
+
+    // Keep the repeat recoverable until the next completed set replaces this checkpoint.
+    // Only the live coordinator consumes the plan. Resume requires a manual Skip Rest and Start.
+    private fun ActiveWorkoutRuntimeDocument.afterRest(plan: RestTransitionPlan.NormalAdvance) =
+        if (plan.repeatLast) {
+            copy(restTransitionPlan = plan, isRestPaused = true, pausedRestRemainingSeconds = 0, restDeadlineEpochMs = null)
+        } else {
+            copy(restTransitionPlan = null)
+        }
+
+    internal fun onSetReadySkipped(ready: RoutineFlowState.SetReady) {
+        val document = activeRuntimeDocument ?: return
+        val plan = document.restTransitionPlan as? RestTransitionPlan.NormalAdvance ?: return
+        if (!plan.repeatLast || coordinator._restTransitionPlan.value != null ||
+            ready.exerciseIndex != document.sourceExerciseIndex ||
+            coordinator._loadedRoutine.value?.exercises?.getOrNull(ready.exerciseIndex)?.repeatedSetIndex(ready.setIndex) == null
+        ) return
+
+        scope.launch {
+            restTransitionMutex.withLock {
+                if (activeRuntimeDocument !== document || liveRestTransitionIsTerminallySuperseded(document)) return@withLock
+                val skipped = document.copy(restTransitionPlan = plan.copy(repeatLast = false))
+                if (!replaceRuntimeDocument(skipped)) {
+                    coordinator._userFeedbackEvents.tryEmit("Could not save this skip. The repeat may return on resume.")
+                } else if (activeRuntimeDocument === document && !liveRestTransitionIsTerminallySuperseded(document)) {
+                    setActiveRuntimeDocument(skipped)
+                }
+            }
+        }
     }
 
     private fun consumeNormalTransitionAndDispatch(plan: RestTransitionPlan.NormalAdvance) {
@@ -2643,11 +2711,9 @@ class ActiveSessionEngine(
         val clearedDocumentVersion = restTransitionMutex.withLock {
             val lease = executionGuard.currentLease ?: return@withLock null
             val document = activeRuntimeDocument ?: return@withLock null
-            val currentPlan = coordinator._restTransitionPlan.value
-            if (currentPlan !is RestTransitionPlan.NormalAdvance && currentPlan !is RestTransitionPlan.Declined) {
-                return@withLock null
-            }
-            if (currentPlan.transitionId != plan.transitionId || !hasRestTransitionAuthority(document, currentPlan, lease)) {
+            val currentPlan = coordinator._restTransitionPlan.value ?: return@withLock null
+            if (currentPlan != plan && (currentPlan as? RestTransitionPlan.Declined)?.normalAdvance != plan) return@withLock null
+            if (!hasRestTransitionAuthority(document, currentPlan, lease)) {
                 return@withLock null
             }
             if (timerAuthority != null &&
@@ -2655,7 +2721,7 @@ class ActiveSessionEngine(
             ) {
                 return@withLock null
             }
-            val cleared = document.copy(restTransitionPlan = null)
+            val cleared = document.afterRest(plan)
             if (!replaceRuntimeDocument(cleared)) return@withLock null
             if (timerAuthority != null &&
                 !hasPersistedRestTimerActionAuthorityLocked(timerAuthority, document, currentPlan, lease)
@@ -2693,6 +2759,11 @@ class ActiveSessionEngine(
         if (plan.sourceExecutionId != lease.executionId.toString()) return
         if (coordinator._restTransitionPlan.value != null) return
         if (cachedNavigation.transitionId != plan.transitionId || cachedNavigation.sourceExecutionId != plan.sourceExecutionId) return
+        if (plan.repeatLast) {
+            val document = activeRuntimeDocument ?: return
+            if (document.sourceExecutionId == plan.sourceExecutionId) enterRepeatedSetReady(document)
+            return
+        }
         coordinator._isRestPaused.value = false
         coordinator.restTimerJob?.cancel()
         coordinator.restTimerJob = null
@@ -2701,6 +2772,45 @@ class ActiveSessionEngine(
         } else {
             startNextSetOrExerciseFor(lease, cachedNavigation)
         }
+    }
+
+    private fun sourceRackBehaviorOverrides(lease: ExecutionLease): Map<String, RackItemBehavior>? =
+        executionContext?.takeIf { it.lease.sameExecutionAs(lease) }?.rackBehaviorOverrides
+
+    private fun canRepeatLastSet(document: ActiveWorkoutRuntimeDocument): Boolean {
+        val source = document.sourceAuthority
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(document.sourceExerciseIndex) ?: return false
+        return !isSingleExerciseMode(coordinator) && !source.isWarmup && !source.isJustLift &&
+            source.commandTemplate.selectedExerciseId == exercise.exercise.id
+    }
+
+    private fun enterRepeatedSetReady(document: ActiveWorkoutRuntimeDocument) {
+        val command = document.sourceAuthority.commandTemplate.toWorkoutParameters()
+        val routine = coordinator._loadedRoutine.value ?: return
+        val index = document.sourceExerciseIndex
+        val exercise = routine.exercises.getOrNull(index) ?: return
+        val repeated = exercise.withExtraWorkingSet(document.sourceSetIndex, command, document.sourceAuthority.isAmrap, isRepeat = true)
+        coordinator._loadedRoutine.value = routine.copy(
+            exercises = routine.exercises.toMutableList().also { it[index] = repeated },
+        )
+        coordinator.bodyweightTimerJob?.cancel()
+        coordinator.bodyweightTimerJob = null
+        coordinator._timedExerciseRemainingSeconds.value = null
+        coordinator.restTimerJob?.cancel()
+        coordinator.restTimerJob = null
+        coordinator.restDeadlineElapsedRealtimeMs = null
+        coordinator._isRestPaused.value = false
+        coordinator._currentSetRpe.value = null
+        coordinator._currentWarmupSetIndex.value = -1
+        coordinator._repCount.value = RepCount()
+        coordinator._repRanges.value = null
+        resetAutoStopState()
+        // History collapses retries of one set number. Give a manual repeat its own working set.
+        coordinator._userAdjustedWeightDuringRest = false
+        flowDelegate?.enterRepeatedSetReady(
+            index, repeated.setReps.lastIndex, command, document.sourceRackBehaviorOverrides ?: exercise.rackBehaviorOverrides,
+        )
+        coordinator._workoutState.value = WorkoutState.Idle
     }
 
     /** Resolve exactly once, only after the transition plan has been durably installed. */
@@ -4437,22 +4547,31 @@ class ActiveSessionEngine(
             ) return@commitIfCurrent
 
             // The start command still has the working prescription during calibration and custom warmups.
-            val command = facts.logicalPreRackCommandTemplate
-            val extra = AddedRoutineSet(
-                index = exercise.sets,
-                copiedFrom = setIndex,
-                reps = command.reps.takeUnless { facts.isAmrap },
-                weightPerCableKg = command.weightPerCableKg / occurrenceLoadMultiplier(exercise.id),
-                restSeconds = exercise.getRestForSet(setIndex),
-                echoLevel = command.echoLevel.takeIf { facts.isEcho },
-                eccentricLoad = command.eccentricLoad,
-                progressionKg = command.progressionRegressionKg,
-            )
+            val extended = exercise.withExtraWorkingSet(setIndex, facts.logicalPreRackCommandTemplate, facts.isAmrap)
             coordinator._loadedRoutine.value = routine.copy(
-                exercises = routine.exercises.toMutableList().also { it[index] = exercise.withAddedSet(extra) },
+                exercises = routine.exercises.toMutableList().also { it[index] = extended },
             )
         }
     }
+
+    private fun RoutineExercise.withExtraWorkingSet(
+        setIndex: Int,
+        command: WorkoutParameters,
+        isAmrap: Boolean,
+        isRepeat: Boolean = false,
+    ): RoutineExercise = withAddedSet(
+        AddedRoutineSet(
+            index = sets,
+            copiedFrom = if (isRepeat) repeatedSetIndex(setIndex) ?: setIndex else setIndex,
+            reps = command.reps.takeUnless { isAmrap },
+            weightPerCableKg = command.weightPerCableKg / occurrenceLoadMultiplier(id),
+            restSeconds = getRestForSet(setIndex),
+            echoLevel = command.echoLevel.takeIf { command.programMode is ProgramMode.Echo },
+            eccentricLoad = command.eccentricLoad,
+            progressionKg = command.progressionRegressionKg,
+            isRepeat = isRepeat,
+        ),
+    )
 
     internal fun occurrenceLoadMultiplier(routineExerciseId: String): Float {
         val document = activeRuntimeDocument ?: return 1f
@@ -5188,6 +5307,13 @@ class ActiveSessionEngine(
             adjustedReps: Int,
             adjustedEchoLevel: EchoLevel,
             adjustedEccentricLoad: EccentricLoad,
+        )
+
+        fun enterRepeatedSetReady(
+            exerciseIndex: Int,
+            setIndex: Int,
+            command: WorkoutParameters,
+            rackBehaviorOverrides: Map<String, RackItemBehavior>,
         )
 
         /** Skip the current exercise and move to the next available routine step in SetReady */
@@ -8440,13 +8566,14 @@ class ActiveSessionEngine(
                     failRetryStartAndRecover(retryRequest, lease, priorWorkoutState)
                     return@launch
                 }
+                val rackBehaviorOverrides = (queuedStartCandidate?.activeRackBehaviorOverrides
+                    ?: coordinator._activeRackBehaviorOverrides.value).toMap()
                 val params = captureRackLoadSnapshot(
                     params = baseParams,
                     currentExercise = currentExercise,
                     activeRackItemIds = queuedStartCandidate?.activeRackItemIds
                         ?: coordinator._activeRackItemIds.value,
-                    behaviorOverrides = queuedStartCandidate?.activeRackBehaviorOverrides
-                        ?: coordinator._activeRackBehaviorOverrides.value,
+                    behaviorOverrides = rackBehaviorOverrides,
                 )
                 val selectedExerciseAtStart = currentExercise?.exercise ?: resolveSelectedExercise(params)
                 val semanticSetType = when {
@@ -8549,6 +8676,7 @@ class ActiveSessionEngine(
                     routineName = routineNameAtStart,
                     cycleId = cycleIdAtStart,
                     cycleDayNumber = cycleDayNumberAtStart,
+                    rackBehaviorOverrides = rackBehaviorOverrides,
                     completionFacts = SetExecutionActivationFacts(
                         routineIdentity = routineIdentityAtStart,
                         attemptNumber = attemptNumberAtStart,
@@ -8763,7 +8891,7 @@ class ActiveSessionEngine(
                         params = paramsForBle,
                         physicalCableCount = rackPhysicalCableCount,
                         selectedItems = rackSnapshotItems,
-                        behaviorOverrides = coordinator._activeRackBehaviorOverrides.value,
+                        behaviorOverrides = rackBehaviorOverrides,
                     )
                 }
 
@@ -12673,7 +12801,7 @@ class ActiveSessionEngine(
                 null
             }
 
-            val isLastSetOfCurrentExercise = coordinator._currentSetIndex.value >= (currentExercise?.setReps?.size ?: 1) - 1
+            val isLastSetOfCurrentExercise = currentExercise?.isLastPlannedSet(coordinator._currentSetIndex.value) != false
             val isLastExerciseOverall = when {
                 cachedNavigation != null -> cachedNavigation.nextStep == null
                 deferredTransition -> false
@@ -13104,13 +13232,17 @@ class ActiveSessionEngine(
                 it.transitionId == normal.transitionId && it.sourceExecutionId == normal.sourceExecutionId
             }
         }
-        val nextStep = navigation?.nextStep
+        val nextStep = if (normalPlan?.repeatLast == true) {
+            document.sourceExerciseIndex to document.sourceSetIndex
+        } else {
+            navigation?.nextStep
+        }
         val nextExercise = nextStep?.let { routine.exercises.getOrNull(it.first) }
         val nextSetIndex = nextStep?.second
         val displaySetIndex = nextSetIndex ?: (document.sourceSetIndex + 1)
         val displayTotalSets = nextExercise?.setReps?.size ?: currentExercise.setReps.size
         val isLastExercise = normalPlan != null && navigation != null && nextStep == null
-        val isLastSetOfCurrentExercise = document.sourceSetIndex >= currentExercise.setReps.size - 1
+        val isLastSetOfCurrentExercise = currentExercise.isLastPlannedSet(document.sourceSetIndex)
         val isTransitioningToNextExercise = nextStep != null &&
             nextStep.first != document.sourceExerciseIndex &&
             isLastSetOfCurrentExercise &&
@@ -13124,7 +13256,7 @@ class ActiveSessionEngine(
             isTransitioningToNextExercise &&
             nextExercise?.supersetId == supersetId
         val navigationParameters = if (
-            !owner.navigationParametersPublished &&
+            !owner.navigationParametersPublished && normalPlan?.repeatLast != true &&
             !coordinator._userAdjustedWeightDuringRest &&
             normalPlan != null &&
             navigation != null &&
@@ -13168,6 +13300,8 @@ class ActiveSessionEngine(
                 isSupersetTransition = isSupersetTransition,
                 supersetLabel = supersetLabel,
                 nextExerciseIndex = if (nextExercise != null) nextStep?.first else document.sourceExerciseIndex,
+                canRepeatLastSet = plan is RestTransitionPlan.NormalAdvance && !plan.repeatLast && canRepeatLastSet(document),
+                repeatQueued = normalPlan?.repeatLast == true,
             ),
             navigationParameters = navigationParameters,
         )
@@ -13378,6 +13512,9 @@ class ActiveSessionEngine(
             restDeadlineEpochMs = null,
             originalRestDurationSeconds = restDurationSeconds.coerceAtLeast(0),
             addedSets = additions,
+            sourceRackBehaviorOverrides = if (sourceExercise.repeatedSetIndex(identity.setIndex) != null) {
+                sourceRackBehaviorOverrides(completion.lease)
+            } else null,
             sourceSetDefaults = if (
                 (plan is RestTransitionPlan.NormalAdvance || additions.isNotEmpty()) && sourceExercise.addedSet(identity.setIndex) == null
             ) {
@@ -13492,14 +13629,17 @@ class ActiveSessionEngine(
         Logger.w { "SWAP: the swap could not be saved; restored the last saved exercise choice" }
     }
 
-    /**
-     * [routine] with entry [routineExerciseId] running [recorded] (the exercise its completed set
-     * recorded), or as prescribed when that is unknown.
-     */
-    private fun withRecordedSourceExercise(routine: Routine, routineExerciseId: String, recorded: Exercise?): Routine =
+    /** Validate against the performed exercise and rack without changing the routine's defaults. */
+    private fun withRecordedSourceExercise(routine: Routine, document: ActiveWorkoutRuntimeDocument, recorded: Exercise?): Routine =
         routine.copy(
             exercises = routine.exercises.map { entry ->
-                if (entry.id != routineExerciseId) entry else entry.asPrescribed().swappedTo(recorded)
+                if (entry.id != document.routineExerciseId) return@map entry
+                val source = entry.asPrescribed().swappedTo(recorded)
+                val overrides = document.sourceRackBehaviorOverrides ?: return@map source
+                source.copy(
+                    defaultRackItemIds = document.sourceAuthority.commandTemplate.activeRackItemIds,
+                    rackBehaviorOverrides = overrides,
+                )
             },
         )
 

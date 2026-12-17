@@ -8,6 +8,7 @@ During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep coun
 - `hud-add-set` queues another working set on this exercise for the current workout. In landscape, use the plus icon beside the set count.
 - `hud-working` shows the working counter and `n / target`.
 - `rest-up-next` shows the next exercise and `Next: <reps × sets>`; differing targets read `10, 8 × 2`. After a restart, the phone and watch show the planned next set. A drop-set offer or retry replaces the normal preview on the phone.
+- `rest-repeat` queues the last working set during a live routine rest. Skip Rest or let the timer finish to review the settings on Set Ready. Start the repeat there. Both attempts stay in history.
 - `rest-controls` shows `+30s`, `Pause`, `Reset`, `Skip Rest`, `End Workout`.
 
 ## How to get to it (user POV)
@@ -18,6 +19,8 @@ During a set the HUD shows the exercise, `Set X / Y`, the set type, the rep coun
 
 Run these host tests against the production workout screens with a simulated trainer.
 
+- `UxSetReadySetPickerTest.repeatLastSetDuringRestQueuesSquatBeforeBench` taps Repeat last set while bench is up next. Compare `rest-repeat-before.png`, `rest-repeat-queued.png` and `rest-repeat-ready.png`. Skip Rest opens squat set 3 of 3, labeled “Repeat of set 2”, with no trainer command. After a restart on Set Ready, the queued repeat resumes at zero seconds. Tap Skip Rest to review it again. Tap the right arrow on Set Ready to skip the repeat.
+- `RestoredRuntimeTimerTest` covers timer expiry, paused rest, two restarts on Set Ready, skipping a repeat, a session-only counterweight and both attempts in history. `WorkoutProgressCalculatorTest` checks the repeated target and uneven supersets. `SqlDelightActiveWorkoutRuntimeRepositoryTest` checks compatibility with older saves.
 - `UxSetReadySetPickerTest.addSetDuringCalibrationKeepsTheCurrentSetRunning` taps Add set during Echo calibration. Compare `live-set-before.png` and `live-set-after.png`. The counter changes from Set 1 / 1 to Set 1 / 2 and the remaining count increases by one. The warmup stays at 0 / 3 with 10 working reps to follow. The button disables as soon as completion claims the set. `RestoredRuntimeTimerTest` edits 25 kg to 20 kg on Set Ready, queues a set during a custom warmup and checks both working loads across a restart during rest.
 - `UxWorkoutHudTest` checks that `1 / 3` warmup reps appear with `Then 12 working reps`. It covers a five-rep custom warmup, AMRAP and a 45-second timed set. The layout tests check text at multiple sizes in portrait and landscape.
 - `WarmupProgressionTest` changes 8 to 10 on Set Ready and checks both warmups and the working set. `DWSMRoutineFlowTest` edits the reps during rest before the same lift changes mode. Skip Rest must open Set Ready with the edit.
@@ -31,7 +34,8 @@ Run these host tests against the production workout screens with a simulated tra
 ```sh
 ./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest \
   --tests '*UxSetReadySetPickerTest*' --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' \
-  --tests '*UxBetweenSetsLayoutTest*' --tests '*RestoredRuntimeTimerTest*'
+  --tests '*UxBetweenSetsLayoutTest*' --tests '*RestoredRuntimeTimerTest*' \
+  --tests '*WorkoutProgressCalculatorTest*' --tests '*SqlDelightActiveWorkoutRuntimeRepositoryTest*'
 ```
 
 Inspect the `hud-*.png` and `rest-*.png` captures in `shared/build/reports/ux-fix/`.

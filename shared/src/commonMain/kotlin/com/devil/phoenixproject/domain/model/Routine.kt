@@ -1,6 +1,8 @@
 package com.devil.phoenixproject.domain.model
 
 import com.devil.phoenixproject.util.roundToHalfKg
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
@@ -80,6 +82,10 @@ data class AddedRoutineSet(
     val echoLevel: EchoLevel?,
     val eccentricLoad: EccentricLoad,
     val progressionKg: Float,
+    /** A repeat runs immediately, then navigation resumes after [copiedFrom]. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val isRepeat: Boolean = false,
 )
 
 /**
@@ -218,6 +224,13 @@ data class RoutineExercise(
     fun getEchoLevelForSet(setIndex: Int): EchoLevel = setEchoLevels.getOrNull(setIndex) ?: echoLevel
 
     fun addedSet(index: Int): AddedRoutineSet? = addedSets.getOrNull(index - (sets - addedSets.size))
+
+    fun repeatedSetIndex(index: Int): Int? = addedSet(index)?.takeIf { it.isRepeat }?.copiedFrom
+
+    val lastPlannedSetIndex: Int
+        get() = setReps.indices.lastOrNull { repeatedSetIndex(it) == null } ?: 0
+
+    fun isLastPlannedSet(index: Int): Boolean = (repeatedSetIndex(index) ?: index) >= lastPlannedSetIndex
 
     fun getEccentricLoadForSet(index: Int): EccentricLoad = addedSet(index)?.eccentricLoad ?: eccentricLoad
 

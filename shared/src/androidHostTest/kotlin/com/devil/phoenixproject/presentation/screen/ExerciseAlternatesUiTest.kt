@@ -11,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -36,10 +37,12 @@ import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ExerciseAlternate
+import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PhoenixModel
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.SetType
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutSession
@@ -47,6 +50,7 @@ import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.swappedTo
 import com.devil.phoenixproject.presentation.manager.GroupedRoutineHistoryItem
 import com.devil.phoenixproject.presentation.manager.MachineTeardownState
+import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
 import com.devil.phoenixproject.testutil.FakeBiomechanicsRepository
@@ -131,6 +135,15 @@ class ExerciseAlternatesUiTest {
             currentSet = 0,
             totalSets = 3,
             nextExerciseIndex = 1,
+            canRepeatLastSet = true,
+        ),
+        restTransitionPlan = RestTransitionPlan.NormalAdvance(
+            transitionId = "rest",
+            sourceExecutionId = "squat",
+            logicalSetKey = LogicalSetKey("session", "re1", 2, SetType.STANDARD),
+            sourceCoordinates = RestTransitionPlan.Coordinates(0, 2),
+            plannedSetId = null,
+            restDurationSeconds = 75,
         ),
         workoutParameters = WorkoutParameters(
             programMode = ProgramMode.Echo,
@@ -201,10 +214,12 @@ class ExerciseAlternatesUiTest {
             while (container != null && SemanticsActions.ScrollBy !in container.config) container = container.parent
             container ?: return this
             val viewport = container.boundsInRoot
-            val bounds = node.boundsInRoot
+            // boundsInRoot clips at the scroll viewport, hiding the distance still to scroll.
+            val top = node.positionInRoot.y
+            val bottom = top + node.size.height
             val delta = when {
-                bounds.bottom > viewport.bottom -> bounds.bottom - viewport.bottom
-                bounds.top < viewport.top -> bounds.top - viewport.top
+                bottom > viewport.bottom -> bottom - viewport.bottom
+                top < viewport.top -> top - viewport.top
                 else -> return this
             }
             val id = container.id
@@ -241,8 +256,9 @@ class ExerciseAlternatesUiTest {
 
     private fun assertRestCard(name: String) {
         val swap = rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())
+        rule.onNode(hasText("Repeat last set") and hasClickAction()).scrollIntoView().assertIsDisplayed()
         assertTrue("$name: Swap control is missing", swap.fetchSemanticsNodes().isNotEmpty())
-        swap[0].scrollIntoView()
+        swap[0].scrollIntoView().assertIsDisplayed()
         settle()
         save(name)
         assertTrue("$name: Up next still names the exercise", exists("Romanian Deadlift"))

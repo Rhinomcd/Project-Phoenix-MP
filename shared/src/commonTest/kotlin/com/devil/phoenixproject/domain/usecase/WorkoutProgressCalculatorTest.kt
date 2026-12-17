@@ -1,5 +1,8 @@
 package com.devil.phoenixproject.domain.usecase
 
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
+import com.devil.phoenixproject.domain.model.EccentricLoad
+import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
@@ -76,6 +79,38 @@ class WorkoutProgressCalculatorTest {
         ),
         supersets = listOf(Superset(id = "s", routineId = "r", name = "A", orderIndex = 0)),
     )
+
+    private fun RoutineExercise.addWorkingSet(repeat: Boolean) = withAddedSet(
+        AddedRoutineSet(sets, 0, 6, 30f, 90, EchoLevel.HARD, EccentricLoad.LOAD_50, 1f, isRepeat = repeat),
+    )
+
+    @Test
+    fun anEarlierRepeatDoesNotMoveTheSupersetPartnerBackARound() {
+        val a = superset.exercises.first().addWorkingSet(repeat = true).addWorkingSet(repeat = false)
+        val b = ex(1, sets = 5, supersetId = "s").copy(orderInSuperset = 1)
+        val routine = superset.copy(exercises = listOf(a, b))
+        val onA = compute(routine, exercise = 0, set = 4)
+        assertEquals(listOf(1, 1), onA.upcoming.map { it.setsLeft })
+        assertEquals(listOf(64), onA.upcoming.last().remaining.setRestSeconds)
+        assertEquals(1, compute(routine, exercise = 1, set = 4).setsLeft)
+    }
+
+    @Test
+    fun theActiveRepeatUsesItsOwnPrescriptionBeforeTheNextPlannedSet() {
+        val lift = ex(0, 2).copy(setReps = listOf(8, 5)).addWorkingSet(repeat = true)
+        val routine = sixExercises.copy(exercises = listOf(lift))
+        val progress = compute(routine, exercise = 0, set = 2)
+        val remaining = progress.upcoming.single().remaining
+        assertEquals(listOf(6, 5), remaining.setReps)
+        assertEquals(30f, remaining.weightPerCableKg)
+        assertEquals(listOf(30f, 20f), remaining.setWeightsPerCableKg)
+        assertEquals(listOf(90, 61), remaining.setRestSeconds)
+        assertEquals(EchoLevel.HARD, remaining.getEchoLevelForSet(0))
+        assertEquals(EccentricLoad.LOAD_50, remaining.getEccentricLoadForSet(0))
+        assertEquals(1f, remaining.getProgressionForSet(0))
+        assertEquals(remaining, progress.remainingRoutine.exercises.single())
+        assertEquals(listOf(5), compute(routine, exercise = 0, set = 1).upcoming.single().remaining.setReps)
+    }
 
     @Test
     fun supersetCountsTheRoundPerMember() {

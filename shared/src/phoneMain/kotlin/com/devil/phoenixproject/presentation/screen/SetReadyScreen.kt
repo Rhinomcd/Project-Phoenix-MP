@@ -124,6 +124,7 @@ import projectphoenix.shared.generated.resources.exit_routine_title
 import projectphoenix.shared.generated.resources.rest_set_of
 import projectphoenix.shared.generated.resources.set_ready_set_picker_description
 import projectphoenix.shared.generated.resources.set_ready_set_picker_hint
+import projectphoenix.shared.generated.resources.set_type_repeat
 import projectphoenix.shared.generated.resources.set_type_warmup
 import projectphoenix.shared.generated.resources.set_type_working
 import projectphoenix.shared.generated.resources.target_reps
@@ -448,7 +449,9 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                             )
                             SetTypeLabel.Working -> Text(
-                                text = stringResource(Res.string.set_type_working),
+                                text = currentExercise.repeatedSetIndex(setReadyState.setIndex)?.let {
+                                    stringResource(Res.string.set_type_repeat, it + 1)
+                                } ?: stringResource(Res.string.set_type_working),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                             )

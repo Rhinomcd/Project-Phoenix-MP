@@ -190,7 +190,8 @@ private class WatchSetProjection(
                 }
                 val described = describe(WatchSetPhase.REST, next, nextIndex, nextSet, warmup)
                 // A restored rest holds the finished set's command, even when the same lift is next.
-                val liveIsNext = !state.isRestored && params.selectedExerciseId == next.exercise.id && !next.exercise.isBodyweight
+                val liveIsNext = (!state.isRestored || state.repeatQueued) &&
+                    params.selectedExerciseId == next.exercise.id && !next.exercise.isBodyweight
                 if (warmup != null) {
                     val workingKg = if (liveIsNext) {
                         params.weightPerCableKg

@@ -533,6 +533,7 @@ fun ActiveWorkoutScreen(
             onStopWorkout = { showExitConfirmation = true },
             onAddSet = viewModel::addSetDuringWorkout,
             onSkipRest = { viewModel.skipRest() },
+            onRepeatLastSet = viewModel::repeatLastSet,
             onSkipRestWithIdentity = { identity -> viewModel.skipRest(identity) },
             onAcceptDropSetAction = { identity, percentage -> viewModel.acceptDropSet(identity, percentage) },
             onDeclineDropSetAction = { identity -> viewModel.declineDropSet(identity) },

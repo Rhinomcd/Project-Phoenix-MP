@@ -824,6 +824,7 @@ class RoutineFlowManager(
                 return false
             }
         }
+        if ((coordinator._workoutState.value as? WorkoutState.Resting)?.repeatQueued == true) return false
         if (exerciseIndex in coordinator._completedExercises.value) {
             Logger.d { "SWAP: refused - exercise $exerciseIndex is already complete" }
             return false
@@ -1494,14 +1495,19 @@ class RoutineFlowManager(
         adjustedReps: Int,
         adjustedEchoLevel: EchoLevel? = null,
         adjustedEccentricLoad: EccentricLoad? = null,
+        adjustedProgressionKg: Float? = null,
+        rackItemIds: List<String>? = null,
     ) {
         supersedeConfigurationInputIntent()
         val routine = coordinator._loadedRoutine.value ?: return
         val exercise = routine.exercises.getOrNull(exerciseIndex) ?: return
         val isNewExercise = exerciseIndex != coordinator._currentExerciseIndex.value
-        val rackSelection = resolveDefaultRackSelection(exercise)
+        val rackSelection = resolveDefaultRackSelection(
+            if (rackItemIds == null) exercise else exercise.copy(defaultRackItemIds = rackItemIds),
+            adjustedWeight,
+        )
         val preserveRestEditedProgression = shouldPreserveRestEditedProgression()
-        val progressionKg = if (preserveRestEditedProgression) {
+        val progressionKg = adjustedProgressionKg ?: if (preserveRestEditedProgression) {
             coordinator._workoutParameters.value.progressionRegressionKg
         } else {
             exercise.getProgressionForSet(setIndex)

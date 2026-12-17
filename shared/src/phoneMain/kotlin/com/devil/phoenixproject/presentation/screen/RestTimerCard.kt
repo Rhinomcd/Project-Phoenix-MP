@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -124,6 +125,8 @@ import projectphoenix.shared.generated.resources.rest_reset
 import projectphoenix.shared.generated.resources.rest_resume
 import projectphoenix.shared.generated.resources.rest_seconds_remaining
 import projectphoenix.shared.generated.resources.rest_set_of
+import projectphoenix.shared.generated.resources.rest_repeat_last_set
+import projectphoenix.shared.generated.resources.rest_repeat_queued
 import projectphoenix.shared.generated.resources.rest_skip
 import projectphoenix.shared.generated.resources.rest_target_reps
 import projectphoenix.shared.generated.resources.rest_target_reps_amrap
@@ -164,6 +167,8 @@ fun RestTimerCard(
     // Issue #297, #228: Rest timer controls
     isRestPaused: Boolean = false,
     onSkipRest: () -> Unit,
+    onRepeatLastSet: (() -> Unit)? = null,
+    repeatQueued: Boolean = false,
     onExtendRest: (Int) -> Unit = {},
     onToggleRestPause: () -> Unit = {},
     onResetRest: () -> Unit = {},
@@ -484,7 +489,7 @@ fun RestTimerCard(
             }
 
             // Editing a restored command revokes recovery. Set Ready handles edits after Skip Rest.
-            val showNextSetSetup = !isRestored && !isLastExercise && !isNextExerciseBodyweight
+            val showNextSetSetup = !isRestored && !repeatQueued && !isLastExercise && !isNextExerciseBodyweight
 
             // UP NEXT section with exercise info
             Column(
@@ -540,9 +545,26 @@ fun RestTimerCard(
                     )
                 }
 
-                // Swap the upcoming exercise (alternates / related), before its set starts.
-                if (!isRestored && !isLastExercise && swapControl != null) {
-                    swapControl()
+                if (repeatQueued) {
+                    Text(
+                        stringResource(Res.string.rest_repeat_queued),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                } else if (!isRestored && !isLastExercise) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.small, Alignment.CenterHorizontally),
+                    ) {
+                        if (onRepeatLastSet != null) {
+                            TextButton(onClick = onRepeatLastSet, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Icon(Icons.Default.Replay, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(Res.string.rest_repeat_last_set))
+                            }
+                        }
+                        swapControl?.invoke()
+                    }
                 }
             }
 

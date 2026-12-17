@@ -80,6 +80,8 @@ data class AddedRoutineSet(
     val echoLevel: EchoLevel?,
     val eccentricLoad: EccentricLoad,
     val progressionKg: Float,
+    /** A repeat runs immediately, then navigation resumes after [copiedFrom]. */
+    val isRepeat: Boolean = false,
 )
 
 /**
@@ -218,6 +220,8 @@ data class RoutineExercise(
     fun getEchoLevelForSet(setIndex: Int): EchoLevel = setEchoLevels.getOrNull(setIndex) ?: echoLevel
 
     fun addedSet(index: Int): AddedRoutineSet? = addedSets.getOrNull(index - (sets - addedSets.size))
+
+    fun repeatedSetIndex(index: Int): Int? = addedSet(index)?.takeIf { it.isRepeat }?.copiedFrom
 
     fun getEccentricLoadForSet(index: Int): EccentricLoad = addedSet(index)?.eccentricLoad ?: eccentricLoad
 

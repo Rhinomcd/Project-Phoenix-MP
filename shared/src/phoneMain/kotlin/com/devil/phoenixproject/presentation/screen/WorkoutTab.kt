@@ -792,6 +792,7 @@ fun WorkoutTab(
                         onAcceptDropSet = onAcceptDropSet,
                         onDeclineDropSet = onDeclineDropSet,
                         repeatQueued = repeating,
+                        nextSetEdited = state.nextSetUsesEditedParameters,
                         onRepeatLastSet = if (normal != null && workoutState.canRepeatLastSet) {
                             { actions.onRepeatLastSet(normal.actionIdentity()) }
                         } else null,

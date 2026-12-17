@@ -125,6 +125,7 @@ import projectphoenix.shared.generated.resources.rest_reset
 import projectphoenix.shared.generated.resources.rest_resume
 import projectphoenix.shared.generated.resources.rest_seconds_remaining
 import projectphoenix.shared.generated.resources.rest_set_of
+import projectphoenix.shared.generated.resources.rest_repeat_edits
 import projectphoenix.shared.generated.resources.rest_repeat_last_set
 import projectphoenix.shared.generated.resources.rest_repeat_queued
 import projectphoenix.shared.generated.resources.rest_skip
@@ -169,6 +170,7 @@ fun RestTimerCard(
     onSkipRest: () -> Unit,
     onRepeatLastSet: (() -> Unit)? = null,
     repeatQueued: Boolean = false,
+    nextSetEdited: Boolean = false,
     onExtendRest: (Int) -> Unit = {},
     onToggleRestPause: () -> Unit = {},
     onResetRest: () -> Unit = {},
@@ -552,7 +554,7 @@ fun RestTimerCard(
                         style = MaterialTheme.typography.labelLarge,
                         textAlign = TextAlign.Center,
                     )
-                } else if (!isRestored && !isLastExercise) {
+                } else if (!isRestored) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.small, Alignment.CenterHorizontally),
                     ) {
@@ -563,7 +565,14 @@ fun RestTimerCard(
                                 Text(stringResource(Res.string.rest_repeat_last_set))
                             }
                         }
-                        swapControl?.invoke()
+                        if (!isLastExercise) swapControl?.invoke()
+                    }
+                    if (onRepeatLastSet != null && nextSetEdited) {
+                        Text(
+                            stringResource(Res.string.rest_repeat_edits),
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }

@@ -510,8 +510,14 @@ class DefaultWorkoutSessionManager(
             )
             override fun enterRepeatedSetReady(exerciseIndex: Int, setIndex: Int, command: WorkoutParameters) =
                 routineFlowManager.enterSetReadyWithAdjustments(
-                    exerciseIndex, setIndex, command.weightPerCableKg, command.reps,
-                    command.echoLevel, command.eccentricLoad, command.progressionRegressionKg, command.activeRackItemIds,
+                    exerciseIndex = exerciseIndex,
+                    setIndex = setIndex,
+                    adjustedWeight = command.weightPerCableKg,
+                    adjustedReps = command.reps,
+                    adjustedEchoLevel = command.echoLevel,
+                    adjustedEccentricLoad = command.eccentricLoad,
+                    adjustedProgressionKg = command.progressionRegressionKg,
+                    rackItemIds = command.activeRackItemIds,
                 )
             override fun skipCurrentExerciseAndEnterNextStep(): Boolean = routineFlowManager.skipCurrentExerciseAndEnterNextStep()
             override fun showRoutineComplete() = routineFlowManager.showRoutineComplete()

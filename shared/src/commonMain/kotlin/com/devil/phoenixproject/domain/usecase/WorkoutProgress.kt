@@ -49,7 +49,11 @@ object WorkoutProgressCalculator {
         /** -1 once warm-ups are done or when the exercise has none. */
         currentWarmupSetIndex: Int = -1,
     ): WorkoutProgress {
-        val exercises = routine.exercises
+        // Repeats run at the source's place in the workout. They never add work to later rounds.
+        val active = routine.exercises.getOrNull(currentExerciseIndex)
+        val source = active?.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
+        val round = source - (active?.addedSets?.count { it.isRepeat && it.index < source } ?: 0)
+        val exercises = routine.exercises.map { it.withoutRepeats() }
         val supersetNames = routine.supersets.associate { it.id to it.name }
         val current = exercises.getOrNull(currentExerciseIndex)
         val currentSupersetId = current?.supersetId
@@ -57,7 +61,7 @@ object WorkoutProgressCalculator {
         val upcoming = exercises.mapIndexedNotNull { index, exercise ->
             val isCurrent = index == currentExerciseIndex
             if (!isCurrent && (index in skippedExercises || index in completedExercises)) return@mapIndexedNotNull null
-            val doneSets = doneSets(exercise, isCurrent, current, currentSetIndex)
+            val doneSets = doneSets(exercise, isCurrent, current, round)
             val setsLeft = exercise.sets - doneSets
             if (setsLeft <= 0 && !isCurrent) return@mapIndexedNotNull null
             UpcomingExercise(
@@ -80,7 +84,7 @@ object WorkoutProgressCalculator {
                     item.isCurrent -> if (currentWarmupSetIndex >= 0) currentWarmupSetIndex else Int.MAX_VALUE
                     // A superset member that has started its sets has finished its warm-ups.
                     item.exercise.supersetId != null && item.exercise.supersetId == currentSupersetId &&
-                        doneSets(item.exercise, false, current, currentSetIndex) > 0 -> Int.MAX_VALUE
+                        doneSets(item.exercise, false, current, round) > 0 -> Int.MAX_VALUE
                     else -> 0
                 },
             )
@@ -121,6 +125,19 @@ object WorkoutProgressCalculator {
             else -> round
         }
         return done.coerceIn(0, exercise.sets)
+    }
+
+    private fun RoutineExercise.withoutRepeats(): RoutineExercise {
+        if (addedSets.none { it.isRepeat }) return this
+        fun <T> List<T>.planned() = filterIndexed { index, _ -> repeatedSetIndex(index) == null }
+        return copy(
+            setReps = setReps.planned(),
+            setWeightsPerCableKg = setWeightsPerCableKg.planned(),
+            setRestSeconds = setRestSeconds.planned(),
+            setEchoLevels = setEchoLevels.planned(),
+            setWeightsPercentOfPR = setWeightsPercentOfPR.planned(),
+            addedSets = emptyList(),
+        )
     }
 
     /** Drops finished sets (and warm-ups) so the time estimator only counts what is left. */

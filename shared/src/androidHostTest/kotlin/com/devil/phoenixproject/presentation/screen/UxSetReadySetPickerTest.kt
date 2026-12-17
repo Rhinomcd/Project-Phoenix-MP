@@ -17,6 +17,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -30,6 +32,7 @@ import com.devil.phoenixproject.data.ble.HrmBleManager
 import com.devil.phoenixproject.data.repository.GamificationRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.domain.model.EchoLevel
+import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.RoutineFlowState
@@ -229,17 +232,17 @@ class UxSetReadySetPickerTest {
         try {
             startWorkoutKoin(fixture)
             val base = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 2, repsPerSet = 8)
-            val squat = base.exercises.first().let {
-                it.copy(
-                    exercise = it.exercise.copy(name = "Barbell Squat"),
-                    programMode = ProgramMode.Echo,
-                    setReps = listOf(6, 6),
-                    setRestSeconds = listOf(120, 120),
-                )
-            }
-            val bench = base.exercises.last().let {
-                it.copy(exercise = it.exercise.copy(name = "Barbell Bench Press - Medium Grip"), programMode = ProgramMode.Echo)
-            }
+            val squat = base.exercises.first().copy(
+                exercise = Exercise("Barbell Squat", "Legs", equipment = "BAR", id = "Barbell_Squat"),
+                programMode = ProgramMode.Echo,
+                echoLevel = EchoLevel.HARD,
+                setReps = listOf(6, 6),
+                setRestSeconds = listOf(120, 120),
+            )
+            val bench = base.exercises.last().copy(
+                exercise = Exercise("Barbell Bench Press - Medium Grip", "Chest", equipment = "BAR", id = "Barbell_Bench_Press_-_Medium_Grip"),
+                programMode = ProgramMode.Echo,
+            )
             val routine = base.copy(exercises = listOf(squat, bench))
             routine.exercises.forEach { fixture.fakeExerciseRepository.addExercise(it.exercise) }
             fixture.fakeWorkoutRepository.addRoutine(routine)
@@ -274,17 +277,21 @@ class UxSetReadySetPickerTest {
             }
 
             saveScreenshot("rest-repeat-before.png")
-            println("EVIDENCE|repeat|before=" + vm.workoutState.value)
+            assertEquals(bench.exercise.name, (vm.workoutState.value as WorkoutState.Resting).nextExerciseName)
+            rule.onAllNodesWithText(bench.exercise.name).onFirst().assertIsDisplayed()
             rule.onNodeWithText("Next: 8 × 2").assertIsDisplayed()
             val commands = fixture.fakeBleRepository.commandsReceived.size
             rule.onNodeWithText("Repeat last set").assertIsDisplayed().performClick()
-            rule.waitUntil(5_000) { (vm.workoutState.value as? WorkoutState.Resting)?.nextExerciseIndex == 0 }
-            rule.onNodeWithText("Barbell Squat").assertIsDisplayed()
+            rule.waitUntil(5_000) { (vm.workoutState.value as? WorkoutState.Resting)?.repeatQueued == true }
+            assertEquals(squat.exercise.name, (vm.workoutState.value as WorkoutState.Resting).nextExerciseName)
+            rule.onAllNodesWithText(squat.exercise.name).onFirst().assertIsDisplayed()
+            rule.onNodeWithText("Repeat queued", substring = true).assertIsDisplayed()
             rule.onNodeWithText("Next: 6 × 1").assertIsDisplayed()
             saveScreenshot("rest-repeat-queued.png")
             rule.onNodeWithText("Skip Rest").performClick()
             rule.waitUntil(5_000) { vm.workoutState.value == WorkoutState.Idle }
-            rule.onNodeWithText("Set 2 of 2").assertIsDisplayed()
+            rule.onNodeWithText("Set 3 of 3").assertIsDisplayed()
+            rule.onNodeWithText("Repeat of set 2").assertIsDisplayed()
             rule.onNodeWithText("Barbell Squat").assertIsDisplayed()
             saveScreenshot("rest-repeat-ready.png")
             assertEquals(commands, fixture.fakeBleRepository.commandsReceived.size)

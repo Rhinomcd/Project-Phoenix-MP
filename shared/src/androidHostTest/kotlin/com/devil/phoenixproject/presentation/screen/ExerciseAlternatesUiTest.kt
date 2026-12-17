@@ -36,10 +36,12 @@ import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ExerciseAlternate
+import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PhoenixModel
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.SetType
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutSession
@@ -47,6 +49,7 @@ import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.swappedTo
 import com.devil.phoenixproject.presentation.manager.GroupedRoutineHistoryItem
 import com.devil.phoenixproject.presentation.manager.MachineTeardownState
+import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
 import com.devil.phoenixproject.testutil.FakeBiomechanicsRepository
@@ -131,6 +134,15 @@ class ExerciseAlternatesUiTest {
             currentSet = 0,
             totalSets = 3,
             nextExerciseIndex = 1,
+            canRepeatLastSet = true,
+        ),
+        restTransitionPlan = RestTransitionPlan.NormalAdvance(
+            transitionId = "rest",
+            sourceExecutionId = "squat",
+            logicalSetKey = LogicalSetKey("session", "re1", 2, SetType.STANDARD),
+            sourceCoordinates = RestTransitionPlan.Coordinates(0, 2),
+            plannedSetId = null,
+            restDurationSeconds = 75,
         ),
         workoutParameters = WorkoutParameters(
             programMode = ProgramMode.Echo,
@@ -241,6 +253,7 @@ class ExerciseAlternatesUiTest {
 
     private fun assertRestCard(name: String) {
         val swap = rule.onAllNodes(hasText("Swap", substring = true) and hasClickAction())
+        assertTrue("$name: Repeat control is missing", exists("Repeat last set"))
         assertTrue("$name: Swap control is missing", swap.fetchSemanticsNodes().isNotEmpty())
         swap[0].scrollIntoView()
         settle()

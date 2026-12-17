@@ -31,6 +31,7 @@ import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.DropSetCandidateResolver
 import com.devil.phoenixproject.domain.usecase.DropSetEligibilityPolicy
 import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
+import com.devil.phoenixproject.domain.usecase.WorkoutProgressCalculator
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures
 import com.devil.phoenixproject.testutil.WorkoutStateFixtures.setReadyDWSM
@@ -306,7 +307,7 @@ class RestoredRuntimeTimerTest {
             advanceTimeBy(61_000)
             runCurrent()
             val ready = assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
-            assertEquals(0, ready.setIndex)
+            assertEquals(2, ready.setIndex)
             assertEquals(6, ready.adjustedReps)
             assertEquals(0, ready.eccentricLoadPercent)
             assertEquals(sent, live.fakeBleRepo.commandsReceived.size)
@@ -318,13 +319,50 @@ class RestoredRuntimeTimerTest {
             assertEquals(0, live.coordinator.repCount.value.workingReps)
             assertFalse(live.coordinator.repCount.value.isWarmupComplete)
             val second = finishToRest(live, 6)
-            assertEquals(saved.logicalSetKey, second.logicalSetKey)
-            assertEquals(2, second.sourceAttemptNumber)
+            assertEquals(saved.logicalSetKey.copy(setIndex = 2), second.logicalSetKey)
+            assertEquals(EccentricLoad.LOAD_0.name, saved.sourceAuthority.commandTemplate.eccentricLoadName)
             assertEquals(EccentricLoad.LOAD_100.name, second.sourceAuthority.commandTemplate.eccentricLoadName)
-            assertEquals(listOf(1, 2), listOf(saved, second).map { repo.getCompletedSets(it.sourceStableSessionId).single().attemptNumber })
+            val exerciseId = assertNotNull(press.exercise.id)
+            repo.setSessionRoutine(second.sourceStableSessionId, saved.routineSessionId)
+            for (attempt in listOf(saved, second)) {
+                repo.registerSessionContext(attempt.sourceStableSessionId, exerciseId, mode = "Echo")
+            }
+            val history = repo.getRecentCompletedSetsForExercise(exerciseId, 10, saved.profileId)
+            assertEquals(listOf(0, 2), history.map { it.setNumber }.sorted())
+            val loaded = assertNotNull(live.coordinator.loadedRoutine.value)
+            assertEquals(1, WorkoutProgressCalculator.compute(loaded, 0, 1, emptySet(), emptySet()).setsLeft)
+            assertEquals("5 × 1", RemainingSetTargets.format(RemainingSetTargets.of(loaded.exercises.single(), 1)))
+            assertNull(live.dwsm.routineFlowManager.getNextStep(loaded, 0, 1))
             assertIs<RestTransitionReduction.NoOp>(live.dwsm.applyRestTransitionAwait(repeat))
             assertEquals(1, assertIs<WorkoutState.Resting>(live.coordinator.workoutState.value).currentSet)
             assertEquals(5, live.coordinator.workoutParameters.value.reps)
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
+    fun `repeat returns to the unfinished superset partner and stays out of later rounds`() = runTest {
+        val live = setReadyDWSM(WorkoutStateFixtures.createSupersetRoutine())
+        try {
+            live.setActiveSummaryCountdownSeconds(10)
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val saved = finishToRest(live, 10)
+            val id = assertNotNull(saved.restTransitionPlan).actionIdentity()
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+            val loaded = assertNotNull(live.coordinator.loadedRoutine.value)
+            val flow = live.routineFlowManager
+            assertEquals(3, live.coordinator.currentSetIndex.value)
+            assertEquals(1 to 0, flow.getNextStep(loaded, 0, 3))
+            assertEquals(2 to 0, flow.getNextStep(loaded, 1, 2))
+            live.dwsm.setReadySkip()
+            val ready = assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
+            assertEquals(1 to 0, ready.exerciseIndex to ready.setIndex)
         } finally {
             live.cleanup()
         }
@@ -352,8 +390,10 @@ class RestoredRuntimeTimerTest {
             resumeAfterRest(fresh, routine, queued, expectedSets = 1)
             val ready = assertIs<RoutineFlowState.SetReady>(fresh.coordinator.routineFlowState.value)
             assertEquals(0, ready.exerciseIndex)
-            assertEquals(0, ready.setIndex)
+            assertEquals(1, ready.setIndex)
             assertEquals(6, ready.adjustedReps)
+            val loaded = assertNotNull(fresh.coordinator.loadedRoutine.value)
+            assertEquals(1 to 0, fresh.dwsm.routineFlowManager.getNextStep(loaded, 0, ready.setIndex))
             assertFalse(fresh.coordinator.isRestPaused.value)
         } finally {
             live.cleanup()
@@ -554,6 +594,12 @@ class RestoredRuntimeTimerTest {
         assertIs<ActiveWorkoutRuntimeResumeResult.RestoredRest>(fresh.dwsm.resumeRoutine(handle))
         runCurrent()
         val rest = assertIs<RestTransitionPlan.NormalAdvance>(fresh.restTransitionPlan.value)
+        if (rest.repeatLast) {
+            val watch = fresh.coordinator.watchSetProgress(formatWeight = { it.toString() }).first()
+            assertEquals(WatchSetPhase.REST, watch.phase)
+            assertEquals(6, watch.targetReps)
+            assertEquals(1, watch.exerciseNumber)
+        }
         fresh.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(rest.actionIdentity()))
         runCurrent()
     }

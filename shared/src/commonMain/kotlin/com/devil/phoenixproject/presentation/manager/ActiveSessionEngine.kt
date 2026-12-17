@@ -2741,6 +2741,16 @@ class ActiveSessionEngine(
 
     private fun enterRepeatedSetReady(document: ActiveWorkoutRuntimeDocument) {
         val command = document.sourceAuthority.commandTemplate.toWorkoutParameters()
+        val routine = coordinator._loadedRoutine.value ?: return
+        val index = document.sourceExerciseIndex
+        val exercise = routine.exercises.getOrNull(index) ?: return
+        val repeated = exercise.withExtraWorkingSet(document.sourceSetIndex, command, document.sourceAuthority.isAmrap, isRepeat = true)
+        coordinator._loadedRoutine.value = routine.copy(
+            exercises = routine.exercises.toMutableList().also { it[index] = repeated },
+        )
+        coordinator.bodyweightTimerJob?.cancel()
+        coordinator.bodyweightTimerJob = null
+        coordinator._timedExerciseRemainingSeconds.value = null
         coordinator.restTimerJob?.cancel()
         coordinator.restTimerJob = null
         coordinator.restDeadlineElapsedRealtimeMs = null
@@ -2750,9 +2760,9 @@ class ActiveSessionEngine(
         coordinator._repCount.value = RepCount()
         coordinator._repRanges.value = null
         resetAutoStopState()
-        // Set Ready starts a fresh attempt on this logical set, with its own calibration and session id.
+        // History collapses retries of one set number. Give a manual repeat its own working set.
         coordinator._userAdjustedWeightDuringRest = false
-        flowDelegate?.enterRepeatedSetReady(document.sourceExerciseIndex, document.sourceSetIndex, command)
+        flowDelegate?.enterRepeatedSetReady(index, repeated.setReps.lastIndex, command)
         coordinator._workoutState.value = WorkoutState.Idle
     }
 
@@ -4490,22 +4500,31 @@ class ActiveSessionEngine(
             ) return@commitIfCurrent
 
             // The start command still has the working prescription during calibration and custom warmups.
-            val command = facts.logicalPreRackCommandTemplate
-            val extra = AddedRoutineSet(
-                index = exercise.sets,
-                copiedFrom = setIndex,
-                reps = command.reps.takeUnless { facts.isAmrap },
-                weightPerCableKg = command.weightPerCableKg / occurrenceLoadMultiplier(exercise.id),
-                restSeconds = exercise.getRestForSet(setIndex),
-                echoLevel = command.echoLevel.takeIf { facts.isEcho },
-                eccentricLoad = command.eccentricLoad,
-                progressionKg = command.progressionRegressionKg,
-            )
+            val extended = exercise.withExtraWorkingSet(setIndex, facts.logicalPreRackCommandTemplate, facts.isAmrap)
             coordinator._loadedRoutine.value = routine.copy(
-                exercises = routine.exercises.toMutableList().also { it[index] = exercise.withAddedSet(extra) },
+                exercises = routine.exercises.toMutableList().also { it[index] = extended },
             )
         }
     }
+
+    private fun RoutineExercise.withExtraWorkingSet(
+        setIndex: Int,
+        command: WorkoutParameters,
+        isAmrap: Boolean,
+        isRepeat: Boolean = false,
+    ): RoutineExercise = withAddedSet(
+        AddedRoutineSet(
+            index = sets,
+            copiedFrom = if (isRepeat) repeatedSetIndex(setIndex) ?: setIndex else setIndex,
+            reps = command.reps.takeUnless { isAmrap },
+            weightPerCableKg = command.weightPerCableKg / occurrenceLoadMultiplier(id),
+            restSeconds = getRestForSet(setIndex),
+            echoLevel = command.echoLevel.takeIf { command.programMode is ProgramMode.Echo },
+            eccentricLoad = command.eccentricLoad,
+            progressionKg = command.progressionRegressionKg,
+            isRepeat = isRepeat,
+        ),
+    )
 
     internal fun occurrenceLoadMultiplier(routineExerciseId: String): Float {
         val document = activeRuntimeDocument ?: return 1f

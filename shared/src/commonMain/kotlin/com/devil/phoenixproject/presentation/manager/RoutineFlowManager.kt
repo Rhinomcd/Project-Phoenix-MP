@@ -341,9 +341,10 @@ class RoutineFlowManager(
         completed: Set<Pair<Int, Int>> = coordinator._completedRoutineSetKeys.value,
     ): Pair<Int, Int>? {
         val exercise = routine.exercises.getOrNull(currentExIndex) ?: return null
-        val extra = exercise.addedSet(currentSetIndex)
+        val source = exercise.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
+        val extra = exercise.addedSet(source)
         // Jumping straight to an extra set can put it ahead of an unfinished superset partner.
-        val start = if (extra != null && exercise.isInSuperset) exercise.addedSets.first().index - 1 else currentSetIndex
+        val start = if (extra != null && exercise.isInSuperset) exercise.addedSets.first().index - 1 else source
         var next = nextPlannedStep(routine, currentExIndex, start) ?: return null
         if (extra != null || routine.exercises[next.first].addedSet(next.second) != null) {
             while (next in completed || next == (currentExIndex to currentSetIndex)) {
@@ -354,6 +355,15 @@ class RoutineFlowManager(
     }
 
     private fun nextPlannedStep(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
+        val source = routine.exercises.getOrNull(currentExIndex)?.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
+        var next = nextStepIncludingRepeats(routine, currentExIndex, source) ?: return null
+        while (routine.exercises[next.first].repeatedSetIndex(next.second) != null) {
+            next = nextStepIncludingRepeats(routine, next.first, next.second) ?: return null
+        }
+        return next
+    }
+
+    private fun nextStepIncludingRepeats(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
         val currentExercise = routine.exercises.getOrNull(currentExIndex) ?: return null
         val skippedIndices = coordinator._skippedExercises.value
 
@@ -462,6 +472,7 @@ class RoutineFlowManager(
      */
     private fun getPreviousStep(routine: Routine, currentExIndex: Int, currentSetIndex: Int): Pair<Int, Int>? {
         val currentExercise = routine.exercises.getOrNull(currentExIndex) ?: return null
+        currentExercise.repeatedSetIndex(currentSetIndex)?.let { return currentExIndex to it }
         val skippedIndices = coordinator._skippedExercises.value
 
         // 1. Superset Logic - interleaved progression
@@ -1502,10 +1513,11 @@ class RoutineFlowManager(
         val routine = coordinator._loadedRoutine.value ?: return
         val exercise = routine.exercises.getOrNull(exerciseIndex) ?: return
         val isNewExercise = exerciseIndex != coordinator._currentExerciseIndex.value
-        val rackSelection = resolveDefaultRackSelection(
-            if (rackItemIds == null) exercise else exercise.copy(defaultRackItemIds = rackItemIds),
-            adjustedWeight,
-        )
+        val rackSelection = if (rackItemIds == null) {
+            resolveDefaultRackSelection(exercise)
+        } else {
+            resolveDefaultRackSelection(exercise.copy(defaultRackItemIds = rackItemIds), adjustedWeight)
+        }
         val preserveRestEditedProgression = shouldPreserveRestEditedProgression()
         val progressionKg = adjustedProgressionKg ?: if (preserveRestEditedProgression) {
             coordinator._workoutParameters.value.progressionRegressionKg

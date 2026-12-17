@@ -22,7 +22,10 @@ object RemainingSetTargets {
         } else {
             exercise.executionTimedDurationSeconds
         }
-        return (fromSetIndex.coerceAtLeast(0) until exercise.sets).map { setIndex ->
+        val first = exercise.repeatedSetIndex(fromSetIndex) ?: fromSetIndex
+        return (first.coerceAtLeast(0) until exercise.sets).mapNotNull { index ->
+            if (exercise.repeatedSetIndex(index) != null) return@mapNotNull null
+            val setIndex = if (index == first) fromSetIndex else index
             when {
                 timedSeconds != null -> SetTarget.Seconds(timedSeconds)
                 exercise.isAmrapSet(setIndex) -> SetTarget.Amrap

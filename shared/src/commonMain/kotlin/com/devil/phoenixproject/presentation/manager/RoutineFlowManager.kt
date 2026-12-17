@@ -1508,6 +1508,7 @@ class RoutineFlowManager(
         adjustedEccentricLoad: EccentricLoad? = null,
         adjustedProgressionKg: Float? = null,
         rackItemIds: List<String>? = null,
+        rackBehaviorOverrides: Map<String, RackItemBehavior> = emptyMap(),
     ) {
         supersedeConfigurationInputIntent()
         val routine = coordinator._loadedRoutine.value ?: return
@@ -1516,7 +1517,10 @@ class RoutineFlowManager(
         val rackSelection = if (rackItemIds == null) {
             resolveDefaultRackSelection(exercise)
         } else {
-            resolveDefaultRackSelection(exercise.copy(defaultRackItemIds = rackItemIds), adjustedWeight)
+            resolveDefaultRackSelection(
+                exercise.copy(defaultRackItemIds = rackItemIds, rackBehaviorOverrides = rackBehaviorOverrides),
+                adjustedWeight,
+            )
         }
         val preserveRestEditedProgression = shouldPreserveRestEditedProgression()
         val progressionKg = adjustedProgressionKg ?: if (preserveRestEditedProgression) {

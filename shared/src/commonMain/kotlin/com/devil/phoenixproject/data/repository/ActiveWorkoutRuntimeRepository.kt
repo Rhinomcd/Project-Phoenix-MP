@@ -7,12 +7,15 @@ import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
 import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PlannedSetAttemptState
 import com.devil.phoenixproject.domain.model.ProgramMode
+import com.devil.phoenixproject.domain.model.RackItemBehavior
 import com.devil.phoenixproject.domain.model.RepCountTiming
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
 import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.SetType
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -251,6 +254,9 @@ data class ActiveWorkoutRuntimeDocument(
     val addedSets: Map<String, List<AddedRoutineSet>> = emptyMap(),
     val completedSets: Map<String, List<Int>> = emptyMap(),
     val sourceSetDefaults: SourceSetDefaults? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val sourceRackBehaviorOverrides: Map<String, RackItemBehavior>? = null,
 ) {
     init {
         require(version == CURRENT_VERSION)

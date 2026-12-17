@@ -6,6 +6,8 @@ import com.devil.phoenixproject.domain.model.DropSetEligibilityResult
 import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PlannedSetAttemptState
 import com.devil.phoenixproject.domain.model.consumeRepeat
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -33,6 +35,8 @@ sealed interface RestTransitionPlan {
         val sourceCoordinates: Coordinates,
         val plannedSetId: String?,
         val restDurationSeconds: Int,
+        @OptIn(ExperimentalSerializationApi::class)
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
         val repeatLast: Boolean = false,
     ) : RestTransitionPlan {
         init {

@@ -508,17 +508,22 @@ class DefaultWorkoutSessionManager(
                 adjustedEchoLevel,
                 adjustedEccentricLoad,
             )
-            override fun enterRepeatedSetReady(exerciseIndex: Int, setIndex: Int, command: WorkoutParameters) =
-                routineFlowManager.enterSetReadyWithAdjustments(
-                    exerciseIndex = exerciseIndex,
-                    setIndex = setIndex,
-                    adjustedWeight = command.weightPerCableKg,
-                    adjustedReps = command.reps,
-                    adjustedEchoLevel = command.echoLevel,
-                    adjustedEccentricLoad = command.eccentricLoad,
-                    adjustedProgressionKg = command.progressionRegressionKg,
-                    rackItemIds = command.activeRackItemIds,
-                )
+            override fun enterRepeatedSetReady(
+                exerciseIndex: Int,
+                setIndex: Int,
+                command: WorkoutParameters,
+                rackBehaviorOverrides: Map<String, RackItemBehavior>,
+            ) = routineFlowManager.enterSetReadyWithAdjustments(
+                exerciseIndex = exerciseIndex,
+                setIndex = setIndex,
+                adjustedWeight = command.weightPerCableKg,
+                adjustedReps = command.reps,
+                adjustedEchoLevel = command.echoLevel,
+                adjustedEccentricLoad = command.eccentricLoad,
+                adjustedProgressionKg = command.progressionRegressionKg,
+                rackItemIds = command.activeRackItemIds,
+                rackBehaviorOverrides = rackBehaviorOverrides,
+            )
             override fun skipCurrentExerciseAndEnterNextStep(): Boolean = routineFlowManager.skipCurrentExerciseAndEnterNextStep()
             override fun showRoutineComplete() = routineFlowManager.showRoutineComplete()
             override fun getCurrentExercise(): RoutineExercise? = routineFlowManager.getCurrentExercise()
@@ -1082,7 +1087,11 @@ class DefaultWorkoutSessionManager(
     fun canSkipForward(): Boolean = routineFlowManager.canSkipForward()
     fun logRpeForCurrentSet(rpe: Int) = routineFlowManager.logRpeForCurrentSet(rpe)
     fun setReadyPrev() = routineFlowManager.setReadyPrev()
-    fun setReadySkip() = routineFlowManager.setReadySkip()
+    fun setReadySkip() {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return
+        routineFlowManager.setReadySkip()
+        if (coordinator._routineFlowState.value != ready) activeSessionEngine.onSetReadySkipped(ready)
+    }
 
     // ===== Step Navigation — delegated to RoutineFlowManager =====
 

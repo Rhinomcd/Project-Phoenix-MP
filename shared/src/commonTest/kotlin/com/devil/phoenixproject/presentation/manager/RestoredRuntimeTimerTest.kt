@@ -17,6 +17,7 @@ import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PlannedSetAttemptState
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RackItem
+import com.devil.phoenixproject.domain.model.RackItemBehavior
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
@@ -369,6 +370,107 @@ class RestoredRuntimeTimerTest {
             runCurrent()
             finishToRest(live, 10)
             assertTrue(0 in live.coordinator.completedExercises.value, "Skipping the repeat leaves no pending set")
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
+    fun `repeat retains a session-only counterweight through Set Ready and recovery`() = runTest {
+        val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 6)
+        val live = setReadyDWSM(routine)
+        val fresh = DWSMTestHarness(this)
+        val items = listOf(RackItem(id = "assist", name = "Band", weightKg = 10f))
+        val overrides = mapOf("assist" to RackItemBehavior.COUNTERWEIGHT)
+        try {
+            live.setActiveSummaryCountdownSeconds(10)
+            live.fakeEquipmentRackRepo.saveItems(items)
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.updateActiveRackSelection(listOf("assist"))
+            live.dwsm.updateActiveRackBehaviorOverrides(overrides)
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val saved = finishToRest(live, 6)
+            assertEquals(10f, saved.sourceAuthority.commandTemplate.counterweightKg)
+            val id = assertNotNull(saved.restTransitionPlan).actionIdentity()
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            val queued = assertNotNull(live.activeSessionEngine.activeRuntimeDocumentForTest())
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+
+            fun checkCounterweight(harness: DWSMTestHarness) {
+                assertIs<RoutineFlowState.SetReady>(harness.coordinator.routineFlowState.value)
+                assertEquals(listOf("assist"), harness.coordinator.activeRackItemIds.value)
+                assertEquals(overrides, harness.coordinator.activeRackBehaviorOverrides.value)
+                assertEquals(10f, harness.coordinator.workoutParameters.value.counterweightKg)
+                assertEquals(0f, harness.coordinator.workoutParameters.value.externalAddedLoadKg)
+                assertTrue(assertNotNull(harness.coordinator.loadedRoutine.value).exercises.first().defaultRackItemIds.isEmpty())
+            }
+            checkCounterweight(live)
+            fresh.fakeEquipmentRackRepo.saveItems(items)
+            resumeAfterRest(fresh, routine, queued, expectedSets = 1)
+            checkCounterweight(fresh)
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val completed = finishToRest(live, 6)
+            assertEquals(10f, completed.sourceAuthority.commandTemplate.counterweightKg)
+            val after = DWSMTestHarness(this)
+            try {
+                after.fakeEquipmentRackRepo.saveItems(items)
+                resumeAfterRest(after, routine, completed)
+                assertEquals(1, after.coordinator.currentExerciseIndex.value)
+                assertTrue(after.coordinator.activeRackBehaviorOverrides.value.isEmpty())
+            } finally {
+                after.cleanup()
+            }
+        } finally {
+            live.cleanup()
+            fresh.cleanup()
+        }
+    }
+
+    @Test
+    fun `repeat can be recovered at Set Ready after live and restored handoffs`() = runTest {
+        val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 2, setsPerExercise = 1, repsPerSet = 6)
+        val live = setReadyDWSM(routine)
+        try {
+            live.setActiveSummaryCountdownSeconds(10)
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val saved = finishToRest(live, 6)
+            val id = assertNotNull(saved.restTransitionPlan).actionIdentity()
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+            fun checkpoint(harness: DWSMTestHarness) = assertNotNull(
+                harness.fakeActiveWorkoutRuntimeRepository.committedDocument(saved.profileId, saved.routineSessionId),
+            )
+            var pending = checkpoint(live)
+            repeat(2) {
+                val fresh = DWSMTestHarness(this)
+                try {
+                    assertTrue(assertIs<RestTransitionPlan.NormalAdvance>(pending.restTransitionPlan).repeatLast)
+                    assertEquals(0, pending.pausedRestRemainingSeconds)
+                    resumeAfterRest(fresh, routine, pending, expectedSets = 1)
+                    val ready = assertIs<RoutineFlowState.SetReady>(fresh.coordinator.routineFlowState.value)
+                    assertEquals(0 to 1, ready.exerciseIndex to ready.setIndex)
+                    val loaded = assertNotNull(fresh.coordinator.loadedRoutine.value)
+                    assertEquals(2, loaded.exercises.first().sets)
+                    assertEquals(1 to 0, fresh.routineFlowManager.getNextStep(loaded, 0, 1))
+                    assertTrue(fresh.fakeBleRepo.commandsReceived.isEmpty())
+                    assertNull(fresh.restTransitionPlan.value)
+                    pending = checkpoint(fresh)
+                } finally {
+                    fresh.cleanup()
+                }
+            }
+            live.dwsm.setReadySkip()
+            runCurrent()
+            assertFalse(assertIs<RestTransitionPlan.NormalAdvance>(checkpoint(live).restTransitionPlan).repeatLast)
         } finally {
             live.cleanup()
         }

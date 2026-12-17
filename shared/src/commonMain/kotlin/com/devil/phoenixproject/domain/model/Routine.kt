@@ -1,6 +1,8 @@
 package com.devil.phoenixproject.domain.model
 
 import com.devil.phoenixproject.util.roundToHalfKg
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
@@ -81,6 +83,8 @@ data class AddedRoutineSet(
     val eccentricLoad: EccentricLoad,
     val progressionKg: Float,
     /** A repeat runs immediately, then navigation resumes after [copiedFrom]. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val isRepeat: Boolean = false,
 )
 

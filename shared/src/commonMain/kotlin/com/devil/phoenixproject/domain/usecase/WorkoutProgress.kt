@@ -49,25 +49,32 @@ object WorkoutProgressCalculator {
         /** -1 once warm-ups are done or when the exercise has none. */
         currentWarmupSetIndex: Int = -1,
     ): WorkoutProgress {
-        // Repeats run at the source's place in the workout. They never add work to later rounds.
-        val active = routine.exercises.getOrNull(currentExerciseIndex)
-        val source = active?.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
-        val round = source - (active?.addedSets?.count { it.isRepeat && it.index < source } ?: 0)
-        val exercises = routine.exercises.map { it.withoutRepeats() }
-        val supersetNames = routine.supersets.associate { it.id to it.name }
+        val exercises = routine.exercises
         val current = exercises.getOrNull(currentExerciseIndex)
+        // Navigation uses raw set indices. A repeat occupies its source's round for every member.
+        val round = current?.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
+        val supersetNames = routine.supersets.associate { it.id to it.name }
         val currentSupersetId = current?.supersetId
 
         val upcoming = exercises.mapIndexedNotNull { index, exercise ->
             val isCurrent = index == currentExerciseIndex
             if (!isCurrent && (index in skippedExercises || index in completedExercises)) return@mapIndexedNotNull null
-            val doneSets = doneSets(exercise, isCurrent, current, round)
-            val setsLeft = exercise.sets - doneSets
-            if (setsLeft <= 0 && !isCurrent) return@mapIndexedNotNull null
+            val first = firstRemainingIndex(exercise, isCurrent, current, round)
+            val remaining = exercise.remainingWork(
+                first = first,
+                activeIndex = currentSetIndex.takeIf { isCurrent },
+                keepWarmupsFrom = when {
+                    isCurrent -> if (currentWarmupSetIndex >= 0) currentWarmupSetIndex else Int.MAX_VALUE
+                    first > 0 -> Int.MAX_VALUE
+                    else -> 0
+                },
+            )
+            if (remaining.sets == 0 && !isCurrent) return@mapIndexedNotNull null
             UpcomingExercise(
                 routineIndex = index,
                 exercise = exercise,
-                setsLeft = setsLeft.coerceAtLeast(if (isCurrent) 1 else 0),
+                remaining = remaining,
+                setsLeft = remaining.sets.coerceAtLeast(1),
                 isCurrent = isCurrent,
                 supersetName = exercise.supersetId?.let { supersetNames[it] },
             )
@@ -76,20 +83,7 @@ object WorkoutProgressCalculator {
         val counted = exercises.indices.filter { it !in skippedExercises }
         val exerciseNumber = (counted.indexOf(currentExerciseIndex) + 1).takeIf { it > 0 } ?: 1
 
-        val remainingExercises = upcoming.sortedBy { it.routineIndex }.map { item ->
-            trimToRemaining(
-                item.exercise,
-                setsLeft = item.setsLeft,
-                keepWarmupsFrom = when {
-                    item.isCurrent -> if (currentWarmupSetIndex >= 0) currentWarmupSetIndex else Int.MAX_VALUE
-                    // A superset member that has started its sets has finished its warm-ups.
-                    item.exercise.supersetId != null && item.exercise.supersetId == currentSupersetId &&
-                        doneSets(item.exercise, false, current, round) > 0 -> Int.MAX_VALUE
-                    else -> 0
-                },
-            )
-        }
-        val remainingById = remainingExercises.associateBy { it.id }
+        val remainingExercises = upcoming.sortedBy { it.routineIndex }.map { it.remaining }
         val usedSupersets = remainingExercises.mapNotNull { it.supersetId }.toSet()
         val doneThisRound = if (current?.supersetId == null) {
             0
@@ -107,49 +101,43 @@ object WorkoutProgressCalculator {
             exerciseNumber = exerciseNumber,
             exerciseCount = counted.size.coerceAtLeast(1),
             setsLeft = upcoming.sumOf { it.setsLeft },
-            upcoming = upcoming.map { it.copy(remaining = remainingById[it.exercise.id] ?: it.exercise) },
+            upcoming = upcoming,
             remainingRoutine = remainingRoutine,
             estimateCorrectionSeconds = -doneThisRound * restBetween,
         )
     }
 
-    /**
-     * Sets already done. A superset runs in rounds (A1, B1, A2, B2, ...): in round r the members
-     * before the current one have done r + 1 sets, the current one and those after it r.
-     */
-    private fun doneSets(exercise: RoutineExercise, isCurrent: Boolean, current: RoutineExercise?, round: Int): Int {
-        val done = when {
+    private fun firstRemainingIndex(exercise: RoutineExercise, isCurrent: Boolean, current: RoutineExercise?, round: Int): Int {
+        val first = when {
             isCurrent -> round
             current?.supersetId == null || exercise.supersetId != current.supersetId -> 0
             exercise.orderInSuperset < current.orderInSuperset -> round + 1
             else -> round
         }
-        return done.coerceIn(0, exercise.sets)
+        return first.coerceIn(0, exercise.sets)
     }
 
-    private fun RoutineExercise.withoutRepeats(): RoutineExercise {
-        if (addedSets.none { it.isRepeat }) return this
-        fun <T> List<T>.planned() = filterIndexed { index, _ -> repeatedSetIndex(index) == null }
+    private fun RoutineExercise.remainingWork(first: Int, activeIndex: Int?, keepWarmupsFrom: Int): RoutineExercise {
+        val remainingIndices = (first until sets).mapNotNull { index ->
+            when {
+                repeatedSetIndex(index) != null -> null
+                index == first && activeIndex != null && activeIndex in setReps.indices -> activeIndex
+                else -> index
+            }
+        }
+        val next = remainingIndices.firstOrNull() ?: first
+        fun <T> List<T>.remaining() = remainingIndices.filter { it in indices }.map { this[it] }
         return copy(
-            setReps = setReps.planned(),
-            setWeightsPerCableKg = setWeightsPerCableKg.planned(),
-            setRestSeconds = setRestSeconds.planned(),
-            setEchoLevels = setEchoLevels.planned(),
-            setWeightsPercentOfPR = setWeightsPercentOfPR.planned(),
+            setReps = setReps.remaining(),
+            setWeightsPerCableKg = setWeightsPerCableKg.remaining(),
+            setRestSeconds = setRestSeconds.remaining(),
+            setEchoLevels = setEchoLevels.remaining(),
+            setWeightsPercentOfPR = setWeightsPercentOfPR.remaining(),
+            weightPerCableKg = setWeightsPerCableKg.getOrNull(next) ?: weightPerCableKg,
+            eccentricLoad = getEccentricLoadForSet(next),
+            progressionKg = getProgressionForSet(next),
+            warmupSets = warmupSets.drop(keepWarmupsFrom),
             addedSets = emptyList(),
-        )
-    }
-
-    /** Drops finished sets (and warm-ups) so the time estimator only counts what is left. */
-    private fun trimToRemaining(exercise: RoutineExercise, setsLeft: Int, keepWarmupsFrom: Int): RoutineExercise {
-        val done = (exercise.sets - setsLeft).coerceAtLeast(0)
-        return exercise.copy(
-            setReps = exercise.setReps.drop(done),
-            setWeightsPerCableKg = exercise.setWeightsPerCableKg.drop(done),
-            setRestSeconds = exercise.setRestSeconds.drop(done),
-            setEchoLevels = exercise.setEchoLevels.drop(done),
-            setWeightsPercentOfPR = exercise.setWeightsPercentOfPR.drop(done),
-            warmupSets = exercise.warmupSets.drop(keepWarmupsFrom.coerceAtMost(exercise.warmupSets.size)),
         )
     }
 }

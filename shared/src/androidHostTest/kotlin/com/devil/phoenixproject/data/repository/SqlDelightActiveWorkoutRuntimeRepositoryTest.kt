@@ -6,7 +6,9 @@ import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.devil.phoenixproject.database.PhoenixDatabase
+import com.devil.phoenixproject.domain.model.AddedRoutineSet
 import com.devil.phoenixproject.domain.model.DropPercentage
+import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.ExerciseLoadOverlay
 import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PlannedSetAttemptState
@@ -59,6 +61,52 @@ class SqlDelightActiveWorkoutRuntimeRepositoryTest {
 
         assertEquals(document, assertIs<ActiveWorkoutRuntimeLoadResult.Loaded>(repository.load("profile-a", "routine-session-a")).document)
         assertEquals("1700000000123", scalar("SELECT CAST(updated_at_epoch_ms AS TEXT) FROM ActiveWorkoutRuntime"))
+    }
+
+    @Test
+    fun ordinaryRestAndAddedSetsStayReadableByTheStrictVersionTwoReader() = runTest {
+        val document = normalRest()
+        repository.replace(document.profileId, document.routineSessionId, document)
+        val loaded = assertIs<ActiveWorkoutRuntimeLoadResult.Loaded>(repository.load(document.profileId, document.routineSessionId))
+        assertEquals(document, loaded.document)
+        assertEquals(2L, loaded.rowRevision.documentVersion)
+        val payload = loaded.rowRevision.encodedPayloadIdentity
+        assertFalse("repeatLast" in payload)
+        assertFalse("isRepeat" in payload)
+        assertFalse("sourceRackBehaviorOverrides" in payload)
+    }
+
+    @Test
+    fun repeatCheckpointsRoundTripWithoutExposingAnAttributableRowToOlderReaders() = runTest {
+        val normal = normalRest()
+        val plan = assertIs<RestTransitionPlan.NormalAdvance>(normal.restTransitionPlan)
+        for (document in listOf(
+            normal.copy(restTransitionPlan = plan.copy(repeatLast = true)),
+            normal.copy(addedSets = normal.addedSets.mapValues { (_, sets) -> sets.map { it.copy(isRepeat = true) } }),
+        )) {
+            repository.replace(document.profileId, document.routineSessionId, document)
+            val found = assertIs<ActiveWorkoutRuntimeDiscoveryResult.Found>(repository.discover(document.profileId, document.routineId))
+            val loaded = assertIs<ActiveWorkoutRuntimeLoadResult.Loaded>(found.loadResult)
+            assertEquals(document, loaded.document)
+            assertEquals(3L, loaded.rowRevision.documentVersion)
+            val payload = json.parseToJsonElement(loaded.rowRevision.encodedPayloadIdentity) as JsonObject
+            assertEquals(JsonPrimitive(3), payload["version"])
+            assertFalse("profileId" in payload)
+            assertFalse("routineId" in payload)
+            assertTrue(repository.deleteIfRevisionMatches(document.profileId, document.routineSessionId, loaded.rowRevision))
+        }
+    }
+
+    private fun normalRest(): ActiveWorkoutRuntimeDocument {
+        val base = runtime()
+        val added = AddedRoutineSet(2, 0, 6, 20f, 60, null, EccentricLoad.LOAD_100, 0f)
+        return base.copy(
+            restTransitionPlan = RestTransitionPlan.NormalAdvance(
+                "transition-a", base.sourceExecutionId, base.logicalSetKey,
+                RestTransitionPlan.Coordinates(3, 1), base.plannedSetId, 60,
+            ),
+            addedSets = mapOf(base.routineExerciseId to listOf(added)),
+        )
     }
 
     @Test

@@ -34,6 +34,7 @@ import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.domain.model.PersonalRecord
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutSession
+import com.devil.phoenixproject.domain.model.bodyweightEstimateKg
 import com.devil.phoenixproject.domain.model.effectiveHeaviestKgPerCable
 import com.devil.phoenixproject.domain.model.effectiveTotalVolumeKg
 import com.devil.phoenixproject.domain.usecase.EchoAchievedLoadResolver
@@ -465,6 +466,7 @@ internal fun volumeVsIntensityPoints(workoutSessions: List<WorkoutSession>, weig
         .filter { session ->
             !EchoAchievedLoadResolver.isEcho(session) || EchoAchievedLoadResolver.fromSession(session) != null
         }
+        .filter { it.bodyweightAtStart != true || it.bodyweightEstimateKg() != null }
         .map { session ->
             ComboChartPoint(
                 label = KmpUtils.formatTimestamp(session.timestamp, "MMM d"),

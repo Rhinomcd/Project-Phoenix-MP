@@ -703,17 +703,9 @@ fun WorkoutSession.bodyweightEstimateKg(): Float? = heaviestLiftKg?.takeIf { kg 
     kg.isFinite() && (kg > 0f || (kg == 0f && counterweightKg.isFinite() && counterweightKg > 0f))
 }
 
-/**
- * Resolves the safe per-cable load for history, progression, and 1RM display.
- *
- * A finite positive recorded summary value is authoritative. Zero, negative, and non-finite
- * summary values fall back to the finite positive configured value. A deliberate zero is
- * preserved only when the caller supplies the canonical bodyweight classification and the
- * persisted rack context contains a positive counterweight. Counterweight alone cannot
- * identify a bodyweight set. Sessions without a summary use their configured weight.
- */
-fun WorkoutSession.displayHeaviestKgPerCable(isBodyweight: Boolean = false): Float {
-    if (isBodyweight) bodyweightEstimateKg()?.let { return it }
+/** Only cable sessions may substitute a configured weight for a missing measurement. */
+fun WorkoutSession.displayHeaviestKgPerCable(isBodyweight: Boolean = false): Float? {
+    if (wasBodyweight(isBodyweight)) return bodyweightEstimateKg()
     heaviestLiftKg?.takeIf { it.isFinite() && it > 0f }?.let { return it }
     return weightPerCableKg.takeIf { it.isFinite() && it > 0f } ?: 0f
 }

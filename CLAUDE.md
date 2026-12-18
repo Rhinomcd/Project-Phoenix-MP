@@ -73,7 +73,7 @@ iOS uses `ROUTINE_FEED_REPO`, `ROUTINE_FEED_PATH`, and `ROUTINE_FEED_TOKEN` in t
 The feed is compiled into every build and stays inert unless all three values are non-blank. tvOS always disables it.
 The last processed SHA of each file path persists per profile; any change to a file, including a revert, re-imports it.
 `RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; retried when the file or installed exercise IDs or names change) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
-A retry of an unchanged rejected file adds missing routines only. Training-cycle templates do not reserve CSV routine names. An edit that conflicts at commit keeps that file rejected and lets later files import. A retry records its new IDs before the transaction so a restart can restore the date without overwriting a saved routine. Publish a changed CSV to replace a matching routine, or use the manual CSV import preview to review an overwrite.
+The feed downloads the Git blob named by the listing SHA. A retry of an unchanged rejected file adds missing routines only. It saves the processed SHA before clearing the rejection, including during recovery after an interrupted write. Training-cycle templates do not reserve CSV routine names. An edit that conflicts at commit keeps that file rejected and lets later files import. A retry records its new IDs before the transaction so a restart can restore the date without overwriting a saved routine. Publish a changed CSV to replace a matching routine, or use the manual CSV import preview to review an overwrite.
 
 ### Fitness hub push (personal builds)
 

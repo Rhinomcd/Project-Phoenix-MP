@@ -103,7 +103,7 @@ class RoutineFeedDatabaseTest {
                 )
             } else {
                 fetches++
-                val name = if (request.url.encodedPath.contains("full-body")) "Full Body (Dec 9)" else "Mine"
+                val name = if (request.url.encodedPath.endsWith("/git/blobs/a")) "Full Body (Dec 9)" else "Mine"
                 respond(
                     listOf(
                         RoutineCsvFormat.VERSION_LINE,

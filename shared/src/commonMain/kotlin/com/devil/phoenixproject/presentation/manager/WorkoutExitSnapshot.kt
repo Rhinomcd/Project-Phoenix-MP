@@ -55,6 +55,7 @@ internal data class SetExecutionCompletion(
     val executedEccentricLoad: EccentricLoad? = null,
     /** Mode of the start command the trainer accepted; null when no frame was sent. */
     val executedProgramMode: ProgramMode? = null,
+    val stoppedAtMs: Long? = null,
 ) {
     /** The mode this set ran in: the accepted start frame's, else the mode frozen at set start. */
     val recordedProgramMode: ProgramMode get() = executedProgramMode ?: programMode

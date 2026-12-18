@@ -9420,7 +9420,13 @@ class ActiveSessionEngine(
                     ),
                 )
             }
-        return facts.complete(lease, reason, actualReps)
+        val completion = facts.complete(lease, reason, actualReps)
+        // A manual stop ends the interval. Timer expiry can be a minimum the lifter holds past.
+        return if (facts.isBodyweight && facts.isTimed && reason == SetEndReason.USER_STOPPED) {
+            completion.copy(stoppedAtMs = wallClockMillisProvider())
+        } else {
+            completion
+        }
     }
 
     /**
@@ -9560,10 +9566,11 @@ class ActiveSessionEngine(
         }
         // A reset zeroes workoutStartTime; never let that reach the row as a 1970 start with an
         // epoch-sized duration. Fall back to the first collected sample, then to "now, 0 ms".
+        val completedAtMs = completion.stoppedAtMs ?: wallClockMillisProvider()
         val timing = SessionTiming.resolve(
             workoutStartMs = coordinator.workoutStartTime,
             warmupCompleteMs = coordinator.warmupCompleteTimeMs,
-            nowMs = wallClockMillisProvider(),
+            nowMs = completedAtMs,
             fallbackStartMs = metrics.firstOrNull()?.timestamp,
         )
         if (!timing.startKnown) {
@@ -9688,7 +9695,7 @@ class ActiveSessionEngine(
                 actualWeightKg = completedSetWeightKg,
                 loggedRpe = coordinator._currentSetRpe.value,
                 isPr = false,
-                completedAt = wallClockMillisProvider(),
+                completedAt = completedAtMs,
                 setEndReason = completion.reason,
                 routineExerciseId = context.completionFacts.routineIdentity?.routineExerciseId,
                 attemptNumber = context.completionFacts.attemptNumber,
@@ -9697,6 +9704,7 @@ class ActiveSessionEngine(
             null
         }
         val presentationSummary = summary.copy(
+            durationMs = if (completion.isBodyweight && completion.isTimed) timing.durationMs else summary.durationMs,
             qualitySummary = qualitySummary,
             biomechanicsSummary = biomechanicsSummary,
             sessionId = lease.sessionId,

@@ -59,6 +59,7 @@ class UxUnitsVolumeChartTest {
         val sessions = listOf(
             WorkoutSession(id = "b", timestamp = noonUtcNov3 + day, mode = "OldSchool", weightPerCableKg = 50f, totalReps = 10, totalVolumeKg = 1_000f, heaviestLiftKg = 50f),
             WorkoutSession(id = "a", timestamp = noonUtcNov3, mode = "OldSchool", weightPerCableKg = 40f, totalReps = 10, totalVolumeKg = 800f, heaviestLiftKg = 40f),
+            WorkoutSession(id = "missing-bodyweight", timestamp = noonUtcNov3 + 3 * day, bodyweightAtStart = true, weightPerCableKg = 50f),
             WorkoutSession(id = "echo-unmeasured", timestamp = noonUtcNov3 + 2 * day, mode = "Echo", weightPerCableKg = 5f, heaviestLiftKg = 0f),
         )
 

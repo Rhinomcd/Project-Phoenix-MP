@@ -93,6 +93,19 @@ class RoutineFeedSync(
             val rejectedByPath = recordedRejected[profileId].orEmpty()
                 .filter { (path, sha) -> listing.any { it.path == path && it.sha == sha } }
                 .toMutableMap()
+            fun checkpoint(path: String, sha: String, imported: Boolean) {
+                // Keep a rejected revision protected until its processed SHA is durable.
+                if (!imported) {
+                    rejectedByPath[path] = sha
+                    settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
+                }
+                shaByPath[path] = sha
+                settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
+                if (imported) {
+                    rejectedByPath.remove(path)
+                    settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
+                }
+            }
             // Builds before rejection tracking recorded SHAs without an outcome. Re-check those
             // files once, classify only, so an earlier rejection isn't reported as up to date.
             val classified = settings.getString(CLASSIFIED_KEY, "").split(',').filter { it.isNotEmpty() }.toSet()
@@ -123,8 +136,7 @@ class RoutineFeedSync(
                         settings.putString(DATES_KEY, Json.encodeToString(allDates + (profileId to dateByRoutineId.toMap())))
                     }
                     if (pending.completeFile && saved.containsAll(pending.routineIds)) {
-                        rejectedByPath.remove(pending.path)
-                        settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
+                        checkpoint(pending.path, pending.sha, imported = true)
                     }
                 }
                 settings.remove(retryKey)
@@ -216,12 +228,8 @@ class RoutineFeedSync(
                         }
                     }
                 }
-                if (imported) rejectedByPath.remove(entry.path) else rejectedByPath[entry.path] = entry.sha
-                shaByPath[entry.path] = entry.sha
-                // Outcome first: if the SHA write fails, the file is simply processed again next time.
                 settings.putString(DATES_KEY, Json.encodeToString(allDates + (profileId to dateByRoutineId.toMap())))
-                settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
-                settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
+                checkpoint(entry.path, entry.sha, imported)
                 settings.remove(retryKey)
             }
             // Only a complete pass marks the profile classified; an interrupted one runs again.

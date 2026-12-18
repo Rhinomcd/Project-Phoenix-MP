@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -43,6 +45,7 @@ import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+import com.devil.phoenixproject.domain.usecase.ResolveCurrentOneRepMaxUseCase
 import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
 import com.devil.phoenixproject.domain.voice.SafeWordDetectionManager
 import com.devil.phoenixproject.presentation.components.ExerciseQuickHistoryCard
@@ -50,7 +53,9 @@ import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
+import com.devil.phoenixproject.testutil.FakeAssessmentRepository
 import com.devil.phoenixproject.testutil.FakeExerciseRepository
+import com.devil.phoenixproject.testutil.FakeVelocityOneRepMaxRepository
 import com.devil.phoenixproject.ui.theme.PhoenixTheme
 import com.devil.phoenixproject.ui.theme.ThemeMode
 import java.io.File
@@ -155,6 +160,45 @@ class UxBodyweightOfflineWorkoutTabTest {
             val saved = fixture.fakeWorkoutRepository.allSessions().single()
             assertTrue(saved.workingReps == 1 && saved.bodyweightAtStart == true)
             println("EVIDENCE|early-hang-stop|restarted after Stop Set, then confirmed one hold")
+        } finally {
+            fixture.close()
+            stopKoin()
+        }
+    }
+
+    @Test
+    fun exerciseDetailsKeepAnUnweighedHoldOutOfLoadAndOneRepMax() {
+        val fixture = RoutineCompleteRuntimeFixture()
+        try {
+            startKoin {
+                modules(module {
+                    single {
+                        ResolveCurrentOneRepMaxUseCase(
+                            FakeVelocityOneRepMaxRepository(), FakeAssessmentRepository(), fixture.fakeWorkoutRepository,
+                        )
+                    }
+                })
+            }
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            fixture.fakeExerciseRepository.addExercise(hang)
+            fixture.fakeWorkoutRepository.addSession(
+                WorkoutSession(
+                    exerciseId = hang.id, workingReps = 1, totalReps = 1, duration = 5_000L,
+                    weightPerCableKg = 50f, bodyweightAtStart = true, heaviestLiftKg = null,
+                ),
+            )
+            rule.setContent {
+                PhoenixTheme(ThemeMode.LIGHT) {
+                    ExerciseDetailScreen("Dead_Hang", fixture.viewModel, "default") {}
+                }
+            }
+            rule.onNodeWithText("Bodyweight · 0:05").assertExists()
+            save("unweighed-hang")
+            rule.onNodeWithText("No data").assertExists()
+            rule.onNodeWithText("Table").performClick()
+            rule.onNodeWithText("SESSION DATA").assertExists()
+            rule.onAllNodesWithText("-").assertCountEquals(3)
+            save("unweighed-hang-table")
         } finally {
             fixture.close()
             stopKoin()

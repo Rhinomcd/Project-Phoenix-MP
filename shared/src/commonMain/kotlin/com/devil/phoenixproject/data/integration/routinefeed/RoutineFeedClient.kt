@@ -40,19 +40,19 @@ class RoutineFeedClient(httpClientEngine: HttpClientEngine? = null) {
     }
 
     suspend fun list(config: RoutineFeedConfig): List<RoutineFeedEntry> =
-        json.decodeFromString<List<RoutineFeedEntry>>(read(config, config.path, "application/vnd.github+json"))
+        json.decodeFromString<List<RoutineFeedEntry>>(read(config, listOf("contents") + config.path.trim('/').split('/'), "application/vnd.github+json"))
             .filter { it.type == "file" && it.name.endsWith(".csv", ignoreCase = true) }
 
     suspend fun fetch(config: RoutineFeedConfig, entry: RoutineFeedEntry): String =
-        read(config, entry.path, "application/vnd.github.raw")
+        read(config, listOf("git", "blobs", entry.sha), "application/vnd.github.raw+json")
 
-    private suspend fun read(config: RoutineFeedConfig, path: String, accept: String): String {
+    private suspend fun read(config: RoutineFeedConfig, path: List<String>, accept: String): String {
         try {
             return http.prepareGet {
                 url {
                     protocol = URLProtocol.HTTPS
                     host = "api.github.com"
-                    appendPathSegments(listOf("repos") + config.repo.split('/') + "contents" + path.trim('/').split('/'))
+                    appendPathSegments(listOf("repos") + config.repo.split('/') + path)
                 }
                 header("Authorization", "Bearer ${config.token}")
                 header("Accept", accept)

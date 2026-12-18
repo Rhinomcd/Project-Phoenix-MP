@@ -73,7 +73,7 @@ class RoutineFeedSyncTest {
         val fixture = Fixture()
         fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
         fixture.extraEntries = """,{"name":"2026-12-17-push.csv","path":"feed/2026-12-17-push.csv","sha":"later","type":"file"}"""
-        fixture.goodPath = "/repos/owner/routines/contents/feed/2026-12-17-push.csv"
+        fixture.goodPath = "/repos/owner/routines/git/blobs/later"
         fixture.sync().syncOnce()
         val id = fixture.workouts.getRoutineHeaders("default").single().id
         fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
@@ -138,7 +138,7 @@ class RoutineFeedSyncTest {
         fixture.sync().syncOnce()
         fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
         fixture.extraEntries = """,{"name":"Z.csv","path":"feed/Z.csv","sha":"later","type":"file"}"""
-        fixture.goodPath = "/repos/owner/routines/contents/feed/Z.csv"
+        fixture.goodPath = "/repos/owner/routines/git/blobs/later"
         val racing = object : WorkoutRepository by fixture.workouts {
             override suspend fun getRoutineHeaders(profileId: String): List<Routine> {
                 val before = fixture.workouts.getRoutineHeaders(profileId)
@@ -193,6 +193,39 @@ class RoutineFeedSyncTest {
         assertEquals(0, restarted.status.value.routinesUpdated)
         assertEquals(stored, fixture.workouts.getRoutineHeaders("default").single())
         fixture.client.close()
+    }
+
+    @Test
+    fun retryFinishesTheRevisionCheckpointBeforeReleasingEditProtection() = runTest {
+        for (interruptedKey in listOf(RoutineFeedSync.DATES_KEY, RoutineFeedSync.SETTINGS_KEY)) {
+            val fixture = Fixture(fileName = "2026-12-17-push.csv")
+            fun failOn(writeKey: String) = object : Settings by fixture.settings {
+                override fun putString(key: String, value: String) {
+                    if (key == writeKey) error("interrupted checkpoint")
+                    fixture.settings.putString(key, value)
+                }
+            }
+            fixture.sync().syncOnce()
+            fixture.sha = "sha-two"
+            fixture.content = csv().replace("Push", "Hold").replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+            fixture.sync(settings = failOn(RoutineFeedSync.SETTINGS_KEY)).syncOnce()
+            fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+            fixture.sync(settings = failOn(interruptedKey)).syncOnce()
+            val hold = fixture.workouts.getRoutineHeaders("default").single { it.name == "Hold" }
+            val saved = requireNotNull(fixture.workouts.getRoutineById(hold.id))
+            fixture.workouts.updateRoutine(saved.copy(description = "Keep this edit"))
+
+            val restarted = fixture.sync()
+            restarted.syncOnce()
+            assertEquals("Keep this edit", fixture.workouts.getRoutineById(hold.id)?.description, interruptedKey)
+            assertEquals("2026-12-17", restarted.scheduledDates.value["default"]?.get(hold.id).toString())
+            assertEquals(0, restarted.status.value.rejectedFiles)
+            assertEquals(0, restarted.status.value.routinesUpdated)
+            fixture.requests.clear()
+            fixture.sync().syncOnce()
+            assertEquals(1, fixture.requests.size)
+            fixture.client.close()
+        }
     }
 
     @Test
@@ -278,7 +311,7 @@ class RoutineFeedSyncTest {
     fun failureFetchingLaterFileRecordsNoEarlierSha() = runTest {
         val fixture = Fixture()
         fixture.extraEntries = """,{"name":"Z.csv","path":"feed/Z.csv","sha":"later","type":"file"}"""
-        fixture.failPath = "/repos/owner/routines/contents/feed/Z.csv"
+        fixture.failPath = "/repos/owner/routines/git/blobs/later"
 
         fixture.sync().syncOnce()
 
@@ -362,8 +395,8 @@ class RoutineFeedSyncTest {
         assertEquals("Bearer test-token", listing.headers[HttpHeaders.Authorization])
         assertEquals("application/vnd.github+json", listing.headers[HttpHeaders.Accept])
         assertEquals("2022-11-28", listing.headers["X-GitHub-Api-Version"])
-        assertEquals("application/vnd.github.raw", download.headers[HttpHeaders.Accept])
-        assertEquals("/repos/owner/routines/contents/feed/Push.CSV", download.url.encodedPath)
+        assertEquals("application/vnd.github.raw+json", download.headers[HttpHeaders.Accept])
+        assertEquals("/repos/owner/routines/git/blobs/sha-one", download.url.encodedPath)
         fixture.client.close()
     }
 
@@ -430,7 +463,7 @@ class RoutineFeedSyncTest {
     fun rejectedFileRemovedFromFeedIsNoLongerReported() = runTest {
         val fixture = Fixture()
         fixture.extraEntries = """,{"name":"Z.csv","path":"feed/Z.csv","sha":"bad","type":"file"}"""
-        fixture.badPath = "/repos/owner/routines/contents/feed/Z.csv"
+        fixture.badPath = "/repos/owner/routines/git/blobs/bad"
         val sync = fixture.sync()
         sync.syncOnce()
         assertEquals(1, sync.status.value.rejectedFiles)
@@ -470,7 +503,7 @@ class RoutineFeedSyncTest {
             RoutineFeedSync.SETTINGS_KEY,
             """{"default":{"feed/Push.CSV":"sha-one","feed/Good.csv":"good"}}""",
         )
-        fixture.goodPath = "/repos/owner/routines/contents/feed/Good.csv"
+        fixture.goodPath = "/repos/owner/routines/git/blobs/good"
         val sync = fixture.sync()
         sync.syncOnce()
 
@@ -491,7 +524,7 @@ class RoutineFeedSyncTest {
         fixture.content = "not Phoenix CSV"
         // A.csv (valid) sorts before Push.CSV (invalid).
         fixture.extraEntries = """,{"name":"A.csv","path":"feed/A.csv","sha":"a","type":"file"}"""
-        fixture.goodPath = "/repos/owner/routines/contents/feed/A.csv"
+        fixture.goodPath = "/repos/owner/routines/git/blobs/a"
         fixture.settings.putString(
             RoutineFeedSync.SETTINGS_KEY,
             """{"default":{"feed/Push.CSV":"sha-one","feed/A.csv":"a"}}""",

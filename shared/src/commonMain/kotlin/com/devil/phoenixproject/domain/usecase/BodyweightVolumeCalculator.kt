@@ -34,6 +34,9 @@ object BodyweightVolumeCalculator {
         // Generic push-up (must be AFTER specific variations)
         listOf("push up", "pushup", "push-up") to 0.64f,
 
+        // Both hands together support the full body during an unassisted dead hang.
+        listOf("dead hang") to 1.00f,
+
         // Pull-ups and variations
         listOf("wide grip pull", "wide-grip pull") to 0.90f,
         listOf("pull up", "pullup", "pull-up") to 0.95f,

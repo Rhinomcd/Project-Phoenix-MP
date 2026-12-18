@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
@@ -18,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.domain.model.HapticEvent
 import com.devil.phoenixproject.domain.model.VulgarTier
-import com.devil.phoenixproject.presentation.manager.ExerciseCountdownCuePolicy
 import com.devil.phoenixproject.shared.R
 import com.devil.phoenixproject.util.DeviceInfo
 import kotlinx.coroutines.flow.SharedFlow
@@ -79,15 +77,14 @@ actual fun HapticFeedbackEffect(hapticEvents: SharedFlow<HapticEvent>) {
         AndroidCueResources.repCountCues.mapNotNull { loadSound(context, soundPool, it) }
     }
 
-    // Load countdown tick sound (reuses beep for short tick)
-    val countdownTickSoundId = remember(soundPool) {
-        loadSound(context, soundPool, AndroidCueResources.countdownTickCue)
+    val countdownSoundIds = remember(soundPool) {
+        AndroidCueResources.countdownCues.mapValues { (_, cue) -> loadSound(context, soundPool, cue) }
     }
 
     LaunchedEffect(hapticEvents) {
         hapticEvents.collect { event ->
             playHapticFeedback(vibrator, event)
-            playSound(event, soundPool, soundIds, badgeSoundIds, prSoundIds, repCountSoundIds, countdownTickSoundId, context)
+            playSound(event, soundPool, soundIds, badgeSoundIds, prSoundIds, repCountSoundIds, countdownSoundIds, context)
         }
     }
 
@@ -117,7 +114,7 @@ private fun playSound(
     badgeSoundIds: List<Int>,
     prSoundIds: List<Int>,
     repCountSoundIds: List<Int>,
-    countdownTickSoundId: Int?,
+    countdownSoundIds: Map<Int, Int?>,
     context: Context,
 ) {
     // ERROR event has no sound
@@ -155,7 +152,7 @@ private fun playSound(
             }
         }
 
-        is HapticEvent.COUNTDOWN_TICK -> countdownTickSoundId
+        is HapticEvent.COUNTDOWN_TICK -> countdownSoundIds[event.secondsRemaining] ?: countdownSoundIds[0]
 
         else -> soundIds[event]
     }
@@ -167,18 +164,13 @@ private fun playSound(
     }
 
     try {
-        val playbackRate = if (event is HapticEvent.COUNTDOWN_TICK) {
-            ExerciseCountdownCuePolicy.playbackRate(event.secondsRemaining)
-        } else {
-            1.0f
-        }
         val streamId = soundPool.play(
             soundId,
             1.0f, // Left volume (full)
             1.0f, // Right volume (full)
             1, // Priority
             0, // Loop (0 = no loop)
-            playbackRate,
+            1.0f,
         )
         // If SoundPool fails, try MediaPlayer fallback
         if (streamId == 0) {
@@ -202,13 +194,6 @@ private fun playWithMediaPlayer(event: HapticEvent, context: Context) {
         mediaPlayer = MediaPlayer.create(context, cue.rawResId, buildCueAudioAttributes(), 0) ?: return
 
         mediaPlayer.setVolume(1.0f, 1.0f)
-        if (event is HapticEvent.COUNTDOWN_TICK) {
-            runCatching {
-                mediaPlayer.setPlaybackParams(
-                    PlaybackParams().setSpeed(ExerciseCountdownCuePolicy.playbackRate(event.secondsRemaining)),
-                )
-            }
-        }
         mediaPlayer.setOnCompletionListener { it.release() }
         mediaPlayer.setOnErrorListener { player, _, _ ->
             player.release()
@@ -393,13 +378,20 @@ private object AndroidCueResources {
         AndroidCueResource("dominatrix_12", R.raw.dominatrix_12),
     )
 
-    val countdownTickCue: AndroidCueResource = beep
+    val countdownCues = mapOf(
+        0 to beep,
+        1 to AndroidCueResource("countdown_1", R.raw.countdown_1),
+        2 to AndroidCueResource("countdown_2", R.raw.countdown_2),
+        3 to AndroidCueResource("countdown_3", R.raw.countdown_3),
+        4 to AndroidCueResource("countdown_4", R.raw.countdown_4),
+        5 to AndroidCueResource("countdown_5", R.raw.countdown_5),
+    )
 
     fun cueForEvent(event: HapticEvent): AndroidCueResource? = when (event) {
         is HapticEvent.BADGE_EARNED -> badgeCues[Random.nextInt(badgeCues.size)]
         is HapticEvent.PERSONAL_RECORD -> prCues[Random.nextInt(prCues.size)]
         is HapticEvent.REP_COUNT_ANNOUNCED -> repCountCues.getOrNull(event.repNumber - 1)
-        is HapticEvent.COUNTDOWN_TICK -> countdownTickCue
+        is HapticEvent.COUNTDOWN_TICK -> countdownCues[event.secondsRemaining] ?: beep
         is HapticEvent.ERROR -> null
         // Issue #611: Verbal encouragement pool routing.
         // Dominatrix always overrides the tier; tier routes to mild/strong/MIX;

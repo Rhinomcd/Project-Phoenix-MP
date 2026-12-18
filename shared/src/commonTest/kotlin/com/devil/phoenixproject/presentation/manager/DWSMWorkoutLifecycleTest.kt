@@ -4643,7 +4643,7 @@ class DWSMWorkoutLifecycleTest {
     }
 
     @Test
-    fun `rest timer emits countdown ticks through five seconds then rest ending at four seconds`() = runTest {
+    fun `rest counts through one without an overlapping rest warning`() = runTest {
         val harness = DWSMTestHarness(this)
         val routine = createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
         routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
@@ -4664,10 +4664,10 @@ class DWSMWorkoutLifecycleTest {
             runCurrent()
 
             assertEquals(
-                (10 downTo 5).toList(),
+                (10 downTo 4).toList(),
                 events.filterIsInstance<HapticEvent.COUNTDOWN_TICK>().map { it.secondsRemaining },
             )
-            assertEquals(1, events.filterIsInstance<HapticEvent.REST_ENDING>().size)
+            assertEquals(0, events.filterIsInstance<HapticEvent.REST_ENDING>().size)
             val state = assertIs<WorkoutState.Resting>(harness.dwsm.coordinator.workoutState.value)
             assertEquals(4, state.restSecondsRemaining)
 
@@ -4675,10 +4675,10 @@ class DWSMWorkoutLifecycleTest {
             runCurrent()
 
             assertEquals(
-                (10 downTo 5).toList(),
+                (10 downTo 1).toList(),
                 events.filterIsInstance<HapticEvent.COUNTDOWN_TICK>().map { it.secondsRemaining },
             )
-            assertEquals(1, events.filterIsInstance<HapticEvent.REST_ENDING>().size)
+            assertEquals(0, events.filterIsInstance<HapticEvent.REST_ENDING>().size)
         } finally {
             hapticJob.cancel()
             harness.cleanup()

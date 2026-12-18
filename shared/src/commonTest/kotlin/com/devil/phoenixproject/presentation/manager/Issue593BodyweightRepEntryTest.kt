@@ -3,6 +3,7 @@ package com.devil.phoenixproject.presentation.manager
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
+import com.devil.phoenixproject.domain.model.HapticEvent
 import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
@@ -14,6 +15,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -95,6 +98,56 @@ class Issue593BodyweightRepEntryTest {
             ),
         ),
     )
+
+    @Test
+    fun restartAfterExpiryRunsTheSameIntervalAndSavesOnlyOnce() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            harness.fakeExerciseRepo.addExercise(kbSwings)
+            harness.dwsm.loadRoutine(kbSwingsRoutine(duration = 15, setsPerExercise = 4))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertTrue(harness.coordinator.workoutState.value is WorkoutState.BodyweightRepEntry)
+            val ticks = mutableListOf<Pair<Int, Long>>()
+            val start = testScheduler.currentTime
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                harness.coordinator.hapticEvents.collect { event ->
+                    if (event is HapticEvent.COUNTDOWN_TICK && event.secondsRemaining <= 5) {
+                        ticks.add(event.secondsRemaining to testScheduler.currentTime - start)
+                    }
+                }
+            }
+            harness.dwsm.resetExerciseTimer()
+            runCurrent()
+            assertEquals(WorkoutState.Countdown(5), harness.coordinator.workoutState.value)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(WorkoutState.Active, harness.coordinator.workoutState.value)
+            assertEquals(15, harness.coordinator._timedExerciseRemainingSeconds.value)
+            advanceTimeBy(14_500)
+            runCurrent()
+            assertEquals(1, harness.coordinator._timedExerciseRemainingSeconds.value)
+            advanceTimeBy(500)
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            val spoken = (5 downTo 1).map { it to (5 - it) * 1_000L }
+            assertEquals(spoken + spoken.map { (number, ms) -> number to ms + 15_000L }, ticks)
+            assertTrue(entry.canRestartTimer)
+            assertEquals(1, entry.currentSet)
+            assertEquals(4, entry.totalSets)
+            assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
+            harness.dwsm.confirmBodyweightSetResult(7, entry.selectedVariant)
+            advanceUntilIdle()
+            assertEquals(7, harness.fakeWorkoutRepo.allSessions().single().workingReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
 
     /**
      * Regression: pre-fix the first completion of a routine-bodyweight

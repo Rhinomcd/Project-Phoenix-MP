@@ -123,6 +123,7 @@ sealed class WorkoutState {
         val taggedExerciseId: String? = null,
         val taggedExerciseName: String? = null,
         val isAmrap: Boolean = false,
+        val isBodyweight: Boolean = false,
     ) : WorkoutState()
     data class BodyweightRepEntry(
         val exerciseKey: String,
@@ -133,6 +134,7 @@ sealed class WorkoutState {
         val bodyWeightKg: Float,
         val variants: List<BodyweightVariantOption>,
         val selectedVariant: BodyweightVariantOption,
+        val canRestartTimer: Boolean = false,
     ) : WorkoutState()
     object Paused : WorkoutState()
     object Completed : WorkoutState()
@@ -734,7 +736,7 @@ fun WorkoutSession.effectiveTotalVolumeKg(): Float = totalVolumeKg ?: (weightPer
  * Convert WorkoutSession to SetSummary for display in history.
  * Returns null if session doesn't have summary metrics (pre-v0.2.1).
  */
-fun WorkoutSession.toSetSummary(): WorkoutState.SetSummary? {
+fun WorkoutSession.toSetSummary(isBodyweight: Boolean = false): WorkoutState.SetSummary? {
     if (!hasSummaryMetrics) return null
 
     return WorkoutState.SetSummary(
@@ -742,6 +744,7 @@ fun WorkoutSession.toSetSummary(): WorkoutState.SetSummary? {
         peakLoadKgPerCable = 0f,
         avgLoadKgPerCable = 0f,
         repCount = totalReps,
+        isBodyweight = isBodyweight,
         durationMs = duration,
         totalVolumeKg = effectiveTotalVolumeKg(),
         cableCount = cableCount ?: 1,

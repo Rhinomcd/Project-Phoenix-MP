@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -141,6 +142,7 @@ fun HistoryTab(
     // Calling koinInject inside lazy item lambdas can cause stale scope issues during recomposition.
     val repMetricRepository: RepMetricRepository = koinInject()
 
+    val bodyweightIds = rememberBodyweightIds(exerciseRepository)
     var selectedPeriod by remember { mutableStateOf(HistoryTimePeriod.ALL) }
 
     // Filter history items by selected time period
@@ -221,6 +223,7 @@ fun HistoryTab(
                     when (val item = filteredHistory[index]) {
                         is com.devil.phoenixproject.presentation.manager.SingleSessionHistoryItem -> {
                             WorkoutHistoryCard(
+                                isBodyweight = item.session.isBodyweightIn(bodyweightIds),
                                 session = item.session,
                                 weightUnit = weightUnit,
                                 formatWeight = formatWeight,
@@ -239,6 +242,7 @@ fun HistoryTab(
 
                         is com.devil.phoenixproject.presentation.manager.GroupedRoutineHistoryItem -> {
                             GroupedRoutineCard(
+                                bodyweightIds = bodyweightIds,
                                 groupedItem = item,
                                 weightUnit = weightUnit,
                                 formatWeight = formatWeight,
@@ -270,6 +274,7 @@ fun HistoryTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkoutHistoryCard(
+    isBodyweight: Boolean,
     session: WorkoutSession,
     weightUnit: WeightUnit,
     formatWeight: (Float, WeightUnit) -> String,
@@ -436,12 +441,16 @@ private fun WorkoutHistoryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    "Measured Peak",
+                    if (isBodyweight) "Estimated load" else "Measured Peak",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    AchievedLoadPresentation.historyMeasuredPeakText(listOf(session), weightUnit),
+                    if (isBodyweight) {
+                        AchievedLoadPresentation.estimatedLoadText(listOf(session), weightUnit)
+                    } else {
+                        AchievedLoadPresentation.historyMeasuredPeakText(listOf(session), weightUnit)
+                    },
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -486,7 +495,7 @@ private fun WorkoutHistoryCard(
                     )
                     Spacer(modifier = Modifier.height(Spacing.medium))
 
-                    val summary = session.toSetSummary()
+                    val summary = session.toSetSummary(isBodyweight)
                     if (summary != null) {
                         SetSummaryCard(
                             summary = summary,
@@ -550,6 +559,7 @@ private fun WorkoutHistoryCard(
 
                     // CompletedSet breakdown (set-level tracking)
                     CompletedSetsSection(
+                        isBodyweight = isBodyweight,
                         session = session,
                         weightUnit = weightUnit,
                     )
@@ -673,6 +683,7 @@ private fun WorkoutHistoryCard(
  */
 @Composable
 private fun CompletedSetsSection(
+    isBodyweight: Boolean,
     session: WorkoutSession,
     weightUnit: WeightUnit,
 ) {
@@ -741,7 +752,7 @@ private fun CompletedSetsSection(
                     // cable) resolved via the associated session, never the configured
                     // placeholder. A set with no measurement shows "Load unavailable".
                     // The exact rendered row lives in AchievedLoadPresentation.
-                    val setRowText = AchievedLoadPresentation.historySetText(set, session, weightUnit)
+                    val setRowText = AchievedLoadPresentation.historySetText(set, session, weightUnit, isBodyweight)
                     Text(
                         setRowText,
                         style = MaterialTheme.typography.bodyMedium,
@@ -827,6 +838,7 @@ private data class ExerciseGroup(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GroupedRoutineCard(
+    bodyweightIds: Set<String>,
     groupedItem: com.devil.phoenixproject.presentation.manager.GroupedRoutineHistoryItem,
     weightUnit: WeightUnit,
     formatWeight: (Float, WeightUnit) -> String,
@@ -953,6 +965,7 @@ private fun GroupedRoutineCard(
 
             // Display each exercise group
             exercisesWithNames.forEachIndexed { index, exerciseGroup ->
+                val isBodyweight = exerciseGroup.sessions.all { it.isBodyweightIn(bodyweightIds) }
                 // Exercise Name
                 Text(
                     exerciseGroup.exerciseName,
@@ -1006,12 +1019,16 @@ private fun GroupedRoutineCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        "Measured Peak",
+                        if (isBodyweight) "Estimated load" else "Measured Peak",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        AchievedLoadPresentation.historyMeasuredPeakText(exerciseGroup.sessions, weightUnit),
+                        if (isBodyweight) {
+                            AchievedLoadPresentation.estimatedLoadText(exerciseGroup.sessions, weightUnit)
+                        } else {
+                            AchievedLoadPresentation.historyMeasuredPeakText(exerciseGroup.sessions, weightUnit)
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1065,7 +1082,8 @@ private fun GroupedRoutineCard(
                     Spacer(modifier = Modifier.height(Spacing.small))
 
                     groupedItem.sessions.forEachIndexed { index, session ->
-                        val summary = session.toSetSummary()
+                        val isBodyweight = session.isBodyweightIn(bodyweightIds)
+                        val summary = session.toSetSummary(isBodyweight)
 
                         // #972: the per-session title row carries the label controls
                         // (the routine header stays free of Change/Clear). Routine-driven
@@ -1164,6 +1182,7 @@ private fun GroupedRoutineCard(
 
                         // CompletedSet breakdown per session
                         CompletedSetsSection(
+                            isBodyweight = isBodyweight,
                             session = session,
                             weightUnit = weightUnit,
                         )
@@ -1506,3 +1525,13 @@ private fun formatTimestamp(timestamp: Long): String {
     val time = KmpUtils.formatTimestamp(timestamp, "HH:mm")
     return "$date at $time"
 }
+
+// A session has no bodyweight flag. A zero cable setting also occurs on trainer sets.
+@Composable
+internal fun rememberBodyweightIds(repository: ExerciseRepository): Set<String> {
+    val exercises by remember(repository) { repository.getAllExercises() }.collectAsState(emptyList())
+    return remember(exercises) { exercises.filter { it.isBodyweight }.mapNotNullTo(mutableSetOf()) { it.id } }
+}
+
+internal fun WorkoutSession.isBodyweightIn(ids: Set<String>): Boolean =
+    !isJustLift && !mode.contains("Echo", ignoreCase = true) && exerciseId in ids

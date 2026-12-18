@@ -26,7 +26,7 @@ object SupplementalCatalogSeed {
     const val SUMO_BELT_SQUAT_ID = "Sumo_Belt_Squat"
     const val BELT_SQUAT_PULSES_ID = "Belt_Squat_Pulses"
 
-    val rows: List<FreeExerciseJson> = listOf(
+    val beltSquats: List<FreeExerciseJson> = listOf(
         FreeExerciseJson(
             id = BELT_SQUAT_ID,
             name = "Belt Squat",
@@ -69,5 +69,19 @@ object SupplementalCatalogSeed {
             category = "strength",
             images = emptyList(),
         ),
+    )
+
+    val rows = beltSquats + FreeExerciseJson(
+        id = "Dead_Hang",
+        name = "Dead Hang",
+        equipment = "body only",
+        primaryMuscles = listOf("forearms"),
+        secondaryMuscles = listOf("lats"),
+        instructions = listOf(
+            "Grip a pull-up bar with both hands about shoulder width apart.",
+            "Lift your feet clear and hang with straight arms. Keep still.",
+            "Step down under control before your grip slips.",
+        ),
+        category = "strength",
     )
 }

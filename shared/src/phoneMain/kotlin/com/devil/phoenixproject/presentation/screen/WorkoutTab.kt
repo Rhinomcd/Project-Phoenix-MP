@@ -114,6 +114,9 @@ import projectphoenix.shared.generated.resources.action_tag
 import projectphoenix.shared.generated.resources.add_exercise
 import projectphoenix.shared.generated.resources.add_to_workout
 import projectphoenix.shared.generated.resources.bodyweight_effective_load
+import projectphoenix.shared.generated.resources.bodyweight_basis
+import projectphoenix.shared.generated.resources.restart_timer
+import projectphoenix.shared.generated.resources.hang_minimum_reached
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_includes
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_more
 import projectphoenix.shared.generated.resources.bodyweight_no_weight_volume
@@ -398,14 +401,14 @@ fun WorkoutTab(
                 is WorkoutState.Countdown -> {
                     if (!workoutParameters.isJustLift) {
                         val currentExercise = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)
-                        val nextWeightPerCable = workoutParameters.weightPerCableKg
+                        val nextWeightPerCable = workoutParameters.weightPerCableKg.takeUnless { isCurrentExerciseBodyweight }
                         CountdownCard(
                             countdownSecondsRemaining = workoutState.secondsRemaining,
                             nextExerciseName = currentExercise?.exercise?.name ?: "Exercise",
                             nextExerciseWeight = nextWeightPerCable,
                             nextExerciseReps = workoutParameters.reps,
                             isNextSetAmrap = workoutParameters.isAMRAP,
-                            nextExerciseMode = workoutParameters.programMode.displayName,
+                            nextExerciseMode = if (isCurrentExerciseBodyweight) "Bodyweight" else workoutParameters.programMode.displayName,
                             currentExerciseIndex = if (loadedRoutine != null) currentExerciseIndex else null,
                             totalExercises = loadedRoutine?.exercises?.size,
                             formatWeight = { weight -> formatWeight(weight, weightUnit) },
@@ -428,6 +431,7 @@ fun WorkoutTab(
                         formatWeight = formatWeight,
                         rackLoadAdjustment = rackLoadAdjustment,
                         onConfirm = onConfirmBodyweightSetResult,
+                        onRestart = onResetExerciseTimer,
                     )
                 }
 
@@ -1220,6 +1224,7 @@ private fun BodyweightRepEntryDialog(
     formatWeight: (Float, WeightUnit) -> String,
     rackLoadAdjustment: RackLoadAdjustment = RackLoadAdjustment(),
     onConfirm: (Int, BodyweightVariantOption) -> Unit,
+    onRestart: () -> Unit,
 ) {
     var repsText by remember(entry.exerciseKey, entry.currentSet) {
         mutableStateOf(entry.plannedReps.takeIf { it > 0 }?.toString() ?: "")
@@ -1246,9 +1251,19 @@ private fun BodyweightRepEntryDialog(
 
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(stringResource(Res.string.bodyweight_reps_title)) },
+        title = {
+            val title = if (entry.canRestartTimer && entry.exerciseKey == "Dead_Hang") {
+                Res.string.hang_minimum_reached
+            } else {
+                Res.string.bodyweight_reps_title
+            }
+            Text(stringResource(title))
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+            ) {
                 Text(
                     stringResource(
                         Res.string.bodyweight_set_progress,
@@ -1271,46 +1286,57 @@ private fun BodyweightRepEntryDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = it },
-                ) {
-                    OutlinedTextField(
-                        value = selectedVariant.label,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(stringResource(Res.string.bodyweight_variant)) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    ExposedDropdownMenu(
+                if (entry.variants.size > 1) {
+                    ExposedDropdownMenuBox(
                         expanded = expanded,
-                        onDismissRequest = { expanded = false },
+                        onExpandedChange = { expanded = it },
                     ) {
-                        entry.variants.forEach { variant ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            Res.string.bodyweight_variant_percent,
-                                            variant.label,
-                                            (variant.percentage * 100).toInt(),
-                                        ),
-                                    )
-                                },
-                                onClick = {
-                                    selectedVariant = variant
-                                    expanded = false
-                                },
-                            )
+                        OutlinedTextField(
+                            value = selectedVariant.label,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(stringResource(Res.string.bodyweight_variant)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false },
+                        ) {
+                            entry.variants.forEach { variant ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                Res.string.bodyweight_variant_percent,
+                                                variant.label,
+                                                (variant.percentage * 100).toInt(),
+                                            ),
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedVariant = variant
+                                        expanded = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
 
                 if (entry.bodyWeightKg > 0f) {
+                    Text(
+                        stringResource(
+                            Res.string.bodyweight_basis,
+                            (selectedVariant.percentage * 100).toInt(),
+                            formatWeight(entry.bodyWeightKg, weightUnit),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(
                         stringResource(
                             Res.string.bodyweight_effective_load,
@@ -1344,6 +1370,11 @@ private fun BodyweightRepEntryDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+        },
+        dismissButton = {
+            if (entry.canRestartTimer) {
+                TextButton(onClick = onRestart) { Text(stringResource(Res.string.restart_timer)) }
             }
         },
         confirmButton = {

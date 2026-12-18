@@ -91,7 +91,7 @@ class EquipmentChipContractTest {
 
     @Test
     fun beltChipKeepsSupplementalSeedRowsAndDropsBarbellOtherAndMachine() {
-        val beltRows = SupplementalCatalogSeed.rows.map(::asExercise)
+        val beltRows = SupplementalCatalogSeed.beltSquats.map(::asExercise)
         val decoys = listOf(
             Exercise(id = "Barbell_Squat", name = "Barbell Squat", muscleGroup = "Legs", muscleGroups = "Legs", equipment = "barbell"),
             Exercise(id = "Weighted_Squat", name = "Weighted Squat", muscleGroup = "Legs", muscleGroups = "Legs", equipment = "other"),
@@ -103,7 +103,7 @@ class EquipmentChipContractTest {
             filters = ExercisePickerFilterState(selectedEquipment = setOf("Belt")),
         )
 
-        assertEquals(SupplementalCatalogSeed.rows.map { it.id }.toSet(), result.map { it.id }.toSet())
+        assertEquals(SupplementalCatalogSeed.beltSquats.map { it.id }.toSet(), result.map { it.id }.toSet())
     }
 
     @Test
@@ -113,10 +113,10 @@ class EquipmentChipContractTest {
             SupplementalCatalogSeed.SUMO_BELT_SQUAT_ID,
             SupplementalCatalogSeed.BELT_SQUAT_PULSES_ID,
         )
-        assertEquals(expectedIds, SupplementalCatalogSeed.rows.map { it.id })
-        assertEquals(expectedIds.toSet().size, SupplementalCatalogSeed.rows.size, "seed ids must be distinct")
+        assertEquals(expectedIds, SupplementalCatalogSeed.beltSquats.map { it.id })
+        assertEquals(expectedIds.toSet().size, SupplementalCatalogSeed.beltSquats.size, "seed ids must be distinct")
 
-        for (row in SupplementalCatalogSeed.rows) {
+        for (row in SupplementalCatalogSeed.beltSquats) {
             assertTrue(row.name.contains("Belt Squat", ignoreCase = true), "'${row.name}' is not a belt squat")
             val tokens = ExerciseImporter.canonicalEquipmentLabel(row.equipment)
                 .split(",").map { it.trim().uppercase() }

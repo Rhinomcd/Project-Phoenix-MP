@@ -16,7 +16,11 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.devil.phoenixproject.domain.model.ConnectionState
@@ -73,6 +77,42 @@ class UxBodyweightOfflineWorkoutTabTest {
             RoutineExercise(id = "re-squat", exercise = squat, orderIndex = 2, weightPerCableKg = 30f),
         ),
     )
+
+    @Test
+    fun retryAnExpiredRopeIntervalWithoutSavingReps() {
+        val variant = BodyweightVolumeCalculator.getDefaultVariantForExercise("Rope Jumping")
+        val entry = WorkoutState.BodyweightRepEntry(
+            exerciseKey = "Rope_Jumping", exerciseName = "Rope Jumping", plannedReps = 1,
+            currentSet = 1, totalSets = 4, bodyWeightKg = 80f, variants = listOf(variant),
+            selectedVariant = variant, canRestartTimer = true,
+        )
+        var restarted = false
+        var saved = false
+        val handlers = object : WorkoutActions by actions {
+            override fun onResetExerciseTimer() { restarted = true }
+            override fun onConfirmBodyweightSetResult(reps: Int, variant: com.devil.phoenixproject.domain.model.BodyweightVariantOption) {
+                saved = true
+            }
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            PhoenixTheme(themeMode = ThemeMode.LIGHT) {
+                WorkoutTab(
+                    state = uiState(Case.ACTIVE_BODYWEIGHT).copy(workoutState = entry),
+                    actions = handlers,
+                    exerciseRepository = FakeExerciseRepository(),
+                )
+            }
+        }
+        rule.mainClock.advanceTimeBy(500)
+        save("restart-timer", dialog = true)
+        rule.onNodeWithText("64% of 80.0 kg bodyweight").assertExists()
+        rule.onNodeWithText("Estimated load", substring = true).assertExists()
+        rule.onNodeWithText("Weight per cable").assertDoesNotExist()
+        rule.onNodeWithText("Save Set").assertExists()
+        rule.onNodeWithText("Restart timer").performClick()
+        assertTrue(restarted && !saved)
+    }
 
     @Test
     fun bodyweightSetsRunOfflineWhileCableSetsStayPaused() {
@@ -157,10 +197,11 @@ class UxBodyweightOfflineWorkoutTabTest {
         formatWeight = { kg, unit -> "$kg ${unit.name.lowercase()}" },
     )
 
-    private fun save(name: String) {
+    private fun save(name: String, dialog: Boolean = false) {
         val dir = File("build/reports/ux-fix").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use {
-            rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+            val root = if (dialog) rule.onNode(isDialog()) else rule.onRoot()
+            root.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
         }
     }
 }

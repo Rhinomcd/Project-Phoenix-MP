@@ -54,6 +54,20 @@ class RoutineFeedSyncTest {
     }
 
     @Test
+    fun newCatalogRetriesAnUnchangedFileRejectedByAnOlderBuild() = runTest {
+        val fixture = Fixture()
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+        fixture.sync().syncOnce()
+        assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
+        fixture.settings.remove("routine_feed_catalog_default")
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        fixture.sync().syncOnce()
+        val stored = fixture.workouts.getRoutineHeaders("default").single()
+        assertEquals("Dead_Hang", fixture.workouts.getRoutineById(stored.id)?.exercises?.single()?.exercise?.id)
+        fixture.client.close()
+    }
+
+    @Test
     fun changedShaOverwritesSameRoutineInPlace() = runTest {
         val fixture = Fixture()
         fixture.sync().syncOnce()
@@ -388,7 +402,7 @@ class RoutineFeedSyncTest {
         val settings = MapSettings()
         val workouts = FakeWorkoutRepository()
         val profiles = FakeUserProfileRepository().apply { setActiveProfileForTest() }
-        private val exercises = FakeExerciseRepository().apply { addExercise(bench) }
+        val exercises = FakeExerciseRepository().apply { addExercise(bench) }
         val requests = mutableListOf<HttpRequestData>()
         var sha = "sha-one"
         var content = csv()

@@ -104,6 +104,16 @@ class AchievedLoadPresentationTest {
     // ===== Recent Sessions / quick-history row =====
 
     @Test
+    fun bodyweightSummaryUsesAnEstimateWithoutCableUnits() {
+        val summary = fixedLoadSummary().copy(isBodyweight = true, heaviestLiftKgPerCable = 80f, configuredWeightKgPerCable = 0f)
+        val primary = AchievedLoadPresentation.setSummaryPrimary(summary, WeightUnit.KG)
+        assertEquals("Estimated load", primary.label)
+        assertEquals("80", primary.valueText)
+        assertEquals("(kg)", primary.unitText)
+        assertEquals("10 reps • Bodyweight", AchievedLoadPresentation.homeRecentActivityLine(fixedLoadSession(), WeightUnit.KG, true))
+    }
+
+    @Test
     fun `recent sessions renders the achieved peak and never the configured seed`() {
         for (unit in listOf(WeightUnit.KG, WeightUnit.LB)) {
             val text = AchievedLoadPresentation.sessionLoadText(achievedEchoSession(), unit, hostFormatWeight)

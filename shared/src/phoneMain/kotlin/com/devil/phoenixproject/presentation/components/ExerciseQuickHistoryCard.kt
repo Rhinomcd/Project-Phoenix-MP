@@ -50,6 +50,7 @@ import com.devil.phoenixproject.util.KmpUtils
 @Composable
 fun ExerciseQuickHistoryCard(
     sessions: List<WorkoutSession>,
+    isBodyweight: Boolean = false,
     weightUnit: WeightUnit,
     formatWeight: (Float, WeightUnit) -> String,
     modifier: Modifier = Modifier,
@@ -120,7 +121,7 @@ fun ExerciseQuickHistoryCard(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "Weight/cable",
+                    text = if (isBodyweight) "Est. load" else "Weight/cable",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -155,6 +156,7 @@ fun ExerciseQuickHistoryCard(
                     visibleSessions.forEach { session ->
                         SessionRow(
                             session = session,
+                            isBodyweight = isBodyweight,
                             weightUnit = weightUnit,
                             formatWeight = formatWeight,
                             showDuration = visibleSessions.any { it.duration > 0 },
@@ -172,10 +174,11 @@ private fun SessionRow(
     weightUnit: WeightUnit,
     formatWeight: (Float, WeightUnit) -> String,
     showDuration: Boolean,
+    isBodyweight: Boolean,
 ) {
     // Issue #1182: Echo shows the achieved load (measured peak), not the configured seed.
     // The exact rendered string lives in AchievedLoadPresentation so it stays testable.
-    val loadText = AchievedLoadPresentation.sessionLoadText(session, weightUnit, formatWeight)
+    val loadText = AchievedLoadPresentation.sessionLoadText(session, weightUnit, formatWeight, isBodyweight)
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -377,10 +377,8 @@ class ExerciseImporter(private val database: PhoenixDatabase) {
     }
 
     companion object {
-        // #883: the second token bump makes upgraded installs run the importer once more so
-        // SupplementalCatalogSeed's belt rows land in existing libraries. The literal token
-        // is pinned by `bundled catalog source token is bumped for #883`.
-        const val BUNDLED_CATALOG_SOURCE = "free-exercise-db@unlicense-1+issue-857+issue-883"
+        // A different token makes existing installs import the new exercise once.
+        const val BUNDLED_CATALOG_SOURCE = "free-exercise-db@unlicense-1+issue-857+issue-883+dead-hang"
 
         /**
          * Per-id catalogue naming overlay applied at import so a renamed stock row keeps one

@@ -1140,14 +1140,12 @@ class SqlDelightExerciseRepositoryTest {
     }
 
     @Test
-    fun `bundled catalog source token is bumped for #883`() = runTest {
-        // Acceptance 5's regression lock (#857), deliberately re-pinned for #883: this second
-        // bump is what makes a v1.0.2 install holding the #857 value run the importer exactly
-        // once more so SupplementalCatalogSeed's belt rows land in existing libraries.
-        assertEquals(
-            "free-exercise-db@unlicense-1+issue-857+issue-883",
-            ExerciseImporter.BUNDLED_CATALOG_SOURCE,
-        )
+    fun `existing libraries import the two-handed dead hang as bodyweight`() = runTest {
+        assertEquals("free-exercise-db@unlicense-1+issue-857+issue-883+dead-hang", ExerciseImporter.BUNDLED_CATALOG_SOURCE)
+        importer.importFromFreeExerciseJson(Json.encodeToString(SupplementalCatalogSeed.rows)).getOrThrow()
+        val hang = assertNotNull(repository.getExerciseById("Dead_Hang"))
+        assertEquals("Dead Hang", hang.name)
+        assertTrue(hang.isBodyweight)
     }
 
     @Test
@@ -1235,7 +1233,7 @@ class SqlDelightExerciseRepositoryTest {
 
     // ===================== Issue #883: belt squat supplemental seed =====================
 
-    private fun seedRowsJson(): String = Json.encodeToString(SupplementalCatalogSeed.rows)
+    private fun seedRowsJson(): String = Json.encodeToString(SupplementalCatalogSeed.beltSquats)
 
     private suspend fun importBeltSeed(): Result<Int> =
         importer.importFromFreeExerciseJson(seedRowsJson())
@@ -1249,7 +1247,7 @@ class SqlDelightExerciseRepositoryTest {
         val merged = importer.mergedCatalogueRows(bundled)
 
         assertEquals(
-            listOf("Barbell_Squat", "Belt_Squat", "Sumo_Belt_Squat", "Belt_Squat_Pulses"),
+            listOf("Barbell_Squat", "Belt_Squat", "Sumo_Belt_Squat", "Belt_Squat_Pulses", "Dead_Hang"),
             merged.map { it.id },
         )
     }

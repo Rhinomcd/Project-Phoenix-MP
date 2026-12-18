@@ -1,6 +1,7 @@
 package com.devil.phoenixproject.data.integration.routinefeed
 
 import co.touchlab.kermit.Logger
+import com.devil.phoenixproject.data.local.ExerciseImporter
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
@@ -76,7 +77,7 @@ class RoutineFeedSync(
             val shaByPath = recorded[profileId].orEmpty().toMutableMap()
             val recordedRejected = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(REJECTED_KEY, "{}"))
             val listing = client.list(config)
-            // A rejected file stays rejected until it changes or leaves the feed.
+            // Keep rejections only while the same file revision is in the feed.
             val rejectedByPath = recordedRejected[profileId].orEmpty()
                 .filter { (path, sha) -> listing.any { it.path == path && it.sha == sha } }
                 .toMutableMap()
@@ -89,6 +90,13 @@ class RoutineFeedSync(
             val undated = profileId !in datedProfiles
             val allDates = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(DATES_KEY, "{}"))
             val dateByRoutineId = allDates[profileId].orEmpty().toMutableMap()
+            // Older builds cache rejected files too. Retry those once when the library changes.
+            val libraryKey = "routine_feed_catalog_$profileId"
+            val catalogChanged = settings.getString(libraryKey, "") != ExerciseImporter.BUNDLED_CATALOG_SOURCE
+            if (catalogChanged) {
+                exerciseRepository.importExercises().getOrThrow()
+                rejectedByPath.keys.forEach { shaByPath.remove(it) }
+            }
             val pending = listing.filter { shaByPath[it.path] != it.sha || legacyUnclassified || undated }.sortedBy { it.name }
             val fetched = pending.map { entry ->
                 val content = try {
@@ -161,6 +169,7 @@ class RoutineFeedSync(
             if (legacyUnclassified) settings.putString(CLASSIFIED_KEY, (classified + profileId).joinToString(","))
             if (undated) settings.putString(DATED_KEY, (datedProfiles + profileId).joinToString(","))
             rejectedCount = rejectedByPath.size
+            if (catalogChanged) settings.putString(libraryKey, ExerciseImporter.BUNDLED_CATALOG_SOURCE)
             finished = true
         } catch (e: CancellationException) {
             throw e

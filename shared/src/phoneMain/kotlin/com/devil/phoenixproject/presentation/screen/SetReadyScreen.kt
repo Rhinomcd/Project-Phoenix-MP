@@ -431,7 +431,9 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                     ) {
                         Text(
                             text = if (isBodyweight) {
-                                val durationText = currentExercise.duration?.let { "${it}s" } ?: "Timed"
+                                val durationText = currentExercise.duration?.let {
+                                    if (currentExercise.exercise.id == "Dead_Hang") "${it}s minimum" else "${it}s"
+                                } ?: "Timed"
                                 "Bodyweight • $durationText"
                             } else {
                                 currentExercise.programMode.displayName
@@ -594,7 +596,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Effective load: $displayWeight",
+                                    "Estimated load · $displayWeight",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -767,6 +769,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
             // Issue #671: Exercise history quick view
             ExerciseQuickHistoryCard(
                 sessions = recentSessions,
+                isBodyweight = isBodyweight,
                 weightUnit = weightUnit,
                 formatWeight = viewModel::formatWeight,
             )

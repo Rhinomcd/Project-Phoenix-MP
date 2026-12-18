@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.domain.model.HapticEvent
 import com.devil.phoenixproject.domain.model.VulgarTier
-import com.devil.phoenixproject.presentation.manager.ExerciseCountdownCuePolicy
 import com.devil.phoenixproject.util.IosAudioDiagnostics
 import kotlinx.coroutines.flow.SharedFlow
 import platform.AVFAudio.AVAudioPlayer
@@ -92,6 +91,7 @@ private class IosSoundManager {
     private val badgeSoundPlayers = mutableListOf<AVAudioPlayer?>()
     private val prSoundPlayers = mutableListOf<AVAudioPlayer?>()
     private val repCountSoundPlayers = mutableListOf<AVAudioPlayer?>()
+    private val countdownVoice = mutableMapOf<Int, AVAudioPlayer?>()
     private var countdownTickPlayer: AVAudioPlayer? = null // Issue #100
 
     // Issue #611: Verbal encouragement pools (unlock SFX is the event-keyed players map)
@@ -291,6 +291,7 @@ private class IosSoundManager {
         badgeSoundPlayers.forEach { it?.prepareToPlay() }
         prSoundPlayers.forEach { it?.prepareToPlay() }
         repCountSoundPlayers.forEach { it?.prepareToPlay() }
+        countdownVoice.values.forEach { it?.prepareToPlay() }
         countdownTickPlayer?.prepareToPlay()
         // Issue #611: Verbal encouragement pools
         encouragementNeutralSoundPlayers.forEach { it?.prepareToPlay() }
@@ -329,6 +330,7 @@ private class IosSoundManager {
 
         // Issue #100: Load countdown tick sound (reuses beep)
         countdownTickPlayer = loadSound("beep")
+        for (second in 1..5) countdownVoice[second] = loadSound("countdown_$second")
     }
 
     private fun loadBadgeSounds() {
@@ -488,7 +490,7 @@ private class IosSoundManager {
                 }
             }
 
-            is HapticEvent.COUNTDOWN_TICK -> countdownTickPlayer
+            is HapticEvent.COUNTDOWN_TICK -> countdownVoice[event.secondsRemaining] ?: countdownTickPlayer
 
             // Issue #611: Verbal encouragement pool routing. Mirrors Android cueForEvent.
             is HapticEvent.VERBAL_ENCOURAGEMENT -> {
@@ -542,10 +544,6 @@ private class IosSoundManager {
                 val prepared = player.prepareToPlay()
                 // Reset to beginning if already playing
                 player.currentTime = 0.0
-                if (event is HapticEvent.COUNTDOWN_TICK) {
-                    player.enableRate = true
-                    player.rate = ExerciseCountdownCuePolicy.playbackRate(event.secondsRemaining)
-                }
                 val played = player.play()
                 IosAudioDiagnostics.record(AUDIO_DIAGNOSTIC_TAG, "player_result", warning = !prepared || !played) {
                     "cue=${event::class.simpleName} prepared=$prepared played=$played isPlaying=${player.isPlaying()} " +
@@ -641,6 +639,8 @@ private class IosSoundManager {
             // Ignore cleanup errors
         }
         countdownTickPlayer = null
+        countdownVoice.values.forEach { it?.stop() }
+        countdownVoice.clear()
 
         // Stop and clear badge/PR pools with the verbal encouragement pools.
         listOf(

@@ -11,6 +11,12 @@ import kotlin.test.assertTrue
 class BodyweightVolumeCalculatorTest {
 
     @Test
+    fun deadHangSupportsFullBodyweight() {
+        assertEquals(80f, BodyweightVolumeCalculator.effectiveWeight("Dead Hang", 80f))
+        assertEquals(0.64f, BodyweightVolumeCalculator.getPercentageForExercise("Rope Jumping"))
+    }
+
+    @Test
     fun getPercentage_pushUp_returns64Percent() {
         assertEquals(0.64f, BodyweightVolumeCalculator.getPercentageForExercise("Push Up"))
         assertEquals(0.64f, BodyweightVolumeCalculator.getPercentageForExercise("pushup"))

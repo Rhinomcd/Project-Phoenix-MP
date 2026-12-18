@@ -212,6 +212,7 @@ fun HomeScreen(navController: NavController, viewModel: MainViewModel) {
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                     HomeRecentActivityContent(
+                        bodyweightIds = rememberBodyweightIds(viewModel.exerciseRepository),
                         history = recentActivityHistory,
                         weightUnit = weightUnit,
                         onExerciseClick = { exerciseId ->
@@ -510,11 +511,13 @@ private fun ComplianceDot(letter: String, isActive: Boolean, isToday: Boolean) {
 
 @Composable
 internal fun HomeRecentActivityContent(
+    bodyweightIds: Set<String> = emptySet(),
     history: List<HistoryItem>,
     weightUnit: WeightUnit = WeightUnit.KG,
     onExerciseClick: (String) -> Unit,
 ) {
     RecentActivitySummary(
+        bodyweightIds = bodyweightIds,
         history = projectHomeRecentActivities(history),
         weightUnit = weightUnit,
         onExerciseClick = onExerciseClick,
@@ -523,6 +526,7 @@ internal fun HomeRecentActivityContent(
 
 @Composable
 private fun RecentActivitySummary(
+    bodyweightIds: Set<String>,
     history: List<HistoryItem>,
     weightUnit: WeightUnit = WeightUnit.KG,
     onExerciseClick: (String) -> Unit,
@@ -573,7 +577,7 @@ private fun RecentActivitySummary(
                         ) {
                             RecentActivityRowContent(
                                 title = session.exerciseName ?: "Workout Session",
-                                detail = AchievedLoadPresentation.homeRecentActivityLine(session, weightUnit),
+                                detail = AchievedLoadPresentation.homeRecentActivityLine(session, weightUnit, session.isBodyweightIn(bodyweightIds)),
                                 timestamp = session.timestamp,
                                 showChevron = replayExerciseId != null,
                             )

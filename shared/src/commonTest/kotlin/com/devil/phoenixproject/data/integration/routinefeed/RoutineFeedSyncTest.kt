@@ -162,13 +162,38 @@ class RoutineFeedSyncTest {
     @Test
     fun unreadableRetryRecordDoesNotBlockLaterImports() = runTest {
         val fixture = Fixture()
-        val key = "routine_feed_pending_retry_default"
+        val key = RoutineFeedSync.PENDING_RETRY_PREFIX + "default"
         fixture.settings.putString(key, "{")
         val sync = fixture.sync()
         sync.syncOnce()
         assertNull(sync.status.value.lastError)
         assertFalse(fixture.settings.hasKey(key))
         assertEquals("Push", fixture.workouts.getRoutineHeaders("default").single().name)
+        fixture.client.close()
+    }
+
+    @Test
+    fun failedRetryRecordStopsTheInsertUntilTheNextCheck() = runTest {
+        val fixture = Fixture(fileName = "2026-12-17-push.csv")
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+        fixture.sync().syncOnce()
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        val failing = object : Settings by fixture.settings {
+            override fun putString(key: String, value: String) {
+                if (key.startsWith(RoutineFeedSync.PENDING_RETRY_PREFIX)) error("disk full")
+                fixture.settings.putString(key, value)
+            }
+        }
+        val blocked = fixture.sync(settings = failing)
+        blocked.syncOnce()
+        assertEquals(RoutineFeedError.FAILED, blocked.status.value.lastError)
+        assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
+
+        val retry = fixture.sync()
+        retry.syncOnce()
+        val stored = fixture.workouts.getRoutineHeaders("default").single()
+        assertEquals("2026-12-17", retry.scheduledDates.value["default"]?.get(stored.id).toString())
+        assertEquals(0, retry.status.value.rejectedFiles)
         fixture.client.close()
     }
 

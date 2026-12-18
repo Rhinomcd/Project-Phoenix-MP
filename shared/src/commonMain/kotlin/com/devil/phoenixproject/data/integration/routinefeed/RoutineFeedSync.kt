@@ -117,7 +117,7 @@ class RoutineFeedSync(
             val dateByRoutineId = allDates[profileId].orEmpty().toMutableMap()
             // A create-only retry allocates fresh UUIDs. If SQLite committed before
             // Settings saved the dates, only those IDs can prove which rows we added.
-            val retryKey = "routine_feed_pending_retry_$profileId"
+            val retryKey = PENDING_RETRY_PREFIX + profileId
             settings.getStringOrNull(retryKey)?.let { encoded ->
                 val pending = try {
                     Json.decodeFromString<PendingRetry>(encoded)
@@ -317,6 +317,7 @@ class RoutineFeedSync(
         (userProfileRepository.activeProfileContext.value as? ActiveProfileContext.Ready)?.profile?.id
 
     companion object {
+        internal const val PENDING_RETRY_PREFIX = "routine_feed_pending_retry_"
         const val SETTINGS_KEY = "routine_feed_imported_sha_by_path"
         const val KEY_LAST_CHECK = "routine_feed_last_check_ms"
         const val KEY_UPDATED = "routine_feed_last_routines_updated"

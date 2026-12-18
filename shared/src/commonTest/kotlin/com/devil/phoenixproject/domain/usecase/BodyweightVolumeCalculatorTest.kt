@@ -216,6 +216,17 @@ class BodyweightVolumeCalculatorTest {
     }
 
     @Test
+    fun missingBodyweightDoesNotTurnAVestIntoAnEstimate() {
+        val weight = BodyweightVolumeCalculator.effectiveWeight(
+            bodyWeightKg = 0f,
+            percentage = 0.95f,
+            externalAddedLoadKg = 10f,
+            counterweightKg = 0f,
+        )
+        assertEquals(0f, weight)
+    }
+
+    @Test
     fun effectiveWeight_explicitVariantPercentage_withRackLoadAdjustments() {
         val weight = BodyweightVolumeCalculator.effectiveWeight(
             bodyWeightKg = 100f,

@@ -123,13 +123,19 @@ class ExerciseImporter(private val database: PhoenixDatabase) {
     internal fun mergedCatalogueRows(bundled: List<FreeExerciseJson>): List<FreeExerciseJson> =
         bundled + SupplementalCatalogSeed.rows
 
+    // Older builds can mark a partial catalog current. Repair only absent supplemental
+    // rows so a single failed insert cannot force a full reload or block TV startup.
+    internal suspend fun repairMissingSupplementalRows() {
+        val missing = SupplementalCatalogSeed.rows.filter { queries.selectExerciseById(it.id).executeAsOneOrNull() == null }
+        if (missing.isNotEmpty()) importRows(missing)
+    }
+
     private suspend fun importRows(exercises: List<FreeExerciseJson>): Result<Int> {
         val displayNames = generateDisplayNames(exercises)
         Logger.d { "Parsed ${exercises.size} exercises from free-exercise-db" }
 
         var importedCount = 0
         var imageCount = 0
-        var firstFailure: Exception? = null
 
         queries.transaction {
             for (exercise in exercises) {
@@ -218,14 +224,11 @@ class ExerciseImporter(private val database: PhoenixDatabase) {
                         imageCount++
                     }
                 } catch (e: Exception) {
-                    if (firstFailure == null) firstFailure = e
                     Logger.w { "Failed to import exercise ${exercise.name}: ${e.message}" }
                 }
             }
         }
 
-        // Keep usable rows, but never mark a partially installed bundle up to date.
-        firstFailure?.let { return Result.failure(it) }
         if (exercises.isNotEmpty() && importedCount == 0) {
             Logger.e { "Imported 0 of ${exercises.size} free-exercise-db rows" }
             return Result.failure(

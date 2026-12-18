@@ -2,7 +2,6 @@ package com.devil.phoenixproject.data.integration.routinefeed
 
 import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.data.auth.sha256
-import com.devil.phoenixproject.data.local.ExerciseImporter
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.UserProfileRepository
@@ -92,24 +91,12 @@ class RoutineFeedSync(
             val undated = profileId !in datedProfiles
             val allDates = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(DATES_KEY, "{}"))
             val dateByRoutineId = allDates[profileId].orEmpty().toMutableMap()
-            val libraryKey = "routine_feed_catalog_$profileId"
-            val source = ExerciseImporter.BUNDLED_CATALOG_SOURCE
-            if (settings.getString(libraryKey, "") != source) {
-                try {
-                    exerciseRepository.importExercises().getOrThrow()
-                    settings.putString(libraryKey, source)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.w(e) { "Routine feed using the installed exercise library until refresh succeeds" }
-                }
-            }
-            // Resolve and fingerprint the same snapshot. A repaired row can become available
-            // without a bundle change, even after a partial import in an older build.
             val rejectedLibraryKey = "routine_feed_rejected_library_$profileId"
             val needsPlanning = legacyUnclassified || undated || rejectedByPath.isNotEmpty() ||
                 listing.any { shaByPath[it.path] != it.sha }
-            val library = if (needsPlanning) exerciseRepository.getAllExercises().first() else emptyList()
+            // Resolve and fingerprint the same snapshot. A repaired row can become available
+            // without a bundle change, even after a partial import in an older build.
+            val library = if (needsPlanning) installedLibrary() else emptyList()
             val libraryRevision by lazy { exerciseLibraryRevision(library) }
             val retryRejected = rejectedByPath.isNotEmpty() && settings.getString(rejectedLibraryKey, "") != libraryRevision
             val pending = listing.filter {
@@ -212,6 +199,17 @@ class RoutineFeedSync(
                 mutex.unlock()
             }
         }
+    }
+
+    private suspend fun installedLibrary(): List<Exercise> {
+        try {
+            exerciseRepository.importExercises().getOrThrow()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(e) { "Routine feed using the installed exercise library until refresh succeeds" }
+        }
+        return exerciseRepository.getAllExercises().first()
     }
 
     private fun exerciseLibraryRevision(library: List<Exercise>): String {

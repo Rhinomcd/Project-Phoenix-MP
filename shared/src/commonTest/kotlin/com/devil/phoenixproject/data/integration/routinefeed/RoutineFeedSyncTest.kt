@@ -69,6 +69,30 @@ class RoutineFeedSyncTest {
     }
 
     @Test
+    fun unavailableRetryDoesNotBlockNewFilesOrConsumeTheRetry() = runTest {
+        val fixture = Fixture()
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang").replace("Push", "Hold")
+        fixture.sync().syncOnce()
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        fixture.failPath = "/repos/owner/routines/git/blobs/sha-one"
+        fixture.extraEntries = """,{"name":"Z.csv","path":"feed/Z.csv","sha":"later","type":"file"}"""
+        fixture.goodPath = "/repos/owner/routines/git/blobs/later"
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals("Push", fixture.workouts.getRoutineHeaders("default").single().name)
+        assertEquals(1, sync.status.value.rejectedFiles)
+        assertEquals(RoutineFeedError.OFFLINE_OR_GITHUB, sync.status.value.lastError)
+
+        fixture.failPath = null
+        fixture.requests.clear()
+        sync.syncOnce()
+        assertEquals(listOf("Hold", "Push"), fixture.workouts.getRoutineHeaders("default").map { it.name }.sorted())
+        assertEquals(0, sync.status.value.rejectedFiles)
+        assertEquals(2, fixture.requests.size)
+        fixture.client.close()
+    }
+
+    @Test
     fun catalogRetryPreservesANewerRoutineWithTheSameName() = runTest {
         val fixture = Fixture()
         fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
@@ -211,6 +235,7 @@ class RoutineFeedSyncTest {
         }
         fixture.sync(settings = failing).syncOnce()
         val stored = fixture.workouts.getRoutineHeaders("default").single()
+        fixture.omitFile = true
         val restarted = fixture.sync()
         restarted.syncOnce()
         assertEquals("2026-12-17", restarted.scheduledDates.value["default"]?.get(stored.id).toString())
@@ -594,12 +619,13 @@ class RoutineFeedSyncTest {
         var content = csv()
         var listStatus = HttpStatusCode.OK
         var failFetch = false
+        var omitFile = false
         var extraEntries = ""
         val client = RoutineFeedClient(MockEngine { request ->
             requests += request
             if (request.url.encodedPath == "/repos/owner/routines/contents/feed") {
                 respond(
-                    """[{"name":"$fileName","path":"feed/$fileName","sha":"$sha","type":"file"}$extraEntries]""",
+                    if (omitFile) "[]" else """[{"name":"$fileName","path":"feed/$fileName","sha":"$sha","type":"file"}$extraEntries]""",
                     listStatus,
                     headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
                 )

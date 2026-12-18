@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.manager
 
+import com.devil.phoenixproject.data.ble.HrmBleManager
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
@@ -166,7 +167,8 @@ class Issue593BodyweightRepEntryTest {
     @Test
     fun earlyDeadHangStopSavesOneHoldEvenIfTheCallerSendsZero() = runTest {
         var offset = 0L
-        val harness = DWSMTestHarness(this, wallClockMillisProvider = { offset + testScheduler.currentTime })
+        val hrm = HrmBleManager(scope = backgroundScope)
+        val harness = DWSMTestHarness(this, hrmBleManager = hrm, wallClockMillisProvider = { offset + testScheduler.currentTime })
         try {
             val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
             val routine = kbSwingsRoutine(duration = 20, repsPerSet = 1, weightKg = 0f)
@@ -177,6 +179,7 @@ class Issue593BodyweightRepEntryTest {
             advanceUntilIdle()
             harness.dwsm.startWorkout(skipCountdown = true)
             runCurrent()
+            hrm.onExternalHeartRate(120)
             offset = harness.coordinator.workoutStartTime - testScheduler.currentTime
             advanceTimeBy(5_000)
             harness.dwsm.stopAndReturnToSetReady()
@@ -184,12 +187,14 @@ class Issue593BodyweightRepEntryTest {
             val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
             assertTrue(entry.isTimedHang && entry.canRestartTimer)
             advanceTimeBy(60_000)
+            hrm.onExternalHeartRate(170)
             harness.dwsm.confirmBodyweightSetResult(0, entry.selectedVariant)
             runCurrent()
             val saved = harness.fakeWorkoutRepo.allSessions().single()
             val summary = harness.coordinator.workoutState.value as WorkoutState.SetSummary
             assertEquals(5_000L, saved.duration)
             assertEquals(saved.duration, summary.durationMs)
+            assertEquals(120, saved.maxHeartRateBpm)
             assertEquals(saved.timestamp + saved.duration, harness.fakeCompletedSetRepo.saved.single().completedAt)
             assertEquals(1, saved.workingReps)
             assertEquals(true, saved.bodyweightAtStart)
@@ -202,7 +207,8 @@ class Issue593BodyweightRepEntryTest {
     @Test
     fun fullCounterweightKeepsARealZeroThroughConfirmationAndSave() = runTest {
         var offset = 0L
-        val harness = DWSMTestHarness(this, wallClockMillisProvider = { offset + testScheduler.currentTime })
+        val hrm = HrmBleManager(scope = backgroundScope)
+        val harness = DWSMTestHarness(this, hrmBleManager = hrm, wallClockMillisProvider = { offset + testScheduler.currentTime })
         try {
             val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
             val routine = kbSwingsRoutine(duration = 20, repsPerSet = 1, weightKg = 0f)
@@ -214,6 +220,7 @@ class Issue593BodyweightRepEntryTest {
             harness.dwsm.confirmSessionBodyWeight(80f)
             harness.dwsm.startWorkout(skipCountdown = true)
             runCurrent()
+            hrm.onExternalHeartRate(120)
             offset = harness.coordinator.workoutStartTime - testScheduler.currentTime
             harness.coordinator._currentRackLoadAdjustment.value = RackLoadAdjustment(counterweightKg = 80f)
             advanceTimeBy(20_000)
@@ -222,6 +229,7 @@ class Issue593BodyweightRepEntryTest {
             advanceTimeBy(12_000)
             assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
             assertNull(harness.restTransitionPlan.value)
+            hrm.onExternalHeartRate(150)
             harness.dwsm.confirmBodyweightSetResult(1, entry.selectedVariant)
             runCurrent()
             val summary = harness.coordinator.workoutState.value as WorkoutState.SetSummary
@@ -230,6 +238,7 @@ class Issue593BodyweightRepEntryTest {
             val saved = harness.fakeWorkoutRepo.allSessions().single()
             assertEquals(32_000L, saved.duration)
             assertEquals(saved.duration, summary.durationMs)
+            assertEquals(150, saved.maxHeartRateBpm)
             assertEquals(0f, saved.heaviestLiftKg)
             assertEquals(80f, saved.counterweightKg)
         } finally {

@@ -12053,6 +12053,7 @@ class ActiveSessionEngine(
                 executionGuard.releaseCompletionClaim(lease)
                 return
             }
+            if (completion.stoppedAtMs != null) hrmBleManager?.freezeSessionRecording(lease.sessionId)
             null
         } else {
             captureExitSnapshot(completion, TerminalPath.AUTO_COMPLETE)

@@ -126,18 +126,16 @@ class RoutineFeedSync(
                     settings.remove(retryKey)
                     return@let
                 }
-                if (rejectedByPath[pending.path] == pending.sha) {
-                    val headers = workoutRepository.getRoutineHeaders(profileId)
-                    if (activeProfileId() != profileId) return
-                    val saved = headers.mapTo(mutableSetOf()) { it.id }
-                    val file = listing.first { it.path == pending.path }
-                    scheduledDateOf(file.name)?.let { date ->
-                        pending.routineIds.filter { it in saved }.forEach { dateByRoutineId.getOrPut(it) { date.toString() } }
-                        settings.putString(DATES_KEY, Json.encodeToString(allDates + (profileId to dateByRoutineId.toMap())))
-                    }
-                    if (pending.completeFile && saved.containsAll(pending.routineIds)) {
-                        checkpoint(pending.path, pending.sha, imported = true)
-                    }
+                val headers = workoutRepository.getRoutineHeaders(profileId)
+                if (activeProfileId() != profileId) return
+                val saved = headers.mapTo(mutableSetOf()) { it.id }
+                // The GitHub path keeps the original filename even when that revision leaves the feed.
+                scheduledDateOf(pending.path.substringAfterLast('/'))?.let { date ->
+                    pending.routineIds.filter { it in saved }.forEach { dateByRoutineId.getOrPut(it) { date.toString() } }
+                    settings.putString(DATES_KEY, Json.encodeToString(allDates + (profileId to dateByRoutineId.toMap())))
+                }
+                if (rejectedByPath[pending.path] == pending.sha && pending.completeFile && saved.containsAll(pending.routineIds)) {
+                    checkpoint(pending.path, pending.sha, imported = true)
                 }
                 settings.remove(retryKey)
             }
@@ -152,11 +150,16 @@ class RoutineFeedSync(
             val pending = listing.filter {
                 shaByPath[it.path] != it.sha || legacyUnclassified || undated || (retryRejected && it.path in rejectedByPath)
             }.sortedBy { it.name }
-            val fetched = pending.map { entry ->
+            val fetched = pending.mapNotNull { entry ->
                 val content = try {
                     client.fetch(config, entry)
                 } catch (e: RoutineFeedFailure) {
-                    if (e.kind != RoutineFeedFailureKind.TOO_LARGE) throw e
+                    if (e.kind != RoutineFeedFailureKind.TOO_LARGE) {
+                        // An optional catalog retry must not block new or revised routines.
+                        if (rejectedByPath[entry.path] != entry.sha) throw e
+                        error = e.feedError()
+                        return@mapNotNull null
+                    }
                     Logger.w { "Routine feed ${entry.name}: CSV exceeds the import size limit" }
                     null
                 }
@@ -237,14 +240,14 @@ class RoutineFeedSync(
             if (legacyUnclassified) settings.putString(CLASSIFIED_KEY, (classified + profileId).joinToString(","))
             if (undated) settings.putString(DATED_KEY, (datedProfiles + profileId).joinToString(","))
             rejectedCount = rejectedByPath.size
-            if (rejectedCount > 0) settings.putString(rejectedLibraryKey, libraryRevision)
-            else settings.remove(rejectedLibraryKey)
+            if (rejectedCount == 0 || error != null) settings.remove(rejectedLibraryKey)
+            else settings.putString(rejectedLibraryKey, libraryRevision)
             finished = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: RoutineFeedFailure) {
             Logger.w { "Routine feed stopped: ${e.kind}" }
-            error = if (e.kind == RoutineFeedFailureKind.CONFIGURATION) RoutineFeedError.CONFIGURATION else RoutineFeedError.OFFLINE_OR_GITHUB
+            error = e.feedError()
             finished = true
         } catch (e: Exception) {
             Logger.w(e) { "Routine feed stopped before completion" }
@@ -260,6 +263,9 @@ class RoutineFeedSync(
             }
         }
     }
+
+    private fun RoutineFeedFailure.feedError() =
+        if (kind == RoutineFeedFailureKind.CONFIGURATION) RoutineFeedError.CONFIGURATION else RoutineFeedError.OFFLINE_OR_GITHUB
 
     private suspend fun installedLibrary(): List<Exercise> {
         try {

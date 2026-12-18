@@ -9,6 +9,10 @@ This file provides guidance to Claude Code (claude.ai/code) and other coding age
 - All weight fields are **per cable** unless the name says *Total*. Never treat a machine total (200/220 kg) as a per-cable value.
 - Never use `INSERT OR REPLACE` on a table with FK children. REPLACE deletes the old row, and `ON DELETE CASCADE` children (e.g. of `WorkoutSession`, `Exercise`) go with it. Use `INSERT OR IGNORE` + `UPDATE` instead.
 
+## Merging PRs
+
+Ryan authorizes full send by default for work in `Rhinomcd/Project-Phoenix-MP`. Prove the change, get an independent review, address findings and wait for the current head to pass the merge gate. Then squash-merge into `main` without asking again. Honor explicit requests to stop at review. This permission covers Ryan’s fork only. Public releases and upstream changes require a separate request.
+
 ## Project Overview
 
 Kotlin Multiplatform app for controlling Phoenix Trainer workout machines via BLE. Community rescue project to keep machines functional after company bankruptcy.
@@ -73,7 +77,7 @@ iOS uses `ROUTINE_FEED_REPO`, `ROUTINE_FEED_PATH`, and `ROUTINE_FEED_TOKEN` in t
 The feed is compiled into every build and stays inert unless all three values are non-blank. tvOS always disables it.
 The last processed SHA of each file path persists per profile; any change to a file, including a revert, re-imports it.
 `RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; retried when the file or installed exercise IDs or names change) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
-The feed downloads the Git blob named by the listing SHA. A retry of an unchanged rejected file adds missing routines only. It saves the processed SHA before clearing the rejection, including during recovery after an interrupted write. Training-cycle templates do not reserve CSV routine names. An edit that conflicts at commit keeps that file rejected and lets later files import. A retry records its new IDs before the transaction so a restart can restore the date without overwriting a saved routine. Android waits for that write to reach disk. If it fails, the import stops before inserting any rows for that file. Publish a changed CSV to replace a matching routine, or use the manual CSV import preview to review an overwrite.
+The feed downloads the Git blob named by the listing SHA. A retry of an unchanged rejected file adds missing routines only. It saves the processed SHA before clearing the rejection, including during recovery after an interrupted write. Training-cycle templates do not reserve CSV routine names. An edit that conflicts at commit keeps that file rejected and lets later files import. A retry records its new IDs before the transaction so a restart can restore the date without overwriting a saved routine. Android waits for that write to reach disk. If it fails, the import stops before inserting any rows for that file. Recovery reads the date from the saved path even if the file has since changed or disappeared. A failed retry download stays pending while new files import. Publish a changed CSV to replace a matching routine, or use the manual CSV import preview to review an overwrite.
 
 ### Fitness hub push (personal builds)
 

@@ -1,6 +1,7 @@
 package com.devil.phoenixproject.presentation.screen
 
 import android.graphics.Bitmap
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +37,7 @@ import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.RoutineFlowState
+import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutSession
@@ -60,6 +62,7 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -96,7 +99,7 @@ class UxBodyweightOfflineWorkoutTabTest {
     )
 
     @Test
-    fun stopSetBeforeTheHangMinimumStaysOnConfirmationAndSavesOneHold() {
+    fun stopSetBeforeTheHangMinimumLetsYouRestartOrSaveOneHold() {
         val fixture = RoutineCompleteRuntimeFixture()
         val vm = fixture.viewModel
         try {
@@ -138,14 +141,20 @@ class UxBodyweightOfflineWorkoutTabTest {
             rule.onNodeWithText("STOP").performClick()
             rule.onNodeWithText("Stop Set").performClick()
             rule.onNodeWithText("Save this hold?").assertExists()
-            rule.onNodeWithText("Restart timer").assertDoesNotExist()
-            assertTrue(fixture.fakeWorkoutRepository.allSessions().isEmpty())
             save("early-hang-stop", dialog = true)
+            rule.onNodeWithText("Restart timer").performClick()
+            rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Countdown }
+            rule.runOnIdle { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5)) }
+            rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Active }
+            rule.onNodeWithText("STOP").performClick()
+            rule.onNodeWithText("Stop Set").performClick()
+            rule.onNodeWithText("Save this hold?").assertExists()
+            assertTrue(fixture.fakeWorkoutRepository.allSessions().isEmpty())
             rule.onNodeWithText("Save Set").performClick()
             rule.waitUntil(5_000) { fixture.fakeWorkoutRepository.allSessions().isNotEmpty() }
             val saved = fixture.fakeWorkoutRepository.allSessions().single()
             assertTrue(saved.workingReps == 1 && saved.bodyweightAtStart == true)
-            println("EVIDENCE|early-hang-stop|confirmed one hold after Stop Set")
+            println("EVIDENCE|early-hang-stop|restarted after Stop Set, then confirmed one hold")
         } finally {
             fixture.close()
             stopKoin()
@@ -178,7 +187,7 @@ class UxBodyweightOfflineWorkoutTabTest {
         var entry by mutableStateOf(WorkoutState.BodyweightRepEntry(
             exerciseKey = "Rope_Jumping", exerciseName = "Rope Jumping", plannedReps = 1,
             currentSet = 1, totalSets = 4, bodyWeightKg = 80f, variants = listOf(variant),
-            selectedVariant = variant, canRestartTimer = true,
+            selectedVariant = variant, routineEndReason = SetEndReason.TIMER_EXPIRED,
         ))
         var restarted = false
         var saved: Int? = null
@@ -221,12 +230,12 @@ class UxBodyweightOfflineWorkoutTabTest {
 
         rule.runOnIdle {
             saved = null
-            entry = entry.copy(canRestartTimer = false)
+            entry = entry.copy(routineEndReason = SetEndReason.USER_STOPPED)
         }
         rule.onNodeWithText("Save this hold?").assertExists()
         rule.onNodeWithText("Minimum reached. Save when you let go.").assertDoesNotExist()
         rule.onNodeWithText("Reps completed").assertDoesNotExist()
-        rule.onNodeWithText("Restart timer").assertDoesNotExist()
+        rule.onNodeWithText("Restart timer").assertExists()
         rule.onNodeWithText("Save Set").performClick()
         assertTrue(saved == 1)
     }

@@ -6135,7 +6135,7 @@ class ActiveSessionEngine(
     private val RoutineExercise.isTimedDeadHang: Boolean
         get() = exercise.id == DEAD_HANG_ID && exercise.isBodyweight && executionTimedDurationSeconds != null
 
-    private suspend fun showBodyweightRepEntry(currentExercise: RoutineExercise, canRestartTimer: Boolean) {
+    private suspend fun showBodyweightRepEntry(currentExercise: RoutineExercise, routineEndReason: SetEndReason?) {
         val exerciseName = currentExercise.exercise.displayName.takeIf { it.isNotBlank() }
             ?: currentExercise.exercise.name
         val variants = BodyweightVolumeCalculator.getVariantsForExercise(currentExercise.exercise.name)
@@ -6156,7 +6156,7 @@ class ActiveSessionEngine(
 
         coordinator._workoutState.value = WorkoutState.BodyweightRepEntry(
             exerciseKey = exerciseKey,
-            canRestartTimer = canRestartTimer,
+            routineEndReason = routineEndReason,
             isTimedHang = currentExercise.isTimedDeadHang,
             exerciseName = exerciseName,
             plannedReps = plannedReps,
@@ -12107,7 +12107,7 @@ class ActiveSessionEngine(
                 }
                 showBodyweightRepEntry(
                     currentExercise,
-                    canRestartTimer = completion.reason == SetEndReason.TIMER_EXPIRED && completion.routineIdentity != null,
+                    routineEndReason = completion.reason.takeIf { completion.routineIdentity != null },
                 )
                 executionGuard.releaseCompletionClaim(lease)
                 return@launchCompletionJob
@@ -14820,11 +14820,12 @@ class ActiveSessionEngine(
     }
 
     fun resetExerciseTimer() {
-        if (coordinator._workoutState.value is WorkoutState.BodyweightRepEntry) {
+        val entry = coordinator._workoutState.value as? WorkoutState.BodyweightRepEntry
+        if (entry != null) {
             val lease = executionGuard.currentLease ?: return
             val pending = bodyweightCompletionGate.pendingFor(lease) ?: return
             val identity = pending.routineIdentity ?: return
-            if (!pending.isBodyweight || pending.reason != SetEndReason.TIMER_EXPIRED ||
+            if (!pending.isBodyweight || !entry.canRestartTimer || entry.routineEndReason != pending.reason ||
                 identity.routineSessionId != coordinator.currentRoutineSessionId ||
                 identity.exerciseIndex != coordinator._currentExerciseIndex.value ||
                 identity.setIndex != coordinator._currentSetIndex.value ||

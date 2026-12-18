@@ -135,9 +135,13 @@ sealed class WorkoutState {
         val bodyWeightKg: Float,
         val variants: List<BodyweightVariantOption>,
         val selectedVariant: BodyweightVariantOption,
-        val canRestartTimer: Boolean = false,
+        val routineEndReason: SetEndReason? = null,
         val isTimedHang: Boolean = false,
-    ) : WorkoutState()
+    ) : WorkoutState() {
+        val canRestartTimer: Boolean
+            get() = routineEndReason == SetEndReason.TIMER_EXPIRED ||
+                (isTimedHang && routineEndReason == SetEndReason.USER_STOPPED)
+    }
     object Paused : WorkoutState()
     object Completed : WorkoutState()
     object RoutineComplete : WorkoutState()

@@ -77,6 +77,7 @@ import com.devil.phoenixproject.domain.model.RackLoadAdjustment
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.UserPreferences
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutState
@@ -1258,7 +1259,7 @@ private fun BodyweightRepEntryDialog(
         title = {
             val title = when {
                 !entry.isTimedHang -> Res.string.bodyweight_reps_title
-                entry.canRestartTimer -> Res.string.hang_minimum_reached
+                entry.routineEndReason == SetEndReason.TIMER_EXPIRED -> Res.string.hang_minimum_reached
                 else -> Res.string.hang_stopped
             }
             Text(stringResource(title))

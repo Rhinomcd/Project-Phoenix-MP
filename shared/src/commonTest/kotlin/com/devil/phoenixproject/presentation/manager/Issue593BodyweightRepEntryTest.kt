@@ -130,6 +130,40 @@ class Issue593BodyweightRepEntryTest {
     }
 
     @Test
+    fun restartingAnEarlyHangStopDropsTheAttemptAndKeepsTheSameSet() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            val routine = kbSwingsRoutine(duration = 20, setsPerExercise = 2, repsPerSet = 1, weightKg = 0f)
+            harness.fakeExerciseRepo.addExercise(hang)
+            harness.dwsm.loadRoutine(routine.copy(exercises = listOf(routine.exercises.single().copy(exercise = hang))))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceTimeBy(3_000)
+            harness.dwsm.stopAndReturnToSetReady()
+            runCurrent()
+            harness.dwsm.resetExerciseTimer()
+            runCurrent()
+            assertEquals(WorkoutState.Countdown(5), harness.coordinator.workoutState.value)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(20, harness.coordinator._timedExerciseRemainingSeconds.value)
+            advanceTimeBy(20_000)
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            assertEquals(1, entry.currentSet)
+            assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
+            harness.dwsm.confirmBodyweightSetResult(1, entry.selectedVariant)
+            runCurrent()
+            assertEquals(1, harness.fakeWorkoutRepo.allSessions().single().workingReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
     fun earlyDeadHangStopSavesOneHoldEvenIfTheCallerSendsZero() = runTest {
         val harness = DWSMTestHarness(this)
         try {
@@ -145,7 +179,7 @@ class Issue593BodyweightRepEntryTest {
             harness.dwsm.stopAndReturnToSetReady()
             runCurrent()
             val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
-            assertTrue(entry.isTimedHang && !entry.canRestartTimer)
+            assertTrue(entry.isTimedHang && entry.canRestartTimer)
             harness.dwsm.confirmBodyweightSetResult(0, entry.selectedVariant)
             advanceUntilIdle()
             val saved = harness.fakeWorkoutRepo.allSessions().single()

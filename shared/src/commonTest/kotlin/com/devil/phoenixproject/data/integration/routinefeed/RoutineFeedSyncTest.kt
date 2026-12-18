@@ -160,6 +160,19 @@ class RoutineFeedSyncTest {
     }
 
     @Test
+    fun unreadableRetryRecordDoesNotBlockLaterImports() = runTest {
+        val fixture = Fixture()
+        val key = "routine_feed_pending_retry_default"
+        fixture.settings.putString(key, "{")
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertNull(sync.status.value.lastError)
+        assertFalse(fixture.settings.hasKey(key))
+        assertEquals("Push", fixture.workouts.getRoutineHeaders("default").single().name)
+        fixture.client.close()
+    }
+
+    @Test
     fun interruptedRetryRestoresTheDateWithoutRewritingTheRoutine() = runTest {
         val fixture = Fixture(fileName = "2026-12-17-push.csv")
         fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")

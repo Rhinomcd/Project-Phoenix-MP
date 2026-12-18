@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -105,7 +106,13 @@ class RoutineFeedSync(
             // Settings saved the dates, only those IDs can prove which rows we added.
             val retryKey = "routine_feed_pending_retry_$profileId"
             settings.getStringOrNull(retryKey)?.let { encoded ->
-                val pending = Json.decodeFromString<PendingRetry>(encoded)
+                val pending = try {
+                    Json.decodeFromString<PendingRetry>(encoded)
+                } catch (_: SerializationException) {
+                    Logger.w { "Routine feed: ignoring unreadable retry record" }
+                    settings.remove(retryKey)
+                    return@let
+                }
                 if (rejectedByPath[pending.path] == pending.sha) {
                     val headers = workoutRepository.getRoutineHeaders(profileId)
                     if (activeProfileId() != profileId) return

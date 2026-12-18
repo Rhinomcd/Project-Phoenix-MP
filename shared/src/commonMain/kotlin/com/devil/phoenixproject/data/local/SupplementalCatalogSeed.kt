@@ -17,16 +17,17 @@ package com.devil.phoenixproject.data.local
  * `updateCatalogExercise` never touches `archived`.
  *
  * Cross-repo contract (architecture review condition A for #883): these IDs are shared with
- * the portal `exercise_catalog`, which must carry the same IDs with BELT equipment before the
+ * the portal `exercise_catalog`, which must carry the same IDs and equipment before the
  * mobile release lands — otherwise mobile-sync-push resolves the id to NULL and re-breaks
  * issue #404 exercise identity.
  */
 object SupplementalCatalogSeed {
+    const val DEAD_HANG_ID = "Dead_Hang"
     const val BELT_SQUAT_ID = "Belt_Squat"
     const val SUMO_BELT_SQUAT_ID = "Sumo_Belt_Squat"
     const val BELT_SQUAT_PULSES_ID = "Belt_Squat_Pulses"
 
-    val rows: List<FreeExerciseJson> = listOf(
+    val beltSquats: List<FreeExerciseJson> = listOf(
         FreeExerciseJson(
             id = BELT_SQUAT_ID,
             name = "Belt Squat",
@@ -69,5 +70,19 @@ object SupplementalCatalogSeed {
             category = "strength",
             images = emptyList(),
         ),
+    )
+
+    val rows = beltSquats + FreeExerciseJson(
+        id = DEAD_HANG_ID,
+        name = "Dead Hang",
+        equipment = "body only",
+        primaryMuscles = listOf("forearms"),
+        secondaryMuscles = listOf("lats"),
+        instructions = listOf(
+            "Grip a pull-up bar with both hands about shoulder width apart.",
+            "Lift your feet clear and hang with straight arms. Keep still.",
+            "Step down under control before your grip slips.",
+        ),
+        category = "strength",
     )
 }

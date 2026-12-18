@@ -80,21 +80,19 @@ class HapticFeedbackAudioRoutingGuardTest {
         assertTrue(source.contains("HapticEvent.WARMUP_TO_WORKING to beepBoop"))
         assertTrue(source.contains("HapticEvent.VELOCITY_THRESHOLD_REACHED to boopBeepBeep"))
         assertTrue(source.contains("is HapticEvent.REP_COUNT_ANNOUNCED -> repCountCues.getOrNull(event.repNumber - 1)"))
-        assertTrue(source.contains("is HapticEvent.COUNTDOWN_TICK -> countdownTickCue"))
-        assertTrue(source.contains("val countdownTickCue: AndroidCueResource = beep"))
         assertTrue(source.contains("""AndroidCueResource("rep_complete_strong", R.raw.rep_complete_strong)"""))
     }
 
     @Test
-    fun mediaPlayerFallback_appliesCountdownPlaybackRate() {
+    fun countdownUsesSpokenNumbersForTheLastFiveSecondsAtNormalSpeed() {
         val source = hapticFeedbackSource.readText()
-        val fallbackSource = source
-            .substringAfter("private fun playWithMediaPlayer")
-            .substringBefore("private fun buildCueAudioAttributes")
-
-        assertTrue(fallbackSource.contains("event is HapticEvent.COUNTDOWN_TICK"))
-        assertTrue(fallbackSource.contains("ExerciseCountdownCuePolicy.playbackRate(event.secondsRemaining)"))
-        assertTrue(fallbackSource.contains("mediaPlayer.setPlaybackParams"))
+        assertTrue(source.contains("countdownSoundIds[event.secondsRemaining]"))
+        assertTrue(source.contains("countdownCues[event.secondsRemaining] ?: beep"))
+        assertFalse(source.contains("setPlaybackParams"))
+        for (second in 1..5) {
+            assertTrue(source.contains("""$second to AndroidCueResource("countdown_$second", R.raw.countdown_$second)"""))
+            assertTrue(File(projectRoot, "iosApp/PhoenixApp/PhoenixApp/Sounds/countdown_$second.caf").length() > 0)
+        }
     }
 
     @Test

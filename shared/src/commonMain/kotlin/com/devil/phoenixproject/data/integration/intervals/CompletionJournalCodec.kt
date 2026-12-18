@@ -12,6 +12,8 @@ import com.devil.phoenixproject.domain.model.StrengthProfile
 import com.devil.phoenixproject.domain.model.VelocityResult
 import com.devil.phoenixproject.domain.model.WorkoutMetric
 import com.devil.phoenixproject.domain.model.WorkoutSession
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -169,6 +171,10 @@ internal data class PersistedSessionDto(
     val routineModifierApplied: Boolean = true,
     // Journals written before this field decode as false: their Echo settings are untrusted.
     val echoSettingsRecorded: Boolean = false,
+    // Omit the new field on old sessions so their serialized summary digests stay stable.
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val bodyweightAtStart: Boolean? = null,
 ) {
     fun toDomain() = WorkoutSession(
         id = id,
@@ -186,6 +192,7 @@ internal data class PersistedSessionDto(
         eccentricLoad = eccentricLoad,
         echoLevel = echoLevel,
         echoSettingsRecorded = echoSettingsRecorded,
+        bodyweightAtStart = bodyweightAtStart,
         exerciseId = exerciseId,
         exerciseName = exerciseName,
         routineSessionId = routineSessionId,
@@ -303,6 +310,7 @@ internal data class PersistedSessionDto(
             baselineHeartRateBpm = session.baselineHeartRateBpm,
             routineModifierApplied = session.routineModifierApplied,
             echoSettingsRecorded = session.echoSettingsRecorded,
+            bodyweightAtStart = session.bodyweightAtStart,
         )
     }
 }

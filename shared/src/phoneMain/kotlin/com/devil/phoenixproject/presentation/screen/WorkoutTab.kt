@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.PersonalRecordRepository
 import com.devil.phoenixproject.domain.model.BodyweightVariantOption
@@ -76,6 +77,7 @@ import com.devil.phoenixproject.domain.model.RackLoadAdjustment
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.UserPreferences
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutState
@@ -114,6 +116,10 @@ import projectphoenix.shared.generated.resources.action_tag
 import projectphoenix.shared.generated.resources.add_exercise
 import projectphoenix.shared.generated.resources.add_to_workout
 import projectphoenix.shared.generated.resources.bodyweight_effective_load
+import projectphoenix.shared.generated.resources.bodyweight_basis
+import projectphoenix.shared.generated.resources.restart_timer
+import projectphoenix.shared.generated.resources.hang_minimum_reached
+import projectphoenix.shared.generated.resources.hang_stopped
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_includes
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_more
 import projectphoenix.shared.generated.resources.bodyweight_no_weight_volume
@@ -398,14 +404,14 @@ fun WorkoutTab(
                 is WorkoutState.Countdown -> {
                     if (!workoutParameters.isJustLift) {
                         val currentExercise = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)
-                        val nextWeightPerCable = workoutParameters.weightPerCableKg
+                        val nextWeightPerCable = workoutParameters.weightPerCableKg.takeUnless { isCurrentExerciseBodyweight }
                         CountdownCard(
                             countdownSecondsRemaining = workoutState.secondsRemaining,
                             nextExerciseName = currentExercise?.exercise?.name ?: "Exercise",
                             nextExerciseWeight = nextWeightPerCable,
                             nextExerciseReps = workoutParameters.reps,
                             isNextSetAmrap = workoutParameters.isAMRAP,
-                            nextExerciseMode = workoutParameters.programMode.displayName,
+                            nextExerciseMode = if (isCurrentExerciseBodyweight) "Bodyweight" else workoutParameters.programMode.displayName,
                             currentExerciseIndex = if (loadedRoutine != null) currentExerciseIndex else null,
                             totalExercises = loadedRoutine?.exercises?.size,
                             formatWeight = { weight -> formatWeight(weight, weightUnit) },
@@ -428,6 +434,7 @@ fun WorkoutTab(
                         formatWeight = formatWeight,
                         rackLoadAdjustment = rackLoadAdjustment,
                         onConfirm = onConfirmBodyweightSetResult,
+                        onRestart = onResetExerciseTimer,
                     )
                 }
 
@@ -1220,6 +1227,7 @@ private fun BodyweightRepEntryDialog(
     formatWeight: (Float, WeightUnit) -> String,
     rackLoadAdjustment: RackLoadAdjustment = RackLoadAdjustment(),
     onConfirm: (Int, BodyweightVariantOption) -> Unit,
+    onRestart: () -> Unit,
 ) {
     var repsText by remember(entry.exerciseKey, entry.currentSet) {
         mutableStateOf(entry.plannedReps.takeIf { it > 0 }?.toString() ?: "")
@@ -1229,7 +1237,7 @@ private fun BodyweightRepEntryDialog(
     }
     var expanded by remember { mutableStateOf(false) }
 
-    val reps = repsText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    val reps = if (entry.isTimedHang) 1 else repsText.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val effectiveWeightKg = BodyweightVolumeCalculator.effectiveWeight(
         bodyWeightKg = entry.bodyWeightKg,
         percentage = selectedVariant.percentage,
@@ -1246,9 +1254,21 @@ private fun BodyweightRepEntryDialog(
 
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(stringResource(Res.string.bodyweight_reps_title)) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 24.dp),
+        title = {
+            val title = when {
+                !entry.isTimedHang -> Res.string.bodyweight_reps_title
+                entry.routineEndReason == SetEndReason.TIMER_EXPIRED -> Res.string.hang_minimum_reached
+                else -> Res.string.hang_stopped
+            }
+            Text(stringResource(title))
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.medium),
+            ) {
                 Text(
                     stringResource(
                         Res.string.bodyweight_set_progress,
@@ -1260,57 +1280,70 @@ private fun BodyweightRepEntryDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                OutlinedTextField(
-                    value = repsText,
-                    onValueChange = { value ->
-                        repsText = value.filter { it.isDigit() }.take(3)
-                    },
-                    label = { Text(stringResource(Res.string.bodyweight_reps_completed)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = it },
-                ) {
+                if (!entry.isTimedHang) {
                     OutlinedTextField(
-                        value = selectedVariant.label,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text(stringResource(Res.string.bodyweight_variant)) },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth(),
+                        value = repsText,
+                        onValueChange = { value ->
+                            repsText = value.filter { it.isDigit() }.take(3)
+                        },
+                        label = { Text(stringResource(Res.string.bodyweight_reps_completed)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    ExposedDropdownMenu(
+                }
+
+                if (entry.variants.size > 1) {
+                    ExposedDropdownMenuBox(
                         expanded = expanded,
-                        onDismissRequest = { expanded = false },
+                        onExpandedChange = { expanded = it },
                     ) {
-                        entry.variants.forEach { variant ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        stringResource(
-                                            Res.string.bodyweight_variant_percent,
-                                            variant.label,
-                                            (variant.percentage * 100).toInt(),
-                                        ),
-                                    )
-                                },
-                                onClick = {
-                                    selectedVariant = variant
-                                    expanded = false
-                                },
-                            )
+                        OutlinedTextField(
+                            value = selectedVariant.label,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(stringResource(Res.string.bodyweight_variant)) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier
+                                .menuAnchor()
+                                .fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false },
+                        ) {
+                            entry.variants.forEach { variant ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                Res.string.bodyweight_variant_percent,
+                                                variant.label,
+                                                "${(variant.percentage * 100).toInt()}%",
+                                            ),
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedVariant = variant
+                                        expanded = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
 
                 if (entry.bodyWeightKg > 0f) {
+                    Text(
+                        stringResource(
+                            Res.string.bodyweight_basis,
+                            "${(selectedVariant.percentage * 100).toInt()}%",
+                            formatWeight(entry.bodyWeightKg, weightUnit),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(
                         stringResource(
                             Res.string.bodyweight_effective_load,
@@ -1344,6 +1377,11 @@ private fun BodyweightRepEntryDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+        },
+        dismissButton = {
+            if (entry.canRestartTimer) {
+                TextButton(onClick = onRestart) { Text(stringResource(Res.string.restart_timer)) }
             }
         },
         confirmButton = {

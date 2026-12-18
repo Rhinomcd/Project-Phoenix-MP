@@ -1,0 +1,8 @@
+The spoken countdown uses the English David clips 1 through 5 from BigWigs.
+David Bain (davidbain) released the recording under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+https://freesound.org/people/davidbain/sounds/259705/
+https://github.com/BigWigsMods/BigWigs/tree/0fd0ed41efdd5a6f639c2af822e1b09512522d04/Media/Sounds/David
+
+BigWigs split the recording into individual Ogg files. Android uses those
+files and iOS uses PCM copies in Core Audio Format.

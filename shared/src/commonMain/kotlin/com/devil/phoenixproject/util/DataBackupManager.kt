@@ -1772,6 +1772,12 @@ abstract class BaseDataBackupManager(
                                                         // Imported backup records have no trusted load provenance.
                                                         routineModifierApplied = 1L,
                                                     )
+                                                    session.bodyweightAtStart?.let {
+                                                        queries.updateSessionBodyweightAtStart(
+                                                            id = session.id,
+                                                            bodyweightAtStart = if (it) 1L else 0L,
+                                                        )
+                                                    }
                                                     if (echoSettingsRecorded) {
                                                         queries.updateSessionEchoSettingsRecorded(
                                                             id = session.id,
@@ -3743,6 +3749,7 @@ abstract class BaseDataBackupManager(
             baselineHeartRateBpm = session.baselineHeartRateBpm?.toInt(),
             routineModifierApplied = session.routineModifierApplied == 1L,
             echoSettingsRecorded = session.echoSettingsRecorded == 1L,
+            bodyweightAtStart = session.bodyweightAtStart?.let { it == 1L },
         )
     }
 

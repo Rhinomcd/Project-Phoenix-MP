@@ -9,6 +9,10 @@ This file provides guidance to Claude Code (claude.ai/code) and other coding age
 - All weight fields are **per cable** unless the name says *Total*. Never treat a machine total (200/220 kg) as a per-cable value.
 - Never use `INSERT OR REPLACE` on a table with FK children. REPLACE deletes the old row, and `ON DELETE CASCADE` children (e.g. of `WorkoutSession`, `Exercise`) go with it. Use `INSERT OR IGNORE` + `UPDATE` instead.
 
+## Merging PRs
+
+Ryan authorizes full send by default for work in `Rhinomcd/Project-Phoenix-MP`. Prove the change, get an independent review, address findings and wait for the current head to pass the merge gate. Then squash-merge into `main` without asking again. Honor explicit requests to stop at review. This permission covers Ryan’s fork only. Public releases and upstream changes require a separate request.
+
 ## Project Overview
 
 Kotlin Multiplatform app for controlling Phoenix Trainer workout machines via BLE. Community rescue project to keep machines functional after company bankruptcy.
@@ -72,7 +76,8 @@ Android uses `routine.feed.repo`, `routine.feed.path`, and `routine.feed.token` 
 iOS uses `ROUTINE_FEED_REPO`, `ROUTINE_FEED_PATH`, and `ROUTINE_FEED_TOKEN` in the ignored `iosApp/PhoenixApp/Config/RoutineFeed.xcconfig`; copy the adjacent example.
 The feed is compiled into every build and stays inert unless all three values are non-blank. tvOS always disables it.
 The last processed SHA of each file path persists per profile; any change to a file, including a revert, re-imports it.
-`RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; reported until the file changes or leaves the feed) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
+`RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; retried when the file or installed exercise IDs or names change) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
+The feed downloads the Git blob named by the listing SHA. A retry of an unchanged rejected file adds missing routines only. It saves the processed SHA before clearing the rejection, including during recovery after an interrupted write. Training-cycle templates do not reserve CSV routine names. An edit that conflicts at commit keeps that file rejected and lets later files import. A retry records its new IDs before the transaction so a restart can restore the date without overwriting a saved routine. Android waits for that write to reach disk. If it fails, the import stops before inserting any rows for that file. Recovery reads the date from the saved path even if the file has since changed or disappeared. A failed retry download stays pending while new files import. Publish a changed CSV to replace a matching routine, or use the manual CSV import preview to review an overwrite.
 
 ### Fitness hub push (personal builds)
 
@@ -152,6 +157,8 @@ The schema version is derived from the migration files (highest `N.sqm` + 1). Do
 5. Required repo secrets, by group: release (`RELEASE_PAT`); Supabase (`SUPABASE_URL`, `SUPABASE_ANON_KEY`); Android signing (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`); Play (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`); Apple signing (`BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `KEYCHAIN_PASSWORD`, `PROVISION_PROFILE_BASE64`, `PROVISIONING_PROFILE_NAME`, `TEAM_ID`); TV-only signing profile (`TVOS_PROVISION_PROFILE_BASE64`, `TVOS_PROVISIONING_PROFILE_NAME`); Watch app signing profile, for the embedded `<iOS bundle id>.watchkitapp` (`WATCH_PROVISION_PROFILE_BASE64`, `WATCH_PROVISIONING_PROFILE_NAME`; the iOS workflows fail without them); App Store Connect (`APPSTORE_API_KEY`, `APPSTORE_API_KEY_ID`, `APPSTORE_ISSUER_ID`, `APP_APPLE_ID`, `TESTFLIGHT_GROUP_NAME`).
 6. Dispatch `.github/workflows/release-all-existing.yml` from `main` to ship fresh fixes under an existing GitHub release tag. It pins the dispatched main SHA for tests and all selected platforms, including TV, and checks that Android, shared, iOS, and tvOS marketing versions match the selected tag before testing or building. The tag stays unchanged; existing platform build-number logic supplies new builds. The summary records the source SHA, and TV checks it against the checkout and exported artifact.
 
+A build using schema 67 cannot reopen schema 68. Keep a schema-68 recovery build available and follow [retained-install recovery](docs/qa/persisted-file-upgrade.md#recovery-across-schema-67-and-68).
+
 ### Pending release gates (reliability work, #832; mobile tag v1.0.3 shipped 2026-09-25)
 `release-all` does not enforce these. Complete them, then delete this subsection, before dispatching the next release:
 1. Deploy the portal first: the additive migration `20260920120000_sync_reliability_contract.sql`, both mobile sync Edge Functions and their portal callers, released together. Then verify the deployed contract with controlled accounts: component-safe writes, permanent workout deletion, exact acknowledgements, ownership transfer and event replay, and cycle rejection/nullable-field behaviour.
@@ -162,6 +169,7 @@ The schema version is derived from the migration files (highest `N.sqm` + 1). Do
 6. Install a minified release APK (R8 keep rules were narrowed in #960; PR CI builds debug only) and verify on device: BLE connect and a workout, sync push/pull, backup export/import, settings persistence across restart, CSV import/export, and a Health Connect write.
 7. Custom equipment (#1227): deploy the portal's `CUSTOM_EQUIPMENT` profile-preference section first (additive migration, `profilePreferenceContract.ts`, `mobile-sync-pull` and manifest emission; portal branch `enhancement/1227-custom-equipment`). Until it is deployed the portal rejects the section, so each device keeps its list local and dirty. Devices on 1.0.6 or older treat `U_` custom exercises as bodyweight if they edit them, so the release notes must tell users to update every device before editing those exercises.
 8. Polar H10 (#1326): complete [the Polar device release checks](docs/qa/polar-h10-release.md) on Android and iOS with both trainers, including concurrent trainer reconnect and Polar discovery on iOS. Shared CoreBluetooth scan interference remains unverified until that device check passes. Release notes must state that Polar summaries and raw traces are local plus file backup only; portal sync does not restore them.
+9. Add `Dead_Hang` as a bodyweight row in the portal `exercise_catalog` before a public mobile release. Verify that mobile sync preserves its exercise ID. The local session classification survives backup and restore. Portal-only sessions use the exercise catalog until the sync contract carries the classification.
 
 ## Sync Architecture
 

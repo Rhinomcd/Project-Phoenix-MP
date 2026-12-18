@@ -346,11 +346,15 @@ class HrmBleManager(
 
     val currentRecordingSessionId: String? get() = sessionLock.withLock { activeSessionId }
 
-    fun startSessionRecording(sessionId: String, phase: String = "WARMUP"): Unit = sessionLock.withLock {
+    fun startSessionRecording(
+        sessionId: String,
+        phase: String = "WARMUP",
+        discardedSessionId: String? = null,
+    ): Unit = sessionLock.withLock {
         if (_isCooldownActive.value) stopCooldown()
         pendingCooldownRequest = null
         committedSessionIds.remove(sessionId)
-        recordedSessionId?.let { previousId ->
+        recordedSessionId?.takeUnless { it == discardedSessionId }?.let { previousId ->
             if (activeSessionId != null || bufferedBeatSamples.isNotEmpty() || bufferedEcgSegments.isNotEmpty()) {
                 detachedRecordings[previousId] = DetachedRecording(
                     bufferedBeatSamples.toList(), bufferedEcgSegments.toList(), getSessionSummary(previousId),

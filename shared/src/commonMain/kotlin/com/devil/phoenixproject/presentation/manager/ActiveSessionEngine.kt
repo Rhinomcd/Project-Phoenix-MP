@@ -18,6 +18,7 @@ import com.devil.phoenixproject.data.integration.intervals.PendingChildReplay
 import com.devil.phoenixproject.data.integration.intervals.PendingChildWrite
 import com.devil.phoenixproject.data.integration.intervals.RoutineCompletionFinalizer
 import com.devil.phoenixproject.data.integration.intervals.RoutineCompletionRequest
+import com.devil.phoenixproject.data.local.SupplementalCatalogSeed.DEAD_HANG_ID
 import com.devil.phoenixproject.data.preferences.PreferencesManager
 import com.devil.phoenixproject.data.preferences.toDocument
 import com.devil.phoenixproject.data.preferences.toLegacySingleExerciseDefaults
@@ -6012,20 +6013,14 @@ class ActiveSessionEngine(
     }
 
     /**
-     * Issue #1182: the shared persistence rule for the session's MEASURED column. Echo sets
-     * record the achieved load — the accepted working-window measured peak per cable — with
-     * the existing non-null 0 sentinel when unmeasured; never the summary's compatibility
-     * fallback heaviest (warmup transient, or the configured seed for an empty window), which
-     * is not a measurement and must never be read back as achieved load. Non-Echo keeps the
-     * summary heaviest unchanged. Used by both terminal persistence sites (exit snapshot and
-     * manual stop) so the rule cannot drift between them.
+     * Echo uses a zero sentinel for missing measurements. A bodyweight estimate can
+     * legitimately be zero after assistance, so store null when its inputs were missing.
      */
-    private fun WorkoutState.SetSummary.recordedHeaviestKg(isEchoMode: Boolean): Float =
-        if (isEchoMode) {
-            EchoAchievedLoadResolver.fromSummary(this) ?: 0f
-        } else {
-            heaviestLiftKgPerCable
-        }
+    private fun WorkoutState.SetSummary.recordedHeaviestKg(isEchoMode: Boolean): Float? = when {
+        isBodyweight -> heaviestLiftKgPerCable.takeIf { hasBodyweightEstimate }
+        isEchoMode -> EchoAchievedLoadResolver.fromSummary(this) ?: 0f
+        else -> heaviestLiftKgPerCable
+    }
 
     /**
      * Apply bodyweight volume overrides to a set summary.
@@ -6037,7 +6032,7 @@ class ActiveSessionEngine(
      *
      * @param summary The cable-based set summary to override
      * @param currentExercise The routine exercise context (null-safe; returns summary unchanged)
-     * @param bodyWeightKg User's body weight in kg (0 = not set, returns summary unchanged)
+     * @param bodyWeightKg User's body weight in kg (0 = no estimate available)
      * @return Summary with bodyweight volume applied, or the original summary if not applicable
      */
     internal fun applyBodyweightVolume(
@@ -6048,7 +6043,6 @@ class ActiveSessionEngine(
     ): WorkoutState.SetSummary {
         if (currentExercise == null) return summary
         if (!currentExercise.exercise.isBodyweight) return summary
-        if (bodyWeightKg <= 0f) return summary
 
         val exerciseName = currentExercise.exercise.name
         val repCount = summary.repCount
@@ -6079,6 +6073,8 @@ class ActiveSessionEngine(
         }
 
         return summary.copy(
+            isBodyweight = true,
+            hasBodyweightEstimate = bodyWeightKg > 0f && resolvedPercentage > 0f,
             peakLoadKgPerCable = effectiveWeight,
             avgLoadKgPerCable = effectiveWeight,
             totalVolumeKg = volume,
@@ -6105,7 +6101,7 @@ class ActiveSessionEngine(
         val entry = coordinator._workoutState.value as? WorkoutState.BodyweightRepEntry ?: return
         val lease = executionGuard.currentLease ?: return
         val completion = bodyweightCompletionGate.pendingFor(lease) ?: return
-        val coercedReps = reps.coerceAtLeast(0)
+        val coercedReps = if (entry.isTimedHang) 1 else reps.coerceAtLeast(0)
         // The delayed bodyweight gate owns the immutable activation/completion facts.
         // Confirmation may change only the final rep count; never re-read coordinator state here.
         val finalCompletion = completion.copy(actualReps = coercedReps)
@@ -6136,7 +6132,10 @@ class ActiveSessionEngine(
         )
     }
 
-    private suspend fun showBodyweightRepEntry(currentExercise: RoutineExercise) {
+    private val RoutineExercise.isTimedDeadHang: Boolean
+        get() = exercise.id == DEAD_HANG_ID && exercise.isBodyweight && executionTimedDurationSeconds != null
+
+    private suspend fun showBodyweightRepEntry(currentExercise: RoutineExercise, routineEndReason: SetEndReason?) {
         val exerciseName = currentExercise.exercise.displayName.takeIf { it.isNotBlank() }
             ?: currentExercise.exercise.name
         val variants = BodyweightVolumeCalculator.getVariantsForExercise(currentExercise.exercise.name)
@@ -6157,6 +6156,8 @@ class ActiveSessionEngine(
 
         coordinator._workoutState.value = WorkoutState.BodyweightRepEntry(
             exerciseKey = exerciseKey,
+            routineEndReason = routineEndReason,
+            isTimedHang = currentExercise.isTimedDeadHang,
             exerciseName = exerciseName,
             plannedReps = plannedReps,
             currentSet = currentSetIndex + 1,
@@ -8212,6 +8213,7 @@ class ActiveSessionEngine(
         queuedSuccessorToken: NoCurrentSuccessorToken? = null,
         queuedStartCandidate: QueuedStartCandidate? = null,
         autoStartReadyCue: Boolean = false,
+        restartBodyweight: ExecutionLease? = null,
     ): ExecutionLease? {
         if (retryRequest != null && !ownsAcceptedRetryStartClaim(retryRequest)) return null
         if ((queuedSuccessorToken == null) != (queuedStartCandidate == null)) return null
@@ -8260,6 +8262,7 @@ class ActiveSessionEngine(
             return null
         }
         val isBodyweightAtStart = currentExercise?.exercise?.isBodyweight ?: false
+        if (restartBodyweight != null && (!isBodyweightAtStart || readyProfile.profile.id != restartBodyweight.profileId)) return null
         val requiresMachine = !isBodyweightAtStart
         if (requiresMachine) {
             machineStartRejection()?.let { reason ->
@@ -8312,6 +8315,7 @@ class ActiveSessionEngine(
                 candidateStillCurrent = { restoredRetryCandidateStillCurrent(retryRequest) },
             )
 
+            restartBodyweight != null -> executionGuard.beginSuccessorExecution(restartBodyweight, executionSeed)
             retryRequest != null -> executionGuard.beginSuccessorExecution(retryRequest.expectedSource, executionSeed)
 
             queuedSuccessorToken != null -> executionGuard.beginNoCurrentSuccessorExecution(
@@ -8346,6 +8350,7 @@ class ActiveSessionEngine(
         bodyweightCompletionGate.beginExecution(lease)
         hrmBleManager?.startSessionRecording(
             sessionId = lease.sessionId,
+            discardedSessionId = restartBodyweight?.sessionId,
             phase = if (coordinator._repCount.value.warmupReps > 0 && !coordinator._repCount.value.isWarmupComplete) "WARMUP" else "WORKING_SET",
         )
         if (!installBiomechanicsContext(lease)) return null
@@ -8618,14 +8623,7 @@ class ActiveSessionEngine(
 
                     if (!coordinator.skipCountdownRequested) {
                         startMotionStartDetection(lease)
-                        for (i in 5 downTo 1) {
-                            if (coordinator.skipCountdownRequested) break
-                            if (!executionGuard.isCurrent(lease)) return@launch
-                            coordinator._workoutState.value = WorkoutState.Countdown(i)
-                            delay(1000)
-                            if (!hasCurrentAuthority(lease, "bodyweight_countdown_after_delay")) return@launch
-                        }
-                        if (!hasCurrentAuthority(lease, "bodyweight_countdown_motion_cleanup")) return@launch
+                        if (!runStartCountdown(lease)) return@launch
                         stopMotionStartDetection()
                     }
 
@@ -8873,14 +8871,7 @@ class ActiveSessionEngine(
 
                 if (!coordinator.skipCountdownRequested && !isJustLiftMode) {
                     startMotionStartDetection(lease)
-                    for (i in 5 downTo 1) {
-                        if (coordinator.skipCountdownRequested) break
-                        if (!executionGuard.isCurrent(lease)) return@launch
-                        coordinator._workoutState.value = WorkoutState.Countdown(i)
-                        delay(1000)
-                        if (!hasCurrentAuthority(lease, "cable_countdown_after_delay")) return@launch
-                    }
-                    if (!hasCurrentAuthority(lease, "cable_countdown_motion_cleanup")) return@launch
+                    if (!runStartCountdown(lease)) return@launch
                     stopMotionStartDetection()
                 }
 
@@ -9285,6 +9276,21 @@ class ActiveSessionEngine(
         Logger.d { "skipCountdown: Countdown skip requested" }
     }
 
+    private suspend fun runStartCountdown(lease: ExecutionLease): Boolean {
+        val deadline = elapsedRealtimeProvider() + 5_000L
+        var lastTickedSecond = -1
+        while (!coordinator.skipCountdownRequested) {
+            if (!executionGuard.isCurrent(lease)) return false
+            val now = elapsedRealtimeProvider()
+            val seconds = computeRemainingSeconds(deadline, now)
+            if (seconds == 0) break
+            coordinator._workoutState.value = WorkoutState.Countdown(seconds)
+            lastTickedSecond = emitExerciseCountdownTickIfNeeded(lease, seconds, lastTickedSecond, isPaused = false)
+            delay((deadline - elapsedRealtimeProvider() - (seconds - 1) * 1_000L).coerceAtLeast(1L))
+        }
+        return executionGuard.isCurrent(lease)
+    }
+
     /**
      * Issue #237: Start motion-start detection during countdown.
      * Collects metricsFlow and feeds load values to the MotionStartDetector.
@@ -9414,7 +9420,13 @@ class ActiveSessionEngine(
                     ),
                 )
             }
-        return facts.complete(lease, reason, actualReps)
+        val completion = facts.complete(lease, reason, actualReps)
+        // A manual stop ends the interval. Timer expiry can be a minimum the lifter holds past.
+        return if (facts.isBodyweight && facts.isTimed && reason == SetEndReason.USER_STOPPED) {
+            completion.copy(stoppedAtMs = wallClockMillisProvider())
+        } else {
+            completion
+        }
     }
 
     /**
@@ -9554,10 +9566,11 @@ class ActiveSessionEngine(
         }
         // A reset zeroes workoutStartTime; never let that reach the row as a 1970 start with an
         // epoch-sized duration. Fall back to the first collected sample, then to "now, 0 ms".
+        val completedAtMs = completion.stoppedAtMs ?: wallClockMillisProvider()
         val timing = SessionTiming.resolve(
             workoutStartMs = coordinator.workoutStartTime,
             warmupCompleteMs = coordinator.warmupCompleteTimeMs,
-            nowMs = wallClockMillisProvider(),
+            nowMs = completedAtMs,
             fallbackStartMs = metrics.firstOrNull()?.timestamp,
         )
         if (!timing.startKnown) {
@@ -9566,7 +9579,7 @@ class ActiveSessionEngine(
             }
         }
         val savedWeightKg = if (lease.isBodyweight) {
-            summary.heaviestLiftKgPerCable.takeIf { it > 0f } ?: recordedWeightPerCableKg
+            summary.heaviestLiftKgPerCable
         } else {
             recordedWeightPerCableKg
         }
@@ -9594,6 +9607,7 @@ class ActiveSessionEngine(
         val polarSummary = hrmBleManager?.freezeSessionRecording(lease.sessionId)
         val session = WorkoutSession(
             id = lease.sessionId,
+            bodyweightAtStart = lease.isBodyweight,
             timestamp = timing.startMs,
             mode = if (swappedEchoToBodyweight) ProgramMode.OldSchool.displayName else setMode.displayName,
             reps = params.reps,
@@ -9681,7 +9695,7 @@ class ActiveSessionEngine(
                 actualWeightKg = completedSetWeightKg,
                 loggedRpe = coordinator._currentSetRpe.value,
                 isPr = false,
-                completedAt = wallClockMillisProvider(),
+                completedAt = completedAtMs,
                 setEndReason = completion.reason,
                 routineExerciseId = context.completionFacts.routineIdentity?.routineExerciseId,
                 attemptNumber = context.completionFacts.attemptNumber,
@@ -9690,6 +9704,7 @@ class ActiveSessionEngine(
             null
         }
         val presentationSummary = summary.copy(
+            durationMs = if (completion.isBodyweight && completion.isTimed) timing.durationMs else summary.durationMs,
             qualitySummary = qualitySummary,
             biomechanicsSummary = biomechanicsSummary,
             sessionId = lease.sessionId,
@@ -11348,6 +11363,7 @@ class ActiveSessionEngine(
                 val session = WorkoutSession(
                     timestamp = timing.startMs,
                     mode = legacySetMode.displayName,
+                    bodyweightAtStart = legacyContext?.completionFacts?.isBodyweight ?: summary.isBodyweight,
                     reps = params.reps,
                     weightPerCableKg = recordedWeightPerCableKg,
                     // Only the start frame's Echo settings count as recorded; without a
@@ -11424,7 +11440,7 @@ class ActiveSessionEngine(
                         // Issue #1182: Echo records achieved load (measured peak per cable),
                         // never the configured/command seed; non-Echo is unchanged.
                         actualWeightKg = if (legacySetIsEcho) {
-                            recordedHeaviestKgPerCable
+                            recordedHeaviestKgPerCable ?: 0f
                         } else {
                             recordedWeightPerCableKg
                         },
@@ -11565,19 +11581,12 @@ class ActiveSessionEngine(
         // C1: Atomic compareAndSet prevents TOCTOU race
         if (!coordinator.stopWorkoutInProgress.compareAndSet(expect = false, update = true)) return
 
-        // Issue #320: When user has completed working reps in a real routine AND the set is still
-        // Active, save partial reps and advance to next set instead of discarding.
-        // The Active check is critical: _repCount isn't cleared until the next set starts,
-        // so pressing Back during SetSummary/Resting would also match workingReps > 0 and
-        // double-save the set. Only intercept when genuinely mid-set.
-        // Excludes temp single-exercise routines (temp_single_*) — those should use the
-        // original discard-and-retry behavior since there's no multi-set routine to advance.
-        val isActiveSet = coordinator._workoutState.value is WorkoutState.Active
-        val hasCompletedReps = coordinator._repCount.value.workingReps > 0
-        val isRealRoutine = !isSingleExerciseMode(coordinator)
-
-        if (isActiveSet && hasCompletedReps && isRealRoutine) {
-            Logger.d { "stopAndReturnToSetReady: Issue #320 - workingReps=${coordinator._repCount.value.workingReps} > 0, routing through handleSetCompletion to save reps and advance" }
+        // A timed hang has no working reps until the lifter confirms the hold. Only
+        // intercept active sets because summary and rest still carry the last rep count.
+        val active = coordinator._workoutState.value is WorkoutState.Active
+        val current = coordinator._loadedRoutine.value?.exercises?.getOrNull(coordinator._currentExerciseIndex.value)
+        val hasWork = coordinator._repCount.value.workingReps > 0 || current?.isTimedDeadHang == true
+        if (active && hasWork && !isSingleExerciseMode(coordinator)) {
             // Release stop guard before delegating — handleSetCompletion owns its lease-scoped claim.
             coordinator.stopWorkoutInProgress.value = false
             executionGuard.currentLease?.let { lease ->
@@ -11594,6 +11603,7 @@ class ActiveSessionEngine(
         coordinator.bodyweightTimerJob?.cancel()
         coordinator.bodyweightTimerJob = null
         coordinator._timedExerciseRemainingSeconds.value = null
+        coordinator._isExerciseTimerPaused.value = false
         cancelJustLiftEggTimer()
 
         val lease = executionGuard.currentLease
@@ -12043,6 +12053,7 @@ class ActiveSessionEngine(
                 executionGuard.releaseCompletionClaim(lease)
                 return
             }
+            if (completion.stoppedAtMs != null) hrmBleManager?.freezeSessionRecording(lease.sessionId)
             null
         } else {
             captureExitSnapshot(completion, TerminalPath.AUTO_COMPLETE)
@@ -12054,7 +12065,8 @@ class ActiveSessionEngine(
             // decision while RESET is in flight, before any successor resolution or
             // recommendation can inspect its Normal branch. An unresolved offer alone
             // owns the early Resting state.
-            if (completion.routineIdentity != null) {
+            // A bodyweight interval is provisional until the user saves the reps.
+            if (!shouldPromptBodyweightAtCapture && completion.routineIdentity != null) {
                 val identity = completion.routineIdentity
                 val restDuration = coordinator._loadedRoutine.value
                     ?.exercises
@@ -12102,7 +12114,10 @@ class ActiveSessionEngine(
                         "(exercise=${currentExercise.exercise.name}, set=${coordinator._currentSetIndex.value + 1}, " +
                         "hasDuration=${currentExercise.duration?.let { it > 0 } == true})"
                 }
-                showBodyweightRepEntry(currentExercise)
+                showBodyweightRepEntry(
+                    currentExercise,
+                    routineEndReason = completion.reason.takeIf { completion.routineIdentity != null },
+                )
                 executionGuard.releaseCompletionClaim(lease)
                 return@launchCompletionJob
             }
@@ -12431,6 +12446,16 @@ class ActiveSessionEngine(
         val remainingMs = deadlineElapsedRealtimeMs - nowElapsedRealtimeMs
         if (remainingMs <= 0L) return 0
         return ((remainingMs + 999L) / 1000L).toInt()
+    }
+
+    // Recheck mutable deadlines within 100 ms, waking sooner at a second boundary.
+    private suspend fun delayToTimerBoundary(deadline: Long?, remaining: Int) {
+        if (deadline == null || remaining <= 0) {
+            delay(100L)
+            return
+        }
+        val untilTick = deadline - elapsedRealtimeProvider() - (remaining - 1) * 1_000L
+        delay(untilTick.coerceIn(1L, 100L))
     }
 
     private fun armRestDeadline(
@@ -12784,7 +12809,6 @@ class ActiveSessionEngine(
 
             var lastRenderedSecond = initialRemainingSeconds + 1
             var lastTickedSecond = -1
-            var restEndingEmitted = false
 
             try {
                 // Issue #339: Deadline-based loop so timers catch up after background suspension.
@@ -12814,35 +12838,13 @@ class ActiveSessionEngine(
                         coordinator._restSecondsRemaining.value = remainingSeconds
                     }
 
-                    // The rest-ending warning has its own cue; avoid overlapping it with per-second ticks.
-                    if (!coordinator._isRestPaused.value &&
-                        remainingSeconds in (ExerciseCountdownCuePolicy.REST_ENDING_CUE_REMAINING_SECONDS + 1)..10 &&
-                        remainingSeconds != lastTickedSecond
-                    ) {
+                    if (!coordinator._isRestPaused.value && remainingSeconds != lastTickedSecond) {
                         lastTickedSecond = remainingSeconds
                         val prefs = settingsManager.userPreferences.value
-                        if (prefs.beepsEnabled && prefs.countdownBeepsEnabled) {
+                        if (remainingSeconds in 1..10 && prefs.beepsEnabled && prefs.countdownBeepsEnabled) {
                             coordinator._hapticEvents.emit(HapticEvent.COUNTDOWN_TICK(remainingSeconds))
                             if (!hasExpectedAuthority(lease, "rest_timer_after_countdown_haptic")) return@launch
                         }
-                    }
-
-                    if (remainingSeconds > ExerciseCountdownCuePolicy.REST_ENDING_CUE_REMAINING_SECONDS) {
-                        restEndingEmitted = false
-                    }
-
-                    val prefs = settingsManager.userPreferences.value
-                    if (ExerciseCountdownCuePolicy.shouldEmitRestEndingCue(
-                            remainingSeconds = remainingSeconds,
-                            isPaused = coordinator._isRestPaused.value,
-                            restEndingEmitted = restEndingEmitted,
-                            beepsEnabled = prefs.beepsEnabled,
-                            countdownBeepsEnabled = prefs.countdownBeepsEnabled,
-                        )
-                    ) {
-                        restEndingEmitted = true
-                        coordinator._hapticEvents.emit(HapticEvent.REST_ENDING)
-                        if (!hasExpectedAuthority(lease, "rest_timer_after_ending_haptic")) return@launch
                     }
 
                     if (planOwnedPresentation != null) {
@@ -12899,7 +12901,7 @@ class ActiveSessionEngine(
                         }
                     }
 
-                    delay(100)
+                    delayToTimerBoundary(coordinator.restDeadlineElapsedRealtimeMs, remainingSeconds)
                 }
             } finally {
                 if (installedPlan != null && timerJob != null) {
@@ -13588,7 +13590,7 @@ class ActiveSessionEngine(
                         break
                     }
 
-                    delay(100)
+                    delayToTimerBoundary(coordinator.justLiftRestDeadlineElapsedRealtimeMs, remaining)
                 }
 
                 coordinator._justLiftRestCountdown.value = 0
@@ -14726,6 +14728,9 @@ class ActiveSessionEngine(
         startExerciseTimer(lease, durationSeconds, warmupReps = 0)
     }
 
+    private var exerciseDeadlineMs = 0L
+    private var pausedExerciseMs = 0L
+
     private fun startExerciseTimer(
         lease: ExecutionLease,
         durationSeconds: Int,
@@ -14745,39 +14750,28 @@ class ActiveSessionEngine(
             }
 
             if (!hasCurrentAuthority(lease, "exercise_timer_initial_state")) return@launch
-            coordinator._timedExerciseRemainingSeconds.value = durationSeconds
-            var lastObservedRemaining = durationSeconds
-            var lastTickedSecond = emitExerciseCountdownTickIfNeeded(
-                lease = lease,
-                remainingSeconds = durationSeconds,
-                lastTickedSecond = -1,
-            )
-            while ((coordinator._timedExerciseRemainingSeconds.value ?: 0) > 0) {
-                if (!hasCurrentAuthority(lease, "exercise_timer_tick")) return@launch
+            exerciseDeadlineMs = elapsedRealtimeProvider() + durationSeconds * 1_000L
+            var lastObservedRemaining = 0
+            var lastTickedSecond = -1
+            while (hasCurrentAuthority(lease, "exercise_timer_tick")) {
                 if (coordinator._isExerciseTimerPaused.value) {
                     delay(100L)
                     continue
                 }
-                delay(1000L)
-                if (!hasCurrentAuthority(lease, "exercise_timer_after_delay")) return@launch
-                if (!coordinator._isExerciseTimerPaused.value) {
-                    var remaining = 0
-                    coordinator._timedExerciseRemainingSeconds.update { current ->
-                        remaining = ((current ?: 0) - 1).coerceAtLeast(0)
-                        remaining
-                    }
-                    lastTickedSecond = ExerciseCountdownCuePolicy.lastTickedSecondAfterRemainingChange(
-                        previousRemainingSeconds = lastObservedRemaining,
-                        currentRemainingSeconds = remaining,
-                        lastTickedSecond = lastTickedSecond,
-                    )
-                    lastObservedRemaining = remaining
+                val deadline = exerciseDeadlineMs
+                val remaining = computeRemainingSeconds(deadline)
+                if (remaining <= 0) break
+                coordinator._timedExerciseRemainingSeconds.value = remaining
+                lastTickedSecond = ExerciseCountdownCuePolicy.lastTickedSecondAfterRemainingChange(
+                    lastObservedRemaining, remaining, lastTickedSecond,
+                )
+                if (remaining != lastObservedRemaining) {
                     lastTickedSecond = emitExerciseCountdownTickIfNeeded(
-                        lease = lease,
-                        remainingSeconds = remaining,
-                        lastTickedSecond = lastTickedSecond,
+                        lease, remaining, lastTickedSecond, coordinator._isExerciseTimerPaused.value,
                     )
                 }
+                lastObservedRemaining = remaining
+                delayToTimerBoundary(deadline, remaining)
             }
             if (!hasCurrentAuthority(lease, "exercise_timer_completion")) return@launch
             coordinator._timedExerciseRemainingSeconds.value = 0
@@ -14791,12 +14785,13 @@ class ActiveSessionEngine(
         lease: ExecutionLease,
         remainingSeconds: Int,
         lastTickedSecond: Int,
+        isPaused: Boolean,
     ): Int {
         if (!hasCurrentAuthority(lease, "exercise_countdown_haptic")) return lastTickedSecond
         val prefs = settingsManager.userPreferences.value
         if (ExerciseCountdownCuePolicy.shouldEmitTick(
                 remainingSeconds = remainingSeconds,
-                isPaused = coordinator._isExerciseTimerPaused.value,
+                isPaused = isPaused,
                 lastTickedSecond = lastTickedSecond,
                 beepsEnabled = prefs.beepsEnabled,
                 countdownBeepsEnabled = prefs.countdownBeepsEnabled,
@@ -14816,6 +14811,8 @@ class ActiveSessionEngine(
      */
     fun pauseExerciseTimer() {
         if (coordinator._timedExerciseRemainingSeconds.value == null) return
+        if (coordinator._isExerciseTimerPaused.value) return
+        pausedExerciseMs = (exerciseDeadlineMs - elapsedRealtimeProvider()).coerceAtLeast(0L)
         coordinator._isExerciseTimerPaused.value = true
         Logger.d(tag = "ActiveSessionEngine") { "pauseExerciseTimer: paused" }
     }
@@ -14825,18 +14822,36 @@ class ActiveSessionEngine(
      */
     fun resumeExerciseTimer() {
         if (coordinator._timedExerciseRemainingSeconds.value == null) return
+        if (!coordinator._isExerciseTimerPaused.value) return
+        exerciseDeadlineMs = elapsedRealtimeProvider() + pausedExerciseMs
         coordinator._isExerciseTimerPaused.value = false
         Logger.d(tag = "ActiveSessionEngine") { "resumeExerciseTimer: resumed" }
     }
 
-    /**
-     * Reset the exercise timer to its original duration and unpause. Pure state manipulation — no BLE commands.
-     * Does NOT cancel the bodyweightTimerJob; the loop will pick up the new remaining value.
-     */
     fun resetExerciseTimer() {
+        val entry = coordinator._workoutState.value as? WorkoutState.BodyweightRepEntry
+        if (entry != null) {
+            val lease = executionGuard.currentLease ?: return
+            val pending = bodyweightCompletionGate.pendingFor(lease) ?: return
+            val identity = pending.routineIdentity ?: return
+            if (!pending.isBodyweight || !entry.canRestartTimer || entry.routineEndReason != pending.reason ||
+                identity.routineSessionId != coordinator.currentRoutineSessionId ||
+                identity.exerciseIndex != coordinator._currentExerciseIndex.value ||
+                identity.setIndex != coordinator._currentSetIndex.value ||
+                coordinator.stopWorkoutInProgress.value || !executionGuard.tryClaimCompletion(pending)
+            ) return
+            // A fresh execution discards the missed interval, including time spent in the dialog.
+            try {
+                startWorkoutInternal(skipCountdown = false, isJustLiftMode = false, retryRequest = null, restartBodyweight = lease)
+            } finally {
+                executionGuard.releaseCompletionClaim(lease)
+            }
+            return
+        }
         if (coordinator._timedExerciseRemainingSeconds.value == null) return
         val original = coordinator.exerciseTimerOriginalDuration
         if (original <= 0) return
+        exerciseDeadlineMs = elapsedRealtimeProvider() + original * 1_000L
         coordinator._isExerciseTimerPaused.value = false
         coordinator._timedExerciseRemainingSeconds.value = original
         Logger.d(tag = "ActiveSessionEngine") { "resetExerciseTimer: reset to ${original}s" }

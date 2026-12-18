@@ -1534,6 +1534,7 @@ class SqlDelightSyncRepository(
         routineModifierApplied: Long,
         baselineHeartRateBpm: Long?,
         echoSettingsRecorded: Long,
+        bodyweightAtStart: Long?,
     ): WorkoutSession = WorkoutSession(
         id = id,
         timestamp = timestamp,
@@ -1599,6 +1600,7 @@ class SqlDelightSyncRepository(
         maxTorsoRollDeg = maxTorsoRollDeg?.toFloat(),
         baselineHeartRateBpm = baselineHeartRateBpm?.toInt(),
         echoSettingsRecorded = echoSettingsRecorded == 1L,
+        bodyweightAtStart = bodyweightAtStart?.let { it == 1L },
     )
 
     // === Extended Sync Methods (GAPs 1-9) ===

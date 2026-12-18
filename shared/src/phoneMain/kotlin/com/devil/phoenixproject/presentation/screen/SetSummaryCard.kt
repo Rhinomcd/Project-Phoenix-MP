@@ -187,6 +187,7 @@ fun SetSummaryCard(
     // never the configured seed. A fixed-load set keeps its configured "Set Weight"; an Echo
     // set with no accepted measurement shows "Load unavailable" (not the seed, not 0).
     // The exact rendered label/value/unit live in AchievedLoadPresentation so they stay testable.
+    val displayMode = if (summary.isBodyweight) "Bodyweight" else workoutMode
     val primary = AchievedLoadPresentation.setSummaryPrimary(summary, weightUnit)
     val setWeightLabel = primary.label
     val setWeightValueText: String = primary.valueText
@@ -262,7 +263,7 @@ fun SetSummaryCard(
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                "Total volume ($unitLabel)",
+                                if (summary.isBodyweight) "Estimated volume ($unitLabel)" else "Total volume ($unitLabel)",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                             )
@@ -341,26 +342,28 @@ fun SetSummaryCard(
                 // Row 1: Mode and Heaviest Lift
                 ResponsiveStatRow(
                     useTwoColumns = ContentAwareFit.equalColumnsFit(
-                        firstRequiredDp = statCardRequiredDp("Mode", workoutMode, null),
+                        firstRequiredDp = statCardRequiredDp("Mode", displayMode, null),
                         secondRequiredDp = statCardRequiredDp(setWeightLabel, setWeightValueText, setWeightUnitText),
                         spacingDp = rowSpacingDp,
                         availableDp = availableDp,
                     ),
-                    first = { mod -> SummaryStatCard(label = "Mode", value = workoutMode, icon = Icons.Default.GridView, modifier = mod) },
+                    first = { mod -> SummaryStatCard(label = "Mode", value = displayMode, icon = Icons.Default.GridView, modifier = mod) },
                     second = { mod -> SummaryStatCard(label = setWeightLabel, value = setWeightValueText, unit = setWeightUnitText, icon = Icons.Default.FitnessCenter, modifier = mod) },
                 )
 
-                // Row 2: Peak Force (concentric/eccentric)
-                ResponsiveStatRow(
-                    useTwoColumns = ContentAwareFit.equalColumnsFit(
-                        firstRequiredDp = forceCardRequiredDp("Peak Dynamic ($unitLabel)", peakForceItems),
-                        secondRequiredDp = forceCardRequiredDp("Avg Active ($unitLabel)", avgForceItems),
-                        spacingDp = rowSpacingDp,
-                        availableDp = availableDp,
-                    ),
-                    first = { mod -> SummaryForceCard(label = "Peak Dynamic ($unitLabel)", concentricValue = peakConcentric, eccentricValue = peakEccentric, modifier = mod) },
-                    second = { mod -> SummaryForceCard(label = "Avg Active ($unitLabel)", concentricValue = avgConcentric, eccentricValue = avgEccentric, modifier = mod) },
-                )
+                if (!summary.isBodyweight) {
+                    // Row 2: Peak Force (concentric/eccentric)
+                    ResponsiveStatRow(
+                        useTwoColumns = ContentAwareFit.equalColumnsFit(
+                            firstRequiredDp = forceCardRequiredDp("Peak Dynamic ($unitLabel)", peakForceItems),
+                            secondRequiredDp = forceCardRequiredDp("Avg Active ($unitLabel)", avgForceItems),
+                            spacingDp = rowSpacingDp,
+                            availableDp = availableDp,
+                        ),
+                        first = { mod -> SummaryForceCard(label = "Peak Dynamic ($unitLabel)", concentricValue = peakConcentric, eccentricValue = peakEccentric, modifier = mod) },
+                        second = { mod -> SummaryForceCard(label = "Avg Active ($unitLabel)", concentricValue = avgConcentric, eccentricValue = avgEccentric, modifier = mod) },
+                    )
+                }
 
                 // Row 3: Duration and Energy
                 ResponsiveStatRow(

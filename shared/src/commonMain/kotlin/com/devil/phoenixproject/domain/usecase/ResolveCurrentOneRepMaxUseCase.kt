@@ -21,7 +21,7 @@ data class CurrentOneRepMax(
 )
 
 fun WorkoutSession.estimatedOneRepMaxPerCableOrNull(isBodyweight: Boolean = false): Float? {
-    val load = displayHeaviestKgPerCable(isBodyweight).takeIf { it > 0f } ?: return null
+    val load = displayHeaviestKgPerCable(isBodyweight)?.takeIf { it > 0f } ?: return null
     val reps = workingReps.takeIf { it > 0 }
         ?: totalReps.takeIf { it > 0 }
         ?: return null

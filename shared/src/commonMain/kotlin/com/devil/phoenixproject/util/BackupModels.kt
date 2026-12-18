@@ -133,6 +133,7 @@ data class WorkoutSessionBackup(
     val routineModifierApplied: Boolean = true,
     // Older backups default to false: their Echo level/eccentric load are untrusted defaults.
     val echoSettingsRecorded: Boolean = false,
+    val bodyweightAtStart: Boolean? = null,
 )
 
 /**

@@ -10,6 +10,20 @@ import kotlin.test.assertTrue
 class HrmExternalHeartRateTest {
 
     @Test
+    fun restartDropsOnlyTheMissedInterval() {
+        val manager = HrmBleManager()
+        manager.startSessionRecording("saved")
+        manager.onExternalHeartRate(100)
+        manager.startSessionRecording("missed")
+        manager.onExternalHeartRate(140)
+        manager.startSessionRecording("retry", discardedSessionId = "missed")
+        manager.onExternalHeartRate(110)
+        assertEquals(100, manager.getSessionSummary("saved")?.avgHeartRateBpm)
+        assertNull(manager.getSessionSummary("missed"))
+        assertEquals(110, manager.getSessionSummary("retry")?.avgHeartRateBpm)
+    }
+
+    @Test
     fun `external heart rate is live and recorded into the session summary`() {
         val manager = HrmBleManager()
         manager.startSessionRecording("session-1")

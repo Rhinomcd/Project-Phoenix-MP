@@ -1090,7 +1090,7 @@ internal val manifestTables: List<SchemaTableOperation> = listOf(
     // cableCount (m13), profile_id (m21), display_multiplier (m29), rack context (m33),
     // portalOrigin (m48), local/synced_sync_generation (m49),
     // routineModifierApplied (m62; unknown legacy/imported rows fail closed),
-    // baselineHeartRateBpm (m65), echoSettingsRecorded (m66)
+    // baselineHeartRateBpm (m65), echoSettingsRecorded (m66), bodyweightAtStart (m67)
     SchemaTableOperation(
         table = "WorkoutSession",
         createSql = """
@@ -1164,7 +1164,8 @@ internal val manifestTables: List<SchemaTableOperation> = listOf(
                 maxTorsoRollDeg REAL,
                 routineModifierApplied INTEGER NOT NULL DEFAULT 1 CHECK(routineModifierApplied IN (0, 1)),
                 baselineHeartRateBpm INTEGER,
-                echoSettingsRecorded INTEGER NOT NULL DEFAULT 0 CHECK(echoSettingsRecorded IN (0, 1))
+                echoSettingsRecorded INTEGER NOT NULL DEFAULT 0 CHECK(echoSettingsRecorded IN (0, 1)),
+                bodyweightAtStart INTEGER CHECK(bodyweightAtStart IN (0, 1))
             )
         """.trimIndent(),
     ),
@@ -1992,6 +1993,11 @@ internal val manifestColumns: List<SchemaHealOperation> = listOf(
         "WorkoutSession",
         "echoSettingsRecorded",
         "ALTER TABLE WorkoutSession ADD COLUMN echoSettingsRecorded INTEGER NOT NULL DEFAULT 0 CHECK(echoSettingsRecorded IN (0, 1))",
+    ),
+    SchemaHealOperation(
+        "WorkoutSession",
+        "bodyweightAtStart",
+        "ALTER TABLE WorkoutSession ADD COLUMN bodyweightAtStart INTEGER CHECK(bodyweightAtStart IN (0, 1))",
     ),
 
     // ── MetricSample (8 columns) ─────────────────────────────────────────

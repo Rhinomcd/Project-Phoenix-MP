@@ -3,6 +3,7 @@ package com.devil.phoenixproject.domain.usecase
 import com.devil.phoenixproject.data.repository.MAX_RECENT_EXERCISE_SESSIONS
 import com.devil.phoenixproject.data.repository.VelocityOneRepMaxEntity
 import com.devil.phoenixproject.domain.model.WorkoutSession
+import com.devil.phoenixproject.domain.model.displayHeaviestKgPerCable
 import com.devil.phoenixproject.testutil.FakeAssessmentRepository
 import com.devil.phoenixproject.testutil.FakeVelocityOneRepMaxRepository
 import com.devil.phoenixproject.testutil.FakeWorkoutRepository
@@ -120,6 +121,18 @@ class ResolveCurrentOneRepMaxUseCaseTest {
         assertNull(base.copy(weightPerCableKg = 0f).estimatedOneRepMaxPerCableOrNull())
         assertNull(base.copy(workingReps = 0, totalReps = 0).estimatedOneRepMaxPerCableOrNull())
         assertNull(base.copy(workingReps = -1, totalReps = -1).estimatedOneRepMaxPerCableOrNull())
+    }
+
+    @Test
+    fun missingBodyweightCannotBecomeACableLoadOrOneRepMax() {
+        val missing = session(perCableKg = 50f, workingReps = 5, totalReps = 5).copy(bodyweightAtStart = true)
+        assertNull(missing.displayHeaviestKgPerCable())
+        assertNull(missing.estimatedOneRepMaxPerCableOrNull())
+        val legacy = missing.copy(bodyweightAtStart = null)
+        assertNull(legacy.displayHeaviestKgPerCable(isBodyweight = true))
+        assertEquals(50f, legacy.copy(isJustLift = true).displayHeaviestKgPerCable(isBodyweight = true))
+        assertEquals(50f, missing.copy(bodyweightAtStart = false).displayHeaviestKgPerCable(isBodyweight = true))
+        assertEquals(0f, missing.copy(heaviestLiftKg = 0f, counterweightKg = 80f).displayHeaviestKgPerCable())
     }
 
     @Test

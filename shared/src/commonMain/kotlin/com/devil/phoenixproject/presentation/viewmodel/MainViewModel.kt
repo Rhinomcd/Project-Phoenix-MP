@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.viewmodel
 
+import com.devil.phoenixproject.domain.model.elapsedRealtimeMillis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
@@ -555,6 +556,7 @@ class MainViewModel(
      * for construction sites not yet wired.
      */
     private val completionFinalizer: RoutineCompletionFinalizer = RoutineCompletionFinalizer.NoOp,
+    elapsedRealtimeProvider: () -> Long = ::elapsedRealtimeMillis,
 ) : ViewModel() {
 
     // Shared haptic events flow - created here, passed to both GamificationManager and WorkoutSessionManager
@@ -714,6 +716,7 @@ class MainViewModel(
 
     // === Phase 3: WorkoutSessionManager (extracted from this class) ===
     val workoutSessionManager = DefaultWorkoutSessionManager(
+        elapsedRealtimeProvider = elapsedRealtimeProvider,
         bleRepository = bleRepository,
         workoutRepository = workoutRepository,
         exerciseRepository = exerciseRepository,

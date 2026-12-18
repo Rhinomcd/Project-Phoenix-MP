@@ -1140,22 +1140,39 @@ class SqlDelightExerciseRepositoryTest {
     }
 
     @Test
-    fun `bundled catalog source token is bumped for #883`() = runTest {
-        // Acceptance 5's regression lock (#857), deliberately re-pinned for #883: this second
-        // bump is what makes a v1.0.2 install holding the #857 value run the importer exactly
-        // once more so SupplementalCatalogSeed's belt rows land in existing libraries.
-        assertEquals(
-            "free-exercise-db@unlicense-1+issue-857+issue-883",
-            ExerciseImporter.BUNDLED_CATALOG_SOURCE,
+    fun partialCatalogStaysUsableAndRepairsOnlyMissingSupplementalRows() = runTest {
+        executeRaw(
+            "CREATE TRIGGER reject_hang BEFORE INSERT ON Exercise WHEN NEW.id = 'Dead_Hang' " +
+                "BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END",
         )
+        val rows = Json.encodeToString(SupplementalCatalogSeed.rows)
+        assertEquals(SupplementalCatalogSeed.rows.size - 1, importer.importFromFreeExerciseJson(rows).getOrThrow())
+        val prefs = com.devil.phoenixproject.testutil.FakePreferencesManager()
+        prefs.setExerciseCatalogSource(ExerciseImporter.BUNDLED_CATALOG_SOURCE)
+        val gated = SqlDelightExerciseRepository(database, importer, prefs)
+        gated.importExercises().getOrThrow()
+        assertNotNull(gated.getExerciseById("Belt_Squat"))
+        assertNull(gated.getExerciseById("Dead_Hang"))
+        executeRaw("DROP TRIGGER reject_hang")
+        gated.importExercises().getOrThrow()
+        assertNotNull(gated.getExerciseById("Dead_Hang"))
     }
 
     @Test
-    fun `import gate skips the importer once the #857 catalog source token is stored`() = runTest {
+    fun `existing libraries import the two-handed dead hang as bodyweight`() = runTest {
+        assertEquals("free-exercise-db@unlicense-1+issue-857+issue-883+dead-hang", ExerciseImporter.BUNDLED_CATALOG_SOURCE)
+        importer.importFromFreeExerciseJson(Json.encodeToString(SupplementalCatalogSeed.rows)).getOrThrow()
+        val hang = assertNotNull(repository.getExerciseById("Dead_Hang"))
+        assertEquals("Dead Hang", hang.name)
+        assertTrue(hang.isBodyweight)
+    }
+
+    @Test
+    fun `import gate skips the full bundle once the #857 catalog source token is stored`() = runTest {
         // Acceptance 5, exercised against the real gate in SqlDelightExerciseRepository.importExercises()
         // rather than a preferences round-trip: with the stored token equal to BUNDLED_CATALOG_SOURCE
-        // the importer is skipped entirely, so the catalogue survives untouched and no further token
-        // bump or re-import is ever needed. (The gate's open side runs ExerciseImporter.importExercises(),
+        // existing rows survive untouched even when supplemental rows are absent.
+        // (The gate's open side runs ExerciseImporter.importExercises(),
         // whose bundled-JSON resource read cannot execute in android host tests, and the importer's
         // re-import behaviour is covered by `reimport keeps overlay name and aliases and preserves
         // user fields`.)
@@ -1235,7 +1252,7 @@ class SqlDelightExerciseRepositoryTest {
 
     // ===================== Issue #883: belt squat supplemental seed =====================
 
-    private fun seedRowsJson(): String = Json.encodeToString(SupplementalCatalogSeed.rows)
+    private fun seedRowsJson(): String = Json.encodeToString(SupplementalCatalogSeed.beltSquats)
 
     private suspend fun importBeltSeed(): Result<Int> =
         importer.importFromFreeExerciseJson(seedRowsJson())
@@ -1249,7 +1266,7 @@ class SqlDelightExerciseRepositoryTest {
         val merged = importer.mergedCatalogueRows(bundled)
 
         assertEquals(
-            listOf("Barbell_Squat", "Belt_Squat", "Sumo_Belt_Squat", "Belt_Squat_Pulses"),
+            listOf("Barbell_Squat", "Belt_Squat", "Sumo_Belt_Squat", "Belt_Squat_Pulses", "Dead_Hang"),
             merged.map { it.id },
         )
     }

@@ -77,11 +77,15 @@
     <string name="bodyweight_set_progress">%1$s • Set %2$d of %3$d</string>
     <string name="bodyweight_reps_completed">Reps completed</string>
     <string name="bodyweight_variant">Variant</string>
-    <string name="bodyweight_variant_percent">%1$s (%2$d%%)</string>
-    <string name="bodyweight_effective_load">Effective load: %1$s</string>
+    <string name="bodyweight_variant_percent">%1$s (%2$s)</string>
+    <string name="hang_stopped">Save this hold?</string>
+    <string name="hang_minimum_reached">Minimum reached. Save when you let go.</string>
+    <string name="restart_timer">Restart timer</string>
+    <string name="bodyweight_basis">%1$s of %2$s bodyweight</string>
+    <string name="bodyweight_effective_load">Estimated load · %1$s</string>
     <string name="bodyweight_effective_load_includes">Includes: %1$s</string>
     <string name="bodyweight_effective_load_more">+%1$d more</string>
-    <string name="bodyweight_volume">Volume: %1$s</string>
+    <string name="bodyweight_volume">Estimated volume · %1$s</string>
     <string name="bodyweight_no_weight_volume">Body weight is not set, so volume will be saved as 0.</string>
     <string name="weight_recommendation_increase">Increase next set</string>
     <string name="weight_recommendation_decrease">Reduce next set</string>
@@ -902,7 +906,7 @@
     <string name="profile_autostart_countdown">Autostart countdown</string>
     <string name="profile_auto_start_routine">Auto-start routine</string>
     <string name="profile_audio_rep_counter">Audio rep counter</string>
-    <string name="profile_countdown_beeps">Countdown beeps</string>
+    <string name="profile_countdown_beeps">Countdown beeps and spoken numbers</string>
     <string name="profile_rep_completion_sound">Rep completion sound</string>
     <string name="profile_motion_start">Motion-triggered set start</string>
     <string name="profile_gamification">Gamification</string>

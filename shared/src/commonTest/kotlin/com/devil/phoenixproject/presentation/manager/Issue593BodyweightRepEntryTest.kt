@@ -1,9 +1,12 @@
 package com.devil.phoenixproject.presentation.manager
 
+import com.devil.phoenixproject.data.ble.HrmBleManager
 import com.devil.phoenixproject.domain.model.EccentricLoad
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.Exercise
+import com.devil.phoenixproject.domain.model.HapticEvent
 import com.devil.phoenixproject.domain.model.ProgramMode
+import com.devil.phoenixproject.domain.model.RackLoadAdjustment
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
@@ -14,6 +17,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -95,6 +100,219 @@ class Issue593BodyweightRepEntryTest {
             ),
         ),
     )
+
+    @Test
+    fun stoppingAPausedIntervalDoesNotMuteTheNextStart() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            harness.fakeExerciseRepo.addExercise(kbSwings)
+            harness.dwsm.loadRoutine(kbSwingsRoutine(duration = 15))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            harness.dwsm.pauseExerciseTimer()
+            assertTrue(harness.coordinator._isExerciseTimerPaused.value)
+            harness.dwsm.stopAndReturnToSetReady()
+            advanceUntilIdle()
+            val ticks = mutableListOf<Int>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                harness.coordinator.hapticEvents.collect { event ->
+                    if (event is HapticEvent.COUNTDOWN_TICK) ticks.add(event.secondsRemaining)
+                }
+            }
+            harness.dwsm.startWorkout(skipCountdown = false)
+            advanceTimeBy(5_000)
+            assertEquals(listOf(5, 4, 3, 2, 1), ticks)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun restartingAnEarlyHangStopDropsTheAttemptAndKeepsTheSameSet() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            val routine = kbSwingsRoutine(duration = 20, setsPerExercise = 2, repsPerSet = 1, weightKg = 0f)
+            harness.fakeExerciseRepo.addExercise(hang)
+            harness.dwsm.loadRoutine(routine.copy(exercises = listOf(routine.exercises.single().copy(exercise = hang))))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceTimeBy(3_000)
+            harness.dwsm.stopAndReturnToSetReady()
+            runCurrent()
+            harness.dwsm.resetExerciseTimer()
+            runCurrent()
+            assertEquals(WorkoutState.Countdown(5), harness.coordinator.workoutState.value)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(20, harness.coordinator._timedExerciseRemainingSeconds.value)
+            advanceTimeBy(20_000)
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            assertEquals(1, entry.currentSet)
+            assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
+            harness.dwsm.confirmBodyweightSetResult(1, entry.selectedVariant)
+            runCurrent()
+            assertEquals(1, harness.fakeWorkoutRepo.allSessions().single().workingReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun earlyDeadHangStopSavesOneHoldEvenIfTheCallerSendsZero() = runTest {
+        var offset = 0L
+        val hrm = HrmBleManager(scope = backgroundScope)
+        val harness = DWSMTestHarness(this, hrmBleManager = hrm, wallClockMillisProvider = { offset + testScheduler.currentTime })
+        try {
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            val routine = kbSwingsRoutine(duration = 20, repsPerSet = 1, weightKg = 0f)
+            harness.fakeExerciseRepo.addExercise(hang)
+            harness.dwsm.loadRoutine(routine.copy(exercises = listOf(routine.exercises.single().copy(exercise = hang))))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            hrm.onExternalHeartRate(120)
+            offset = harness.coordinator.workoutStartTime - testScheduler.currentTime
+            advanceTimeBy(5_000)
+            harness.dwsm.stopAndReturnToSetReady()
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            assertTrue(entry.isTimedHang && entry.canRestartTimer)
+            advanceTimeBy(60_000)
+            hrm.onExternalHeartRate(170)
+            harness.dwsm.confirmBodyweightSetResult(0, entry.selectedVariant)
+            runCurrent()
+            val saved = harness.fakeWorkoutRepo.allSessions().single()
+            val summary = harness.coordinator.workoutState.value as WorkoutState.SetSummary
+            assertEquals(5_000L, saved.duration)
+            assertEquals(saved.duration, summary.durationMs)
+            assertEquals(120, saved.maxHeartRateBpm)
+            assertEquals(saved.timestamp + saved.duration, harness.fakeCompletedSetRepo.saved.single().completedAt)
+            assertEquals(1, saved.workingReps)
+            assertEquals(true, saved.bodyweightAtStart)
+            assertNull(saved.heaviestLiftKg)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun fullCounterweightKeepsARealZeroThroughConfirmationAndSave() = runTest {
+        var offset = 0L
+        val hrm = HrmBleManager(scope = backgroundScope)
+        val harness = DWSMTestHarness(this, hrmBleManager = hrm, wallClockMillisProvider = { offset + testScheduler.currentTime })
+        try {
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            val routine = kbSwingsRoutine(duration = 20, repsPerSet = 1, weightKg = 0f)
+            harness.fakeExerciseRepo.addExercise(hang)
+            harness.dwsm.loadRoutine(routine.copy(exercises = listOf(routine.exercises.single().copy(exercise = hang))))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.confirmSessionBodyWeight(80f)
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            hrm.onExternalHeartRate(120)
+            offset = harness.coordinator.workoutStartTime - testScheduler.currentTime
+            harness.coordinator._currentRackLoadAdjustment.value = RackLoadAdjustment(counterweightKg = 80f)
+            advanceTimeBy(20_000)
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            advanceTimeBy(12_000)
+            assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
+            assertNull(harness.restTransitionPlan.value)
+            hrm.onExternalHeartRate(150)
+            harness.dwsm.confirmBodyweightSetResult(1, entry.selectedVariant)
+            runCurrent()
+            val summary = harness.coordinator.workoutState.value as WorkoutState.SetSummary
+            assertTrue(summary.hasBodyweightEstimate)
+            assertEquals(0f, summary.heaviestLiftKgPerCable)
+            val saved = harness.fakeWorkoutRepo.allSessions().single()
+            assertEquals(32_000L, saved.duration)
+            assertEquals(saved.duration, summary.durationMs)
+            assertEquals(150, saved.maxHeartRateBpm)
+            assertEquals(0f, saved.heaviestLiftKg)
+            assertEquals(80f, saved.counterweightKg)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun unknownBodyweightNeverUsesTheConfiguredCableFallback() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val cable = WorkoutState.SetSummary(
+                metrics = emptyList(), peakLoadKgPerCable = 15f, avgLoadKgPerCable = 15f, repCount = 2,
+                configuredWeightKgPerCable = 15f, heaviestLiftKgPerCable = 15f, totalVolumeKg = 30f,
+            )
+            val summary = harness.activeSessionEngine.applyBodyweightVolume(cable, kbSwingsRoutine().exercises.single(), 0f)
+            assertTrue(summary.isBodyweight)
+            assertEquals(0f, summary.heaviestLiftKgPerCable)
+            assertEquals(0f, summary.configuredWeightKgPerCable)
+            assertEquals(0f, summary.totalVolumeKg)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun restartAfterExpiryRunsTheSameIntervalAndSavesOnlyOnce() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            harness.fakeExerciseRepo.addExercise(kbSwings)
+            harness.dwsm.loadRoutine(kbSwingsRoutine(duration = 15, setsPerExercise = 4))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            advanceTimeBy(15_000)
+            runCurrent()
+            assertTrue(harness.coordinator.workoutState.value is WorkoutState.BodyweightRepEntry)
+            val ticks = mutableListOf<Pair<Int, Long>>()
+            val start = testScheduler.currentTime
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                harness.coordinator.hapticEvents.collect { event ->
+                    if (event is HapticEvent.COUNTDOWN_TICK && event.secondsRemaining <= 5) {
+                        ticks.add(event.secondsRemaining to testScheduler.currentTime - start)
+                    }
+                }
+            }
+            harness.dwsm.resetExerciseTimer()
+            runCurrent()
+            assertEquals(WorkoutState.Countdown(5), harness.coordinator.workoutState.value)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(WorkoutState.Active, harness.coordinator.workoutState.value)
+            assertEquals(15, harness.coordinator._timedExerciseRemainingSeconds.value)
+            advanceTimeBy(14_500)
+            runCurrent()
+            assertEquals(1, harness.coordinator._timedExerciseRemainingSeconds.value)
+            advanceTimeBy(500)
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            val spoken = (5 downTo 1).map { it to (5 - it) * 1_000L }
+            assertEquals(spoken + spoken.map { (number, ms) -> number to ms + 15_000L }, ticks)
+            assertTrue(entry.canRestartTimer)
+            assertEquals(1, entry.currentSet)
+            assertEquals(4, entry.totalSets)
+            assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
+            harness.dwsm.confirmBodyweightSetResult(7, entry.selectedVariant)
+            advanceUntilIdle()
+            assertEquals(7, harness.fakeWorkoutRepo.allSessions().single().workingReps)
+        } finally {
+            harness.cleanup()
+        }
+    }
 
     /**
      * Regression: pre-fix the first completion of a routine-bodyweight

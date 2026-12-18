@@ -1527,7 +1527,7 @@ private fun formatTimestamp(timestamp: Long): String {
     return "$date at $time"
 }
 
-// A session has no bodyweight flag. A zero cable setting also occurs on trainer sets.
+// Older sessions lack the bodyweight flag. A zero cable setting also occurs on trainer sets.
 @Composable
 internal fun rememberBodyweightIds(repository: ExerciseRepository): Set<String> {
     val exercises by remember(repository) { repository.getAllExercises() }.collectAsState(emptyList())

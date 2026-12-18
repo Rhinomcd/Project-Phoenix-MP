@@ -828,6 +828,8 @@ private fun SessionHistoryRow(
                     Text(
                         if (session.exerciseId == DEAD_HANG_ID && session.wasBodyweight(isBodyweight)) {
                             "$load · ${DurationFormatter.formatDuration(session.duration)}"
+                        } else if (session.workingReps == 1) {
+                            "$load × 1 rep"
                         } else {
                             "$load × ${session.workingReps} reps"
                         },

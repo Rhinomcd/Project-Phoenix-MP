@@ -201,7 +201,8 @@ class Issue593BodyweightRepEntryTest {
 
     @Test
     fun fullCounterweightKeepsARealZeroThroughConfirmationAndSave() = runTest {
-        val harness = DWSMTestHarness(this)
+        var offset = 0L
+        val harness = DWSMTestHarness(this, wallClockMillisProvider = { offset + testScheduler.currentTime })
         try {
             val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
             val routine = kbSwingsRoutine(duration = 20, repsPerSet = 1, weightKg = 0f)
@@ -213,16 +214,22 @@ class Issue593BodyweightRepEntryTest {
             harness.dwsm.confirmSessionBodyWeight(80f)
             harness.dwsm.startWorkout(skipCountdown = true)
             runCurrent()
+            offset = harness.coordinator.workoutStartTime - testScheduler.currentTime
             harness.coordinator._currentRackLoadAdjustment.value = RackLoadAdjustment(counterweightKg = 80f)
             advanceTimeBy(20_000)
             runCurrent()
             val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            advanceTimeBy(12_000)
+            assertTrue(harness.fakeWorkoutRepo.allSessions().isEmpty())
+            assertNull(harness.restTransitionPlan.value)
             harness.dwsm.confirmBodyweightSetResult(1, entry.selectedVariant)
             runCurrent()
             val summary = harness.coordinator.workoutState.value as WorkoutState.SetSummary
             assertTrue(summary.hasBodyweightEstimate)
             assertEquals(0f, summary.heaviestLiftKgPerCable)
             val saved = harness.fakeWorkoutRepo.allSessions().single()
+            assertEquals(32_000L, saved.duration)
+            assertEquals(saved.duration, summary.durationMs)
             assertEquals(0f, saved.heaviestLiftKg)
             assertEquals(80f, saved.counterweightKg)
         } finally {

@@ -5,6 +5,7 @@ import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.presentation.components.charts.ComboChartPoint
 import com.devil.phoenixproject.presentation.components.charts.formatAxisTick
 import com.devil.phoenixproject.presentation.components.charts.niceAxisTicks
+import com.devil.phoenixproject.presentation.screen.sessionsWithKnownLoads
 import com.devil.phoenixproject.util.KmpUtils
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,13 +54,24 @@ class UxUnitsVolumeChartTest {
     }
 
     @Test
+    fun dashboardUsesTheCatalogOnlyForOlderSessionsWithoutAClassification() {
+        val unknown = WorkoutSession(exerciseId = "Dead_Hang", weightPerCableKg = 50f)
+        val assisted = unknown.copy(id = "assisted", heaviestLiftKg = 0f, counterweightKg = 80f)
+        val cable = unknown.copy(id = "cable", bodyweightAtStart = false)
+        val tagged = unknown.copy(id = "tagged", isJustLift = true)
+        val swapped = unknown.copy(id = "override", exerciseId = "other", bodyweightAtStart = true)
+        val rows = sessionsWithKnownLoads(listOf(unknown, assisted, cable, tagged, swapped), setOf("Dead_Hang"))
+        assertEquals(listOf(assisted, cable, tagged), rows)
+        assertEquals(listOf(0f, 50f, 50f), volumeVsIntensityPoints(rows, WeightUnit.KG).map { it.line })
+    }
+
+    @Test
     fun `points are dated in the display unit with max weight per cable`() {
         val noonUtcNov3 = 1_793_707_200_000L
         val day = 86_400_000L
         val sessions = listOf(
             WorkoutSession(id = "b", timestamp = noonUtcNov3 + day, mode = "OldSchool", weightPerCableKg = 50f, totalReps = 10, totalVolumeKg = 1_000f, heaviestLiftKg = 50f),
             WorkoutSession(id = "a", timestamp = noonUtcNov3, mode = "OldSchool", weightPerCableKg = 40f, totalReps = 10, totalVolumeKg = 800f, heaviestLiftKg = 40f),
-            WorkoutSession(id = "missing-bodyweight", timestamp = noonUtcNov3 + 3 * day, bodyweightAtStart = true, weightPerCableKg = 50f),
             WorkoutSession(id = "echo-unmeasured", timestamp = noonUtcNov3 + 2 * day, mode = "Echo", weightPerCableKg = 5f, heaviestLiftKg = 0f),
         )
 

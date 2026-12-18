@@ -68,6 +68,24 @@ class RoutineFeedSyncTest {
     }
 
     @Test
+    fun catalogRetryPreservesANewerRoutineWithTheSameName() = runTest {
+        val fixture = Fixture()
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+        fixture.extraEntries = """,{"name":"2026-12-17-push.csv","path":"feed/2026-12-17-push.csv","sha":"later","type":"file"}"""
+        fixture.goodPath = "/repos/owner/routines/contents/feed/2026-12-17-push.csv"
+        fixture.sync().syncOnce()
+        val id = fixture.workouts.getRoutineHeaders("default").single().id
+        fixture.settings.remove("routine_feed_catalog_default")
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals(0, sync.status.value.routinesUpdated)
+        assertEquals("2026-12-17", sync.scheduledDates.value["default"]?.get(id).toString())
+        assertEquals("bench-id", fixture.workouts.getRoutineById(id)?.exercises?.single()?.exercise?.id)
+        fixture.client.close()
+    }
+
+    @Test
     fun changedShaOverwritesSameRoutineInPlace() = runTest {
         val fixture = Fixture()
         fixture.sync().syncOnce()

@@ -110,6 +110,11 @@ class AchievedLoadPresentationTest {
         assertEquals("Estimated load", primary.label)
         assertEquals("80", primary.valueText)
         assertEquals("(kg)", primary.unitText)
+        val noWeight = summary.copy(heaviestLiftKgPerCable = 0f)
+        assertEquals("Load unavailable", AchievedLoadPresentation.setSummaryPrimary(noWeight, WeightUnit.KG).valueText)
+        val missing = fixedLoadSession().copy(heaviestLiftKg = 0f)
+        assertEquals("Bodyweight", AchievedLoadPresentation.estimatedLoadText(listOf(missing), WeightUnit.LB))
+        assertEquals("Bodyweight", AchievedLoadPresentation.sessionLoadText(missing, WeightUnit.KG, hostFormatWeight, true))
         assertEquals("10 reps • Bodyweight", AchievedLoadPresentation.homeRecentActivityLine(fixedLoadSession(), WeightUnit.KG, true))
     }
 

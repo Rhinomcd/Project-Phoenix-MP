@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.tv
 
+import com.devil.phoenixproject.domain.model.elapsedRealtimeMillis
 import com.devil.phoenixproject.presentation.viewmodel.MainViewModel
 import kotlinx.coroutines.CoroutineScope
 import org.koin.core.Koin
@@ -14,7 +15,9 @@ internal fun createTvMainViewModel(
     koin: Koin,
     scope: CoroutineScope,
     syncTrigger: com.devil.phoenixproject.data.sync.SyncTriggerManager = koin.get(),
+    elapsedRealtimeProvider: () -> Long = ::elapsedRealtimeMillis,
 ): MainViewModel = MainViewModel(
+    elapsedRealtimeProvider = elapsedRealtimeProvider,
     bleRepository = koin.get(),
     workoutRepository = koin.get(),
     exerciseRepository = koin.get(),

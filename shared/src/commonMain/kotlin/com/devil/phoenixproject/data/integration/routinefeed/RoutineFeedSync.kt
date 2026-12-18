@@ -93,11 +93,10 @@ class RoutineFeedSync(
             // Older builds cache rejected files too. Retry those once when the library changes.
             val libraryKey = "routine_feed_catalog_$profileId"
             val catalogChanged = settings.getString(libraryKey, "") != ExerciseImporter.BUNDLED_CATALOG_SOURCE
-            if (catalogChanged) {
-                exerciseRepository.importExercises().getOrThrow()
-                rejectedByPath.keys.forEach { shaByPath.remove(it) }
-            }
-            val pending = listing.filter { shaByPath[it.path] != it.sha || legacyUnclassified || undated }.sortedBy { it.name }
+            if (catalogChanged) exerciseRepository.importExercises().getOrThrow()
+            val pending = listing.filter {
+                shaByPath[it.path] != it.sha || legacyUnclassified || undated || (catalogChanged && it.path in rejectedByPath)
+            }.sortedBy { it.name }
             val fetched = pending.map { entry ->
                 val content = try {
                     client.fetch(config, entry)
@@ -110,7 +109,6 @@ class RoutineFeedSync(
             }
             for ((entry, content) in fetched) {
                 if (activeProfileId() != profileId) return
-                val classifyOnly = shaByPath[entry.path] == entry.sha
                 var imported = false
                 if (content != null) {
                     when (val parsed = RoutineCsvCodec.parse(content)) {
@@ -129,10 +127,16 @@ class RoutineFeedSync(
                             if (plan.warnings.isNotEmpty()) {
                                 Logger.w { "Routine feed ${entry.name}: ${plan.warnings}" }
                             }
+                            val date = scheduledDateOf(entry.name)?.toString()
+                            val wroteNothingBefore = rejectedByPath[entry.path] == entry.sha
+                            // A catalog retry must not roll a newer same-name routine back to an older file.
+                            val retry = catalogChanged && wroteNothingBefore
+                            val superseded = retry && plan.writes.any { routine ->
+                                dateByRoutineId[routine.id]?.let { date == null || it > date } == true
+                            }
+                            val classifyOnly = superseded || (!retry && shaByPath[entry.path] == entry.sha)
                             if (plan.canCommit) {
-                                val date = scheduledDateOf(entry.name)?.toString()
-                                // A classify-only pass wrote nothing, so it may only fill in a date, never replace or clear one.
-                                val wroteNothingBefore = rejectedByPath[entry.path] == entry.sha
+                                // A classify-only pass may only fill in a date, never replace or clear one.
                                 plan.writes.forEach { routine ->
                                     when {
                                         !classifyOnly -> if (date != null) dateByRoutineId[routine.id] = date else dateByRoutineId.remove(routine.id)

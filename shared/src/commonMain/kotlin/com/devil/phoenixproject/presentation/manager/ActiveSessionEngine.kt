@@ -6037,7 +6037,7 @@ class ActiveSessionEngine(
      *
      * @param summary The cable-based set summary to override
      * @param currentExercise The routine exercise context (null-safe; returns summary unchanged)
-     * @param bodyWeightKg User's body weight in kg (0 = not set, returns summary unchanged)
+     * @param bodyWeightKg User's body weight in kg (0 = no estimate available)
      * @return Summary with bodyweight volume applied, or the original summary if not applicable
      */
     internal fun applyBodyweightVolume(
@@ -8351,6 +8351,7 @@ class ActiveSessionEngine(
         bodyweightCompletionGate.beginExecution(lease)
         hrmBleManager?.startSessionRecording(
             sessionId = lease.sessionId,
+            discardedSessionId = restartBodyweight?.sessionId,
             phase = if (coordinator._repCount.value.warmupReps > 0 && !coordinator._repCount.value.isWarmupComplete) "WARMUP" else "WORKING_SET",
         )
         if (!installBiomechanicsContext(lease)) return null

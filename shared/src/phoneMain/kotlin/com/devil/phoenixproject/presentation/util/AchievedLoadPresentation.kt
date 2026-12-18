@@ -40,7 +40,7 @@ object AchievedLoadPresentation {
         formatWeight: (Float, WeightUnit) -> String,
         isBodyweight: Boolean = false,
     ): String = if (isBodyweight) {
-        session.heaviestLiftKg?.let { formatWeight(it, weightUnit) } ?: "Bodyweight"
+        session.heaviestLiftKg?.takeIf { it > 0f }?.let { formatWeight(it, weightUnit) } ?: "Bodyweight"
     } else EchoAchievedLoadResolver.primaryLoadKg(session)
         ?.let { formatWeight(it, weightUnit) }
         ?: LOAD_UNAVAILABLE
@@ -71,6 +71,7 @@ object AchievedLoadPresentation {
     fun setSummaryPrimary(summary: WorkoutState.SetSummary, weightUnit: WeightUnit): SetSummaryPrimary {
         val unitLabel = WeightDisplayFormatter.unitLabel(weightUnit)
         if (summary.isBodyweight) {
+            if (summary.heaviestLiftKgPerCable <= 0f) return SetSummaryPrimary("Estimated load", LOAD_UNAVAILABLE, "")
             return SetSummaryPrimary(
                 label = "Estimated load",
                 valueText = WeightDisplayFormatter.formatDisplayWeight(summary.heaviestLiftKgPerCable, weightUnit),
@@ -113,7 +114,7 @@ object AchievedLoadPresentation {
     }
 
     fun estimatedLoadText(sessions: List<WorkoutSession>, weightUnit: WeightUnit): String =
-        sessions.mapNotNull { it.heaviestLiftKg }.maxOrNull()
+        sessions.mapNotNull { it.heaviestLiftKg }.maxOrNull()?.takeIf { it > 0f }
             ?.let { "${WeightDisplayFormatter.formatDisplayWeight(it, weightUnit)} ${WeightDisplayFormatter.unitLabel(weightUnit)}" }
             ?: "Bodyweight"
 

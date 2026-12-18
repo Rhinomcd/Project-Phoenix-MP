@@ -67,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.devil.phoenixproject.data.local.SupplementalCatalogSeed.DEAD_HANG_ID
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.PersonalRecordRepository
 import com.devil.phoenixproject.domain.model.BodyweightVariantOption
@@ -1234,7 +1236,8 @@ private fun BodyweightRepEntryDialog(
     }
     var expanded by remember { mutableStateOf(false) }
 
-    val reps = repsText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    val timedHang = entry.canRestartTimer && entry.exerciseKey == DEAD_HANG_ID
+    val reps = if (timedHang) 1 else repsText.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val effectiveWeightKg = BodyweightVolumeCalculator.effectiveWeight(
         bodyWeightKg = entry.bodyWeightKg,
         percentage = selectedVariant.percentage,
@@ -1251,8 +1254,10 @@ private fun BodyweightRepEntryDialog(
 
     AlertDialog(
         onDismissRequest = {},
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 24.dp),
         title = {
-            val title = if (entry.canRestartTimer && entry.exerciseKey == "Dead_Hang") {
+            val title = if (timedHang) {
                 Res.string.hang_minimum_reached
             } else {
                 Res.string.bodyweight_reps_title
@@ -1275,16 +1280,18 @@ private fun BodyweightRepEntryDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                OutlinedTextField(
-                    value = repsText,
-                    onValueChange = { value ->
-                        repsText = value.filter { it.isDigit() }.take(3)
-                    },
-                    label = { Text(stringResource(Res.string.bodyweight_reps_completed)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (!timedHang) {
+                    OutlinedTextField(
+                        value = repsText,
+                        onValueChange = { value ->
+                            repsText = value.filter { it.isDigit() }.take(3)
+                        },
+                        label = { Text(stringResource(Res.string.bodyweight_reps_completed)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
                 if (entry.variants.size > 1) {
                     ExposedDropdownMenuBox(
@@ -1313,7 +1320,7 @@ private fun BodyweightRepEntryDialog(
                                             stringResource(
                                                 Res.string.bodyweight_variant_percent,
                                                 variant.label,
-                                                (variant.percentage * 100).toInt(),
+                                                "${(variant.percentage * 100).toInt()}%",
                                             ),
                                         )
                                     },
@@ -1331,7 +1338,7 @@ private fun BodyweightRepEntryDialog(
                     Text(
                         stringResource(
                             Res.string.bodyweight_basis,
-                            (selectedVariant.percentage * 100).toInt(),
+                            "${(selectedVariant.percentage * 100).toInt()}%",
                             formatWeight(entry.bodyWeightKg, weightUnit),
                         ),
                         style = MaterialTheme.typography.bodySmall,

@@ -20,9 +20,9 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import com.devil.phoenixproject.domain.model.BodyweightVariantOption
 import com.devil.phoenixproject.domain.model.ConnectionState
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.ProgramMode
@@ -32,7 +32,9 @@ import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
+import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
+import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
 import com.devil.phoenixproject.testutil.FakeExerciseRepository
 import com.devil.phoenixproject.ui.theme.PhoenixTheme
@@ -79,22 +81,21 @@ class UxBodyweightOfflineWorkoutTabTest {
     )
 
     @Test
-    fun retryAnExpiredRopeIntervalWithoutSavingReps() {
+    fun restartMissedRopeIntervalAndSaveOneCompletedHold() {
         val variant = BodyweightVolumeCalculator.getDefaultVariantForExercise("Rope Jumping")
-        val entry = WorkoutState.BodyweightRepEntry(
+        var entry by mutableStateOf(WorkoutState.BodyweightRepEntry(
             exerciseKey = "Rope_Jumping", exerciseName = "Rope Jumping", plannedReps = 1,
             currentSet = 1, totalSets = 4, bodyWeightKg = 80f, variants = listOf(variant),
             selectedVariant = variant, canRestartTimer = true,
-        )
+        ))
         var restarted = false
-        var saved = false
+        var saved: Int? = null
         val handlers = object : WorkoutActions by actions {
             override fun onResetExerciseTimer() { restarted = true }
-            override fun onConfirmBodyweightSetResult(reps: Int, variant: com.devil.phoenixproject.domain.model.BodyweightVariantOption) {
-                saved = true
+            override fun onConfirmBodyweightSetResult(reps: Int, variant: BodyweightVariantOption) {
+                saved = reps
             }
         }
-        rule.mainClock.autoAdvance = false
         rule.setContent {
             PhoenixTheme(themeMode = ThemeMode.LIGHT) {
                 WorkoutTab(
@@ -104,14 +105,27 @@ class UxBodyweightOfflineWorkoutTabTest {
                 )
             }
         }
-        rule.mainClock.advanceTimeBy(500)
         save("restart-timer", dialog = true)
-        rule.onNodeWithText("64% of 80.0 kg bodyweight").assertExists()
-        rule.onNodeWithText("Estimated load", substring = true).assertExists()
+        rule.onNodeWithText("64% of 80 kg bodyweight").assertExists()
+        rule.onNodeWithText("Estimated load · 51.2 kg").assertExists()
         rule.onNodeWithText("Weight per cable").assertDoesNotExist()
         rule.onNodeWithText("Save Set").assertExists()
         rule.onNodeWithText("Restart timer").performClick()
-        assertTrue(restarted && !saved)
+        assertTrue(restarted && saved == null)
+
+        val hang = BodyweightVolumeCalculator.getDefaultVariantForExercise("Dead Hang")
+        rule.runOnIdle {
+            entry = entry.copy(
+                exerciseKey = "Dead_Hang", exerciseName = "Dead Hang", plannedReps = 0,
+                totalSets = 2, variants = listOf(hang), selectedVariant = hang,
+            )
+        }
+        save("hang-minimum", dialog = true)
+        rule.onNodeWithText("Minimum reached. Save when you let go.").assertExists()
+        rule.onNodeWithText("Reps completed").assertDoesNotExist()
+        rule.onNodeWithText("100% of 80 kg bodyweight").assertExists()
+        rule.onNodeWithText("Save Set").performClick()
+        assertTrue(saved == 1)
     }
 
     @Test
@@ -194,7 +208,7 @@ class UxBodyweightOfflineWorkoutTabTest {
         onUpdateParameters = {},
         kgToDisplay = { kg, _ -> kg },
         displayToKg = { kg, _ -> kg },
-        formatWeight = { kg, unit -> "$kg ${unit.name.lowercase()}" },
+        formatWeight = { kg, unit -> "${WeightDisplayFormatter.formatDisplayWeight(kg, unit)} ${WeightDisplayFormatter.unitLabel(unit)}" },
     )
 
     private fun save(name: String, dialog: Boolean = false) {

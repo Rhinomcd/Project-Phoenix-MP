@@ -22,6 +22,7 @@ package com.devil.phoenixproject.data.local
  * issue #404 exercise identity.
  */
 object SupplementalCatalogSeed {
+    const val DEAD_HANG_ID = "Dead_Hang"
     const val BELT_SQUAT_ID = "Belt_Squat"
     const val SUMO_BELT_SQUAT_ID = "Sumo_Belt_Squat"
     const val BELT_SQUAT_PULSES_ID = "Belt_Squat_Pulses"
@@ -72,7 +73,7 @@ object SupplementalCatalogSeed {
     )
 
     val rows = beltSquats + FreeExerciseJson(
-        id = "Dead_Hang",
+        id = DEAD_HANG_ID,
         name = "Dead Hang",
         equipment = "body only",
         primaryMuscles = listOf("forearms"),

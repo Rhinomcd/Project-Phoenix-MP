@@ -565,7 +565,7 @@ sealed class HapticEvent {
     /** Issue #100: Distinct transition sound from warmup to working sets */
     data object WARMUP_TO_WORKING : HapticEvent()
 
-    /** Issue #100: Countdown tick during last 10 seconds of rest timer */
+    /** Start, work or rest cue. The last five seconds use spoken numbers. */
     data class COUNTDOWN_TICK(val secondsRemaining: Int) : HapticEvent()
 
     /**

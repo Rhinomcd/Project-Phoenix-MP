@@ -17,7 +17,7 @@ package com.devil.phoenixproject.data.local
  * `updateCatalogExercise` never touches `archived`.
  *
  * Cross-repo contract (architecture review condition A for #883): these IDs are shared with
- * the portal `exercise_catalog`, which must carry the same IDs with BELT equipment before the
+ * the portal `exercise_catalog`, which must carry the same IDs and equipment before the
  * mobile release lands — otherwise mobile-sync-push resolves the id to NULL and re-breaks
  * issue #404 exercise identity.
  */

@@ -59,7 +59,7 @@ class RoutineFeedSyncTest {
         fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
         fixture.sync().syncOnce()
         assertTrue(fixture.workouts.getRoutineHeaders("default").isEmpty())
-        fixture.settings.remove("routine_feed_catalog_default")
+        fixture.settings.remove("routine_feed_rejected_library_default")
         fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
         fixture.sync().syncOnce()
         val stored = fixture.workouts.getRoutineHeaders("default").single()
@@ -75,13 +75,58 @@ class RoutineFeedSyncTest {
         fixture.goodPath = "/repos/owner/routines/contents/feed/2026-12-17-push.csv"
         fixture.sync().syncOnce()
         val id = fixture.workouts.getRoutineHeaders("default").single().id
-        fixture.settings.remove("routine_feed_catalog_default")
         fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
         val sync = fixture.sync()
         sync.syncOnce()
         assertEquals(0, sync.status.value.routinesUpdated)
+        assertEquals(1, sync.status.value.rejectedFiles)
         assertEquals("2026-12-17", sync.scheduledDates.value["default"]?.get(id).toString())
         assertEquals("bench-id", fixture.workouts.getRoutineById(id)?.exercises?.single()?.exercise?.id)
+        fixture.client.close()
+    }
+
+    @Test
+    fun failedCatalogRefreshDoesNotBlockKnownExercises() = runTest {
+        val fixture = Fixture()
+        fixture.exercises.importResult = Result.failure(IllegalStateException("catalog unavailable"))
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals(1, sync.status.value.routinesUpdated)
+        assertEquals("Push", fixture.workouts.getRoutineHeaders("default").single().name)
+        fixture.client.close()
+    }
+
+    @Test
+    fun repairedCatalogRetriesEvenWhenTheBundleVersionDidNotChange() = runTest {
+        val fixture = Fixture()
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals(1, sync.status.value.rejectedFiles)
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        sync.syncOnce()
+        assertEquals(1, sync.status.value.routinesUpdated)
+        assertEquals(0, sync.status.value.rejectedFiles)
+        fixture.client.close()
+    }
+
+    @Test
+    fun retryImportsIndependentRoutineWithoutReplacingALocalEdit() = runTest {
+        val fixture = Fixture()
+        val hang = csv(group = "Skip").replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+        val legs = hang.replace("source-id", "legs-id").replace("Push", "Legs").replace("Skip", "Import")
+        fixture.content = hang.trimEnd() + "\n" + legs.lines().drop(2).joinToString("\n")
+        val sync = fixture.sync()
+        sync.syncOnce()
+        assertEquals(1, sync.status.value.rejectedFiles)
+        fixture.workouts.saveRoutine(Routine(id = "local", name = "Push", description = "Edited", exercises = emptyList()))
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        sync.syncOnce()
+        assertEquals(listOf("Legs", "Push"), fixture.workouts.getRoutineHeaders("default").map { it.name }.sorted())
+        assertEquals("Edited", fixture.workouts.getRoutineById("local")?.description)
+        assertEquals("Import", fixture.workouts.getRoutineGroupsSnapshot("default").single().name)
+        assertEquals(1, sync.status.value.routinesUpdated)
+        assertEquals(1, sync.status.value.rejectedFiles)
         fixture.client.close()
     }
 
@@ -466,7 +511,7 @@ class RoutineFeedSyncTest {
         const val NOW = 1_764_000_000_000L
         val bench = Exercise(id = "bench-id", name = "Bench Press", muscleGroup = "Chest")
 
-        fun csv(reps: List<Int?> = listOf(8, 8)): String {
+        fun csv(reps: List<Int?> = listOf(8, 8), group: String? = null): String {
             val routine = Routine(
                 id = "source-id",
                 name = "Push",
@@ -481,7 +526,7 @@ class RoutineFeedSyncTest {
                     ),
                 ),
             )
-            return assertIs<RoutineCsvExportResult.Exported>(RoutineCsvCodec.encode(routine, null, null)).content
+            return assertIs<RoutineCsvExportResult.Exported>(RoutineCsvCodec.encode(routine, group, null)).content
         }
     }
 }

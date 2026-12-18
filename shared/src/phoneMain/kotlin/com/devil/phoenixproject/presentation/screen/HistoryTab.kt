@@ -965,7 +965,8 @@ private fun GroupedRoutineCard(
 
             // Display each exercise group
             exercisesWithNames.forEachIndexed { index, exerciseGroup ->
-                val isBodyweight = exerciseGroup.sessions.all { it.isBodyweightIn(bodyweightIds) }
+                val cableSessions = exerciseGroup.sessions.filterNot { it.isBodyweightIn(bodyweightIds) }
+                val isBodyweight = cableSessions.isEmpty()
                 // Exercise Name
                 Text(
                     exerciseGroup.exerciseName,
@@ -1027,7 +1028,7 @@ private fun GroupedRoutineCard(
                         if (isBodyweight) {
                             AchievedLoadPresentation.estimatedLoadText(exerciseGroup.sessions, weightUnit)
                         } else {
-                            AchievedLoadPresentation.historyMeasuredPeakText(exerciseGroup.sessions, weightUnit)
+                            AchievedLoadPresentation.historyMeasuredPeakText(cableSessions, weightUnit)
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
@@ -1534,4 +1535,4 @@ internal fun rememberBodyweightIds(repository: ExerciseRepository): Set<String> 
 }
 
 internal fun WorkoutSession.isBodyweightIn(ids: Set<String>): Boolean =
-    !isJustLift && !mode.contains("Echo", ignoreCase = true) && exerciseId in ids
+    wasBodyweight(exerciseId in ids)

@@ -72,7 +72,8 @@ Android uses `routine.feed.repo`, `routine.feed.path`, and `routine.feed.token` 
 iOS uses `ROUTINE_FEED_REPO`, `ROUTINE_FEED_PATH`, and `ROUTINE_FEED_TOKEN` in the ignored `iosApp/PhoenixApp/Config/RoutineFeed.xcconfig`; copy the adjacent example.
 The feed is compiled into every build and stays inert unless all three values are non-blank. tvOS always disables it.
 The last processed SHA of each file path persists per profile; any change to a file, including a revert, re-imports it.
-`RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; retried when the file or bundled exercise catalog changes) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
+`RoutineFeedSync.status` keeps the last check time, routines updated, files rejected (invalid, too large or unmatched; retried when the file or installed exercise IDs or names change) and error kind (offline/GitHub, rejected token or repo, other); Settings → My integrations shows it with Sync now. Status is device-wide, not per profile.
+A retry of an unchanged rejected file adds missing routines only. A name or ID conflict keeps the file in the rejection count. Publish a changed CSV to replace a matching routine, or use the manual CSV import preview to review an overwrite.
 
 ### Fitness hub push (personal builds)
 
@@ -162,6 +163,7 @@ The schema version is derived from the migration files (highest `N.sqm` + 1). Do
 6. Install a minified release APK (R8 keep rules were narrowed in #960; PR CI builds debug only) and verify on device: BLE connect and a workout, sync push/pull, backup export/import, settings persistence across restart, CSV import/export, and a Health Connect write.
 7. Custom equipment (#1227): deploy the portal's `CUSTOM_EQUIPMENT` profile-preference section first (additive migration, `profilePreferenceContract.ts`, `mobile-sync-pull` and manifest emission; portal branch `enhancement/1227-custom-equipment`). Until it is deployed the portal rejects the section, so each device keeps its list local and dirty. Devices on 1.0.6 or older treat `U_` custom exercises as bodyweight if they edit them, so the release notes must tell users to update every device before editing those exercises.
 8. Polar H10 (#1326): complete [the Polar device release checks](docs/qa/polar-h10-release.md) on Android and iOS with both trainers, including concurrent trainer reconnect and Polar discovery on iOS. Shared CoreBluetooth scan interference remains unverified until that device check passes. Release notes must state that Polar summaries and raw traces are local plus file backup only; portal sync does not restore them.
+9. Add `Dead_Hang` as a bodyweight row in the portal `exercise_catalog` before a public mobile release. Verify that mobile sync preserves its exercise ID. The local session classification survives backup and restore. Portal-only sessions use the exercise catalog until the sync contract carries the classification.
 
 ## Sync Architecture
 

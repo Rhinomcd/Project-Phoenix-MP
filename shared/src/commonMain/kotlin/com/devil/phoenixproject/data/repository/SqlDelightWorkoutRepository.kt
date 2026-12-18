@@ -10,6 +10,7 @@ import com.devil.phoenixproject.data.integration.intervals.recordStandaloneCompl
 import com.devil.phoenixproject.data.integration.intervals.resolveIntervalsDrainTriggerOrNull
 import com.devil.phoenixproject.database.PhoenixDatabase
 import com.devil.phoenixproject.database.Routine as RoutineRow
+import com.devil.phoenixproject.domain.csv.RoutineCsvImportPlanner
 import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.AlternateDirection
 import com.devil.phoenixproject.domain.model.Exercise
@@ -148,6 +149,7 @@ class SqlDelightWorkoutRepository(
         routineModifierApplied: Long,
         baselineHeartRateBpm: Long?,
         echoSettingsRecorded: Long,
+        bodyweightAtStart: Long?,
     ): WorkoutSession = WorkoutSession(
         id = id,
         timestamp = timestamp,
@@ -218,6 +220,7 @@ class SqlDelightWorkoutRepository(
         maxTorsoRollDeg = maxTorsoRollDeg?.toFloat(),
         baselineHeartRateBpm = baselineHeartRateBpm?.toInt(),
         echoSettingsRecorded = echoSettingsRecorded == 1L,
+        bodyweightAtStart = bodyweightAtStart?.let { it == 1L },
     )
 
     private fun mapToRoutineBasic(
@@ -817,6 +820,9 @@ class SqlDelightWorkoutRepository(
             id = session.id,
             routineModifierApplied = if (session.routineModifierApplied) 1L else 0L,
         )
+        session.bodyweightAtStart?.let {
+            queries.updateSessionBodyweightAtStart(id = session.id, bodyweightAtStart = if (it) 1L else 0L)
+        }
         if (session.echoSettingsRecorded) {
             queries.updateSessionEchoSettingsRecorded(id = session.id, echoSettingsRecorded = 1L)
         }
@@ -1430,9 +1436,19 @@ class SqlDelightWorkoutRepository(
         newGroups: List<RoutineGroup>,
         routines: List<Routine>,
         overwriteRoutineIds: Set<String>,
+        createOnly: Boolean,
     ) {
         withContext(Dispatchers.IO) {
             db.transaction {
+                if (createOnly) {
+                    val names = queries.selectAllRoutines(profileId, ::mapToRoutineBasic).executeAsList()
+                        .mapTo(mutableSetOf()) { RoutineCsvImportPlanner.normalizedName(it.name) }
+                    for (routine in routines) {
+                        if (!names.add(RoutineCsvImportPlanner.normalizedName(routine.name))) {
+                            throw RoutineCsvImportConflictException(routine.id)
+                        }
+                    }
+                }
                 // The preview was read outside this transaction; a target deleted or moved since
                 // then must not be resurrected or written into another profile.
                 for (routineId in overwriteRoutineIds) {
@@ -1460,6 +1476,9 @@ class SqlDelightWorkoutRepository(
                     // import conflict, not a silent mutation.
                     val routineId = resolveWritableRoutineId(routine.id, profileId)
                         ?: throw RoutineCsvImportConflictException(routine.id)
+                    if (createOnly && queries.selectRoutineById(routineId).executeAsOneOrNull() != null) {
+                        throw RoutineCsvImportConflictException(routineId)
+                    }
                     writeRoutineRows(routine.copy(profileId = profileId), routineId)
                 }
             }

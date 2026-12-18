@@ -50,7 +50,7 @@ import com.devil.phoenixproject.util.KmpUtils
 @Composable
 fun ExerciseQuickHistoryCard(
     sessions: List<WorkoutSession>,
-    isBodyweight: Boolean = false,
+    bodyweightIds: Set<String> = emptySet(),
     weightUnit: WeightUnit,
     formatWeight: (Float, WeightUnit) -> String,
     modifier: Modifier = Modifier,
@@ -60,6 +60,8 @@ fun ExerciseQuickHistoryCard(
     val expanded = key(sessions) { remember { mutableStateOf(false) } }
     val visibleSessions = if (expanded.value) sessions else sessions.take(3)
     val canExpand = sessions.size > 3
+    val bodyweightCount = visibleSessions.count { it.wasBodyweight(it.exerciseId in bodyweightIds) }
+    val mixedLoads = bodyweightCount in 1 until visibleSessions.size
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -121,7 +123,11 @@ fun ExerciseQuickHistoryCard(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = if (isBodyweight) "Est. load" else "Weight/cable",
+                    text = when {
+                        mixedLoads -> "Load"
+                        bodyweightCount > 0 -> "Est. load"
+                        else -> "Weight/cable"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -156,7 +162,8 @@ fun ExerciseQuickHistoryCard(
                     visibleSessions.forEach { session ->
                         SessionRow(
                             session = session,
-                            isBodyweight = isBodyweight,
+                            isBodyweight = session.wasBodyweight(session.exerciseId in bodyweightIds),
+                            mixedLoads = mixedLoads,
                             weightUnit = weightUnit,
                             formatWeight = formatWeight,
                             showDuration = visibleSessions.any { it.duration > 0 },
@@ -175,10 +182,11 @@ private fun SessionRow(
     formatWeight: (Float, WeightUnit) -> String,
     showDuration: Boolean,
     isBodyweight: Boolean,
+    mixedLoads: Boolean,
 ) {
     // Issue #1182: Echo shows the achieved load (measured peak), not the configured seed.
     // The exact rendered string lives in AchievedLoadPresentation so it stays testable.
-    val loadText = AchievedLoadPresentation.sessionLoadText(session, weightUnit, formatWeight, isBodyweight)
+    val loadText = AchievedLoadPresentation.sessionLoadText(session, weightUnit, formatWeight, isBodyweight, mixedLoads)
     Row(
         modifier = Modifier
             .fillMaxWidth()

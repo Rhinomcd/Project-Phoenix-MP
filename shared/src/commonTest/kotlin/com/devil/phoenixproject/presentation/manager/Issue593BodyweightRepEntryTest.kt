@@ -8,6 +8,7 @@ import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.SetEndReason
 import com.devil.phoenixproject.domain.model.WorkoutMetric
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.testutil.DWSMTestHarness
@@ -98,6 +99,81 @@ class Issue593BodyweightRepEntryTest {
             ),
         ),
     )
+
+    @Test
+    fun stoppingAPausedIntervalDoesNotMuteTheNextStart() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            harness.fakeExerciseRepo.addExercise(kbSwings)
+            harness.dwsm.loadRoutine(kbSwingsRoutine(duration = 15))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            runCurrent()
+            harness.dwsm.pauseExerciseTimer()
+            assertTrue(harness.coordinator._isExerciseTimerPaused.value)
+            harness.dwsm.stopAndReturnToSetReady()
+            advanceUntilIdle()
+            val ticks = mutableListOf<Int>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                harness.coordinator.hapticEvents.collect { event ->
+                    if (event is HapticEvent.COUNTDOWN_TICK) ticks.add(event.secondsRemaining)
+                }
+            }
+            harness.dwsm.startWorkout(skipCountdown = false)
+            advanceTimeBy(5_000)
+            assertEquals(listOf(5, 4, 3, 2, 1), ticks)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun earlyDeadHangStopSavesOneHoldEvenIfTheCallerSendsZero() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            val routine = kbSwingsRoutine(duration = 20, repsPerSet = 1, weightKg = 0f)
+            harness.fakeExerciseRepo.addExercise(hang)
+            harness.dwsm.loadRoutine(routine.copy(exercises = listOf(routine.exercises.single().copy(exercise = hang))))
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            advanceUntilIdle()
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceTimeBy(10_000)
+            val engine = harness.activeSessionEngine
+            engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.USER_STOPPED)
+            runCurrent()
+            val entry = harness.coordinator.workoutState.value as WorkoutState.BodyweightRepEntry
+            assertTrue(entry.isTimedHang && !entry.canRestartTimer)
+            harness.dwsm.confirmBodyweightSetResult(0, entry.selectedVariant)
+            advanceUntilIdle()
+            val saved = harness.fakeWorkoutRepo.allSessions().single()
+            assertEquals(1, saved.workingReps)
+            assertEquals(true, saved.bodyweightAtStart)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
+    fun unknownBodyweightNeverUsesTheConfiguredCableFallback() = runTest {
+        val harness = DWSMTestHarness(this)
+        try {
+            val cable = WorkoutState.SetSummary(
+                metrics = emptyList(), peakLoadKgPerCable = 15f, avgLoadKgPerCable = 15f, repCount = 2,
+                configuredWeightKgPerCable = 15f, heaviestLiftKgPerCable = 15f, totalVolumeKg = 30f,
+            )
+            val summary = harness.activeSessionEngine.applyBodyweightVolume(cable, kbSwingsRoutine().exercises.single(), 0f)
+            assertTrue(summary.isBodyweight)
+            assertEquals(0f, summary.heaviestLiftKgPerCable)
+            assertEquals(0f, summary.configuredWeightKgPerCable)
+            assertEquals(0f, summary.totalVolumeKg)
+        } finally {
+            harness.cleanup()
+        }
+    }
 
     @Test
     fun restartAfterExpiryRunsTheSameIntervalAndSavesOnlyOnce() = runTest {

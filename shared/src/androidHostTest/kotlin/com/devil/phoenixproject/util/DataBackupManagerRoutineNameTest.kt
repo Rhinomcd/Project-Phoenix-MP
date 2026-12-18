@@ -125,6 +125,19 @@ class DataBackupManagerRoutineNameTest {
     }
 
     @Test
+    fun bodyweightClassificationRoundTripsThroughBackup() = runTest {
+        workoutRepository.saveSession(
+            WorkoutSession(id = "hold", exerciseName = "Dead Hang", totalReps = 1, workingReps = 1, bodyweightAtStart = true),
+        )
+        val backup = testJson.decodeFromString<BackupData>(backupManager.exportToJson())
+        val hold = backup.data.workoutSessions.single()
+        assertEquals(true, hold.bodyweightAtStart)
+        val copy = backup.copy(data = backup.data.copy(workoutSessions = listOf(hold.copy(id = "restored"))))
+        backupManager.importFromJson(testJson.encodeToString(copy)).getOrThrow()
+        assertEquals(true, workoutRepository.getSession("restored")?.bodyweightAtStart)
+    }
+
+    @Test
     fun `normal backup excludes local active workout runtime recovery data`() = runTest {
         workoutRepository.saveSession(
             WorkoutSession(

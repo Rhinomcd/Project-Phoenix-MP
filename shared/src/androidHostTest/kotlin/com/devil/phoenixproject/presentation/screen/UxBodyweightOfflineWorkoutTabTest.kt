@@ -31,8 +31,10 @@ import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
+import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+import com.devil.phoenixproject.presentation.components.ExerciseQuickHistoryCard
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
@@ -50,7 +52,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** UX-22: with the trainer off, a bodyweight set runs on the HUD; a set that needs the trainer still shows the paused card. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w393dp-h852dp-port")
+@Config(sdk = [34], qualifiers = "w402dp-h874dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UxBodyweightOfflineWorkoutTabTest {
 
@@ -79,6 +81,26 @@ class UxBodyweightOfflineWorkoutTabTest {
             RoutineExercise(id = "re-squat", exercise = squat, orderIndex = 2, weightPerCableKg = 30f),
         ),
     )
+
+    @Test
+    fun mixedQuickHistoryLabelsTheLoadOnEachRow() {
+        val hang = WorkoutSession(exerciseId = "Dead_Hang", heaviestLiftKg = 80f, workingReps = 1, bodyweightAtStart = true)
+        val tagged = hang.copy(id = "tagged", isJustLift = true, bodyweightAtStart = null, weightPerCableKg = 12f)
+        rule.setContent {
+            PhoenixTheme(themeMode = ThemeMode.LIGHT) {
+                ExerciseQuickHistoryCard(
+                    sessions = listOf(hang, tagged),
+                    bodyweightIds = setOf("Dead_Hang"),
+                    weightUnit = WeightUnit.KG,
+                    formatWeight = { kg, unit -> "${WeightDisplayFormatter.formatDisplayWeight(kg, unit)} kg" },
+                )
+            }
+        }
+        rule.onNodeWithText("Load").assertExists()
+        rule.onNodeWithText("Est. 80 kg").assertExists()
+        rule.onNodeWithText("12 kg/cable").assertExists()
+        save("mixed-loads")
+    }
 
     @Test
     fun restartMissedRopeIntervalAndSaveOneCompletedHold() {
@@ -117,7 +139,7 @@ class UxBodyweightOfflineWorkoutTabTest {
         rule.runOnIdle {
             entry = entry.copy(
                 exerciseKey = "Dead_Hang", exerciseName = "Dead Hang", plannedReps = 0,
-                totalSets = 2, variants = listOf(hang), selectedVariant = hang,
+                totalSets = 2, variants = listOf(hang), selectedVariant = hang, isTimedHang = true,
             )
         }
         save("hang-minimum", dialog = true)
@@ -126,13 +148,24 @@ class UxBodyweightOfflineWorkoutTabTest {
         rule.onNodeWithText("100% of 80 kg bodyweight").assertExists()
         rule.onNodeWithText("Save Set").performClick()
         assertTrue(saved == 1)
+
+        rule.runOnIdle {
+            saved = null
+            entry = entry.copy(canRestartTimer = false)
+        }
+        rule.onNodeWithText("Save this hold?").assertExists()
+        rule.onNodeWithText("Minimum reached. Save when you let go.").assertDoesNotExist()
+        rule.onNodeWithText("Reps completed").assertDoesNotExist()
+        rule.onNodeWithText("Restart timer").assertDoesNotExist()
+        rule.onNodeWithText("Save Set").performClick()
+        assertTrue(saved == 1)
     }
 
     @Test
     fun bodyweightSetsRunOfflineWhileCableSetsStayPaused() {
         var case by mutableStateOf(Case.entries.first())
         rule.setContent {
-            CompositionLocalProvider(LocalWindowSizeClass provides calculateWindowSizeClass(393.dp, 852.dp)) {
+            CompositionLocalProvider(LocalWindowSizeClass provides calculateWindowSizeClass(402.dp, 874.dp)) {
                 PhoenixTheme(themeMode = ThemeMode.LIGHT) {
                     WorkoutTab(
                         state = uiState(case),

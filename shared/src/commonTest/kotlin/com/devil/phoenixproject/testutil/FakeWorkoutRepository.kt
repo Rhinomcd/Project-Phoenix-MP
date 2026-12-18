@@ -16,6 +16,7 @@ import com.devil.phoenixproject.domain.model.RepMetricData
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineGroup
 import com.devil.phoenixproject.domain.model.WorkoutMetric
+import com.devil.phoenixproject.domain.csv.RoutineCsvImportPlanner
 import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.onerepmax.WorkoutVelocityPoint
 import kotlinx.coroutines.flow.Flow
@@ -377,7 +378,16 @@ class FakeWorkoutRepository : WorkoutRepository {
         newGroups: List<RoutineGroup>,
         routines: List<Routine>,
         overwriteRoutineIds: Set<String>,
+        createOnly: Boolean,
     ) {
+        if (createOnly) {
+            val names = getRoutineHeaders(profileId).mapTo(mutableSetOf()) { RoutineCsvImportPlanner.normalizedName(it.name) }
+            for (routine in routines) {
+                if (routine.id in this.routines || !names.add(RoutineCsvImportPlanner.normalizedName(routine.name))) {
+                    throw RoutineCsvImportConflictException(routine.id)
+                }
+            }
+        }
         for (routineId in overwriteRoutineIds) {
             if (this.routines[routineId]?.profileId != profileId) throw RoutineCsvImportConflictException(routineId)
         }

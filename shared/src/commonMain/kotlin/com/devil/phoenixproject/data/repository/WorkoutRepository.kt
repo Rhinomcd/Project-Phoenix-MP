@@ -224,13 +224,15 @@ interface WorkoutRepository {
      * Stores a confirmed CSV import (#772) in one transaction: [newGroups], then every routine
      * in [routines] with its supersets and exercises. Routines in [overwriteRoutineIds] are
      * replaced in place and must still be live routines of [profileId]; otherwise nothing is
-     * written and [RoutineCsvImportConflictException] is thrown.
+     * written and [RoutineCsvImportConflictException] is thrown. A [createOnly] retry
+     * also checks for identity and name collisions inside the transaction.
      */
     suspend fun commitRoutineCsvImport(
         profileId: String,
         newGroups: List<RoutineGroup>,
         routines: List<Routine>,
         overwriteRoutineIds: Set<String>,
+        createOnly: Boolean = false,
     )
 
     /**

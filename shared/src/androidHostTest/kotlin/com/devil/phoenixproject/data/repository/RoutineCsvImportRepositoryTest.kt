@@ -186,6 +186,17 @@ class RoutineCsvImportRepositoryTest {
         ),
     )
 
+    @Test
+    fun createOnlyRetryRechecksBothIdentityAndNameAtCommit() = runTest {
+        repository.saveRoutine(importWrite(csvRoutineId, "Locally edited"))
+        for (write in listOf(importWrite(csvRoutineId, "Push"), importWrite("new", "  LOCALLY   edited "))) {
+            assertFailsWith<RoutineCsvImportConflictException> {
+                repository.commitRoutineCsvImport("p1", emptyList(), listOf(write), emptySet(), createOnly = true)
+            }
+        }
+        assertEquals("Locally edited", repository.getRoutineHeaders("p1").single().name)
+    }
+
     /**
      * Merge gate R2: a CSV write whose id is only a UUID-case variant of an existing
      * identity updates that identity instead of inserting a second logical UUID, and

@@ -68,7 +68,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import com.devil.phoenixproject.data.local.SupplementalCatalogSeed.DEAD_HANG_ID
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.data.repository.PersonalRecordRepository
 import com.devil.phoenixproject.domain.model.BodyweightVariantOption
@@ -119,6 +118,7 @@ import projectphoenix.shared.generated.resources.bodyweight_effective_load
 import projectphoenix.shared.generated.resources.bodyweight_basis
 import projectphoenix.shared.generated.resources.restart_timer
 import projectphoenix.shared.generated.resources.hang_minimum_reached
+import projectphoenix.shared.generated.resources.hang_stopped
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_includes
 import projectphoenix.shared.generated.resources.bodyweight_effective_load_more
 import projectphoenix.shared.generated.resources.bodyweight_no_weight_volume
@@ -1236,8 +1236,7 @@ private fun BodyweightRepEntryDialog(
     }
     var expanded by remember { mutableStateOf(false) }
 
-    val timedHang = entry.canRestartTimer && entry.exerciseKey == DEAD_HANG_ID
-    val reps = if (timedHang) 1 else repsText.toIntOrNull()?.coerceAtLeast(0) ?: 0
+    val reps = if (entry.isTimedHang) 1 else repsText.toIntOrNull()?.coerceAtLeast(0) ?: 0
     val effectiveWeightKg = BodyweightVolumeCalculator.effectiveWeight(
         bodyWeightKg = entry.bodyWeightKg,
         percentage = selectedVariant.percentage,
@@ -1257,10 +1256,10 @@ private fun BodyweightRepEntryDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 24.dp),
         title = {
-            val title = if (timedHang) {
-                Res.string.hang_minimum_reached
-            } else {
-                Res.string.bodyweight_reps_title
+            val title = when {
+                !entry.isTimedHang -> Res.string.bodyweight_reps_title
+                entry.canRestartTimer -> Res.string.hang_minimum_reached
+                else -> Res.string.hang_stopped
             }
             Text(stringResource(title))
         },
@@ -1280,7 +1279,7 @@ private fun BodyweightRepEntryDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                if (!timedHang) {
+                if (!entry.isTimedHang) {
                     OutlinedTextField(
                         value = repsText,
                         onValueChange = { value ->

@@ -30,6 +30,17 @@ class CompletionJournalEchoSettingsTest {
     )
 
     @Test
+    fun sessionClassificationSurvivesCompletionReplay() {
+        val staged = write(false)
+        val hold = staged.copy(session = staged.session.copy(mode = "Old School", bodyweightAtStart = true))
+        val encoded = CompletionJournalCodec.encode(hold)
+        assertEquals(true, assertNotNull(CompletionJournalCodec.decode(encoded)).session.bodyweightAtStart)
+        val legacy = CompletionJournalCodec.encode(staged)
+        assertFalse(legacy.contains("bodyweightAtStart"))
+        assertEquals(null, assertNotNull(CompletionJournalCodec.decode(legacy)).session.bodyweightAtStart)
+    }
+
+    @Test
     fun recordedFlagSurvivesTheJournalRoundTrip() {
         val decoded = assertNotNull(CompletionJournalCodec.decode(CompletionJournalCodec.encode(write(true))))
         assertTrue(decoded.session.echoSettingsRecorded)

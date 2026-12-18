@@ -129,6 +129,7 @@ class ExerciseImporter(private val database: PhoenixDatabase) {
 
         var importedCount = 0
         var imageCount = 0
+        var firstFailure: Exception? = null
 
         queries.transaction {
             for (exercise in exercises) {
@@ -217,11 +218,14 @@ class ExerciseImporter(private val database: PhoenixDatabase) {
                         imageCount++
                     }
                 } catch (e: Exception) {
+                    if (firstFailure == null) firstFailure = e
                     Logger.w { "Failed to import exercise ${exercise.name}: ${e.message}" }
                 }
             }
         }
 
+        // Keep usable rows, but never mark a partially installed bundle up to date.
+        firstFailure?.let { return Result.failure(it) }
         if (exercises.isNotEmpty() && importedCount == 0) {
             Logger.e { "Imported 0 of ${exercises.size} free-exercise-db rows" }
             return Result.failure(

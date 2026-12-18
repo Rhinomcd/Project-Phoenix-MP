@@ -770,7 +770,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
             // Issue #671: Exercise history quick view
             ExerciseQuickHistoryCard(
                 sessions = recentSessions,
-                isBodyweight = isBodyweight,
+                bodyweightIds = rememberBodyweightIds(exerciseRepository),
                 weightUnit = weightUnit,
                 formatWeight = viewModel::formatWeight,
             )

@@ -1,6 +1,7 @@
 package com.devil.phoenixproject.data.integration.routinefeed
 
 import co.touchlab.kermit.Logger
+import com.devil.phoenixproject.data.auth.sha256
 import com.devil.phoenixproject.data.local.ExerciseImporter
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.ExerciseRepository
@@ -10,6 +11,7 @@ import com.devil.phoenixproject.domain.csv.RoutineCsvCodec
 import com.devil.phoenixproject.domain.csv.RoutineCsvImportMode
 import com.devil.phoenixproject.domain.csv.RoutineCsvImportPlanner
 import com.devil.phoenixproject.domain.csv.RoutineCsvParseResult
+import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.russhwolf.settings.Settings
 import kotlinx.coroutines.CancellationException
@@ -31,7 +33,7 @@ data class RoutineFeedStatus(
     val configured: Boolean = false,
     val lastCheckMs: Long? = null,
     val routinesUpdated: Int = 0,
-    /** Files still in the feed, unchanged since they were rejected (invalid, too large or unmatched). */
+    /** Unchanged files with an invalid row, missing exercise, size limit or unresolved retry conflict. */
     val rejectedFiles: Int = 0,
     val lastError: RoutineFeedError? = null,
     val syncing: Boolean = false,
@@ -90,12 +92,28 @@ class RoutineFeedSync(
             val undated = profileId !in datedProfiles
             val allDates = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(DATES_KEY, "{}"))
             val dateByRoutineId = allDates[profileId].orEmpty().toMutableMap()
-            // Older builds cache rejected files too. Retry those once when the library changes.
             val libraryKey = "routine_feed_catalog_$profileId"
-            val catalogChanged = settings.getString(libraryKey, "") != ExerciseImporter.BUNDLED_CATALOG_SOURCE
-            if (catalogChanged) exerciseRepository.importExercises().getOrThrow()
+            val source = ExerciseImporter.BUNDLED_CATALOG_SOURCE
+            if (settings.getString(libraryKey, "") != source) {
+                try {
+                    exerciseRepository.importExercises().getOrThrow()
+                    settings.putString(libraryKey, source)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w(e) { "Routine feed using the installed exercise library until refresh succeeds" }
+                }
+            }
+            // Resolve and fingerprint the same snapshot. A repaired row can become available
+            // without a bundle change, even after a partial import in an older build.
+            val rejectedLibraryKey = "routine_feed_rejected_library_$profileId"
+            val needsPlanning = legacyUnclassified || undated || rejectedByPath.isNotEmpty() ||
+                listing.any { shaByPath[it.path] != it.sha }
+            val library = if (needsPlanning) exerciseRepository.getAllExercises().first() else emptyList()
+            val libraryRevision by lazy { exerciseLibraryRevision(library) }
+            val retryRejected = rejectedByPath.isNotEmpty() && settings.getString(rejectedLibraryKey, "") != libraryRevision
             val pending = listing.filter {
-                shaByPath[it.path] != it.sha || legacyUnclassified || undated || (catalogChanged && it.path in rejectedByPath)
+                shaByPath[it.path] != it.sha || legacyUnclassified || undated || (retryRejected && it.path in rejectedByPath)
             }.sortedBy { it.name }
             val fetched = pending.map { entry ->
                 val content = try {
@@ -120,7 +138,7 @@ class RoutineFeedSync(
                                 profileId = profileId,
                                 existingRoutines = workoutRepository.getRoutineHeaders(profileId),
                                 existingGroups = workoutRepository.getRoutineGroupsSnapshot(profileId),
-                                exerciseLibrary = exerciseRepository.getAllExercises().first(),
+                                exerciseLibrary = library,
                                 nowMs = currentTimeMillis(),
                             )
                             if (activeProfileId() != profileId) return
@@ -128,35 +146,34 @@ class RoutineFeedSync(
                                 Logger.w { "Routine feed ${entry.name}: ${plan.warnings}" }
                             }
                             val date = scheduledDateOf(entry.name)?.toString()
-                            val wroteNothingBefore = rejectedByPath[entry.path] == entry.sha
-                            // A catalog retry must not roll a newer same-name routine back to an older file.
-                            val retry = catalogChanged && wroteNothingBefore
-                            val superseded = retry && plan.writes.any { routine ->
-                                dateByRoutineId[routine.id]?.let { date == null || it > date } == true
-                            }
-                            val classifyOnly = superseded || (!retry && shaByPath[entry.path] == entry.sha)
-                            if (plan.canCommit) {
-                                // A classify-only pass may only fill in a date, never replace or clear one.
-                                plan.writes.forEach { routine ->
-                                    when {
-                                        !classifyOnly -> if (date != null) dateByRoutineId[routine.id] = date else dateByRoutineId.remove(routine.id)
-                                        date != null && !wroteNothingBefore -> dateByRoutineId.getOrPut(routine.id) { date }
-                                    }
+                            val retry = rejectedByPath[entry.path] == entry.sha
+                            if (!plan.canCommit) {
+                                Logger.w { "Routine feed ${entry.name}: ${plan.issues}" }
+                            } else if (!retry && shaByPath[entry.path] == entry.sha) {
+                                if (date != null) {
+                                    plan.writes.forEach { dateByRoutineId.getOrPut(it.id) { date } }
                                 }
-                            }
-                            if (plan.canCommit && classifyOnly) {
-                                imported = true
-                            } else if (plan.canCommit) {
-                                workoutRepository.commitRoutineCsvImport(
-                                    profileId = profileId,
-                                    newGroups = plan.newGroups,
-                                    routines = plan.writes,
-                                    overwriteRoutineIds = plan.overwriteRoutineIds,
-                                )
-                                updated += plan.writes.size
                                 imported = true
                             } else {
-                                Logger.w { "Routine feed ${entry.name}: ${plan.issues}" }
+                                // A rejected SHA has no accepted revision to replace. Only an
+                                // actual file change authorizes overwriting a matching routine.
+                                val writes = if (retry) plan.writes.filterNot { it.id in plan.overwriteRoutineIds } else plan.writes
+                                if (writes.isNotEmpty()) {
+                                    val groups = writes.mapNotNull { it.groupId }.toSet()
+                                    workoutRepository.commitRoutineCsvImport(
+                                        profileId = profileId,
+                                        newGroups = plan.newGroups.filter { it.id in groups },
+                                        routines = writes,
+                                        overwriteRoutineIds = if (retry) emptySet() else plan.overwriteRoutineIds,
+                                        createOnly = retry,
+                                    )
+                                    for (routine in writes) {
+                                        if (date != null) dateByRoutineId[routine.id] = date else dateByRoutineId.remove(routine.id)
+                                    }
+                                    updated += writes.size
+                                }
+                                imported = writes.size == plan.writes.size
+                                if (!imported) Logger.w { "Routine feed ${entry.name}: kept existing matching routines" }
                             }
                         }
                     }
@@ -173,7 +190,8 @@ class RoutineFeedSync(
             if (legacyUnclassified) settings.putString(CLASSIFIED_KEY, (classified + profileId).joinToString(","))
             if (undated) settings.putString(DATED_KEY, (datedProfiles + profileId).joinToString(","))
             rejectedCount = rejectedByPath.size
-            if (catalogChanged) settings.putString(libraryKey, ExerciseImporter.BUNDLED_CATALOG_SOURCE)
+            if (rejectedCount > 0) settings.putString(rejectedLibraryKey, libraryRevision)
+            else settings.remove(rejectedLibraryKey)
             finished = true
         } catch (e: CancellationException) {
             throw e
@@ -194,6 +212,11 @@ class RoutineFeedSync(
                 mutex.unlock()
             }
         }
+    }
+
+    private fun exerciseLibraryRevision(library: List<Exercise>): String {
+        val identities = library.map { it.id to it.name }.sortedBy { it.first }
+        return sha256(Json.encodeToString(identities).encodeToByteArray()).toHexString()
     }
 
     private fun recordStatus(updated: Int, rejected: Int, error: RoutineFeedError?): RoutineFeedStatus {

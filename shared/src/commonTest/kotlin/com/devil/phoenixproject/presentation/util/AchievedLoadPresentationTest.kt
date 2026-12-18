@@ -104,6 +104,24 @@ class AchievedLoadPresentationTest {
     // ===== Recent Sessions / quick-history row =====
 
     @Test
+    fun mixedHistoryUsesTheSavedSetTypeAndExcludesTaggedCableWork() {
+        val tagged = fixedLoadSession().copy(isJustLift = true, heaviestLiftKg = 90f)
+        val cable = fixedLoadSession().copy(bodyweightAtStart = false)
+        val hold = fixedLoadSession().copy(bodyweightAtStart = true, heaviestLiftKg = 80f)
+        assertFalse(tagged.wasBodyweight(true))
+        assertFalse(achievedEchoSession().wasBodyweight(true))
+        assertFalse(cable.wasBodyweight(true))
+        assertTrue(hold.wasBodyweight(false))
+        assertTrue(fixedLoadSession().wasBodyweight(true))
+        fun text(session: WorkoutSession) = AchievedLoadPresentation.sessionLoadText(
+            session, WeightUnit.KG, hostFormatWeight, session.wasBodyweight(true), mixedLoads = true,
+        )
+        assertEquals("40/cable", text(tagged))
+        assertEquals("80/cable", text(achievedEchoSession()))
+        assertEquals("Est. 80", text(hold))
+    }
+
+    @Test
     fun bodyweightSummaryUsesAnEstimateWithoutCableUnits() {
         val summary = fixedLoadSummary().copy(isBodyweight = true, heaviestLiftKgPerCable = 80f, configuredWeightKgPerCable = 0f)
         val primary = AchievedLoadPresentation.setSummaryPrimary(summary, WeightUnit.KG)

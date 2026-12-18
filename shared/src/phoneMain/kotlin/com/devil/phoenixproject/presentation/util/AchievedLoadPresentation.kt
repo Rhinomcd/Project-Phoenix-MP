@@ -39,11 +39,17 @@ object AchievedLoadPresentation {
         weightUnit: WeightUnit,
         formatWeight: (Float, WeightUnit) -> String,
         isBodyweight: Boolean = false,
-    ): String = if (isBodyweight) {
-        session.heaviestLiftKg?.takeIf { it > 0f }?.let { formatWeight(it, weightUnit) } ?: "Bodyweight"
-    } else EchoAchievedLoadResolver.primaryLoadKg(session)
-        ?.let { formatWeight(it, weightUnit) }
-        ?: LOAD_UNAVAILABLE
+        mixedLoads: Boolean = false,
+    ): String {
+        if (isBodyweight) {
+            val kg = session.heaviestLiftKg?.takeIf { it > 0f } ?: return "Bodyweight"
+            val load = formatWeight(kg, weightUnit)
+            return if (mixedLoads) "Est. $load" else load
+        }
+        val kg = EchoAchievedLoadResolver.primaryLoadKg(session) ?: return LOAD_UNAVAILABLE
+        val load = formatWeight(kg, weightUnit)
+        return if (mixedLoads) "$load/cable" else load
+    }
 
     /** Home "recent activity" secondary line: `9 reps • 176.4 lbs/cable` or `9 reps • Load unavailable`. */
     fun homeRecentActivityLine(session: WorkoutSession, weightUnit: WeightUnit, isBodyweight: Boolean = false): String {

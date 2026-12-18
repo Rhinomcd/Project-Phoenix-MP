@@ -1140,6 +1140,21 @@ class SqlDelightExerciseRepositoryTest {
     }
 
     @Test
+    fun partialCatalogDoesNotReportSuccessAndCanBeRepaired() = runTest {
+        executeRaw(
+            "CREATE TRIGGER reject_hang BEFORE INSERT ON Exercise WHEN NEW.id = 'Dead_Hang' " +
+                "BEGIN SELECT RAISE(ABORT, 'injected catalog failure'); END",
+        )
+        val rows = Json.encodeToString(SupplementalCatalogSeed.rows)
+        assertTrue(importer.importFromFreeExerciseJson(rows).isFailure)
+        assertNotNull(repository.getExerciseById("Belt_Squat"))
+        assertNull(repository.getExerciseById("Dead_Hang"))
+        executeRaw("DROP TRIGGER reject_hang")
+        importer.importFromFreeExerciseJson(rows).getOrThrow()
+        assertNotNull(repository.getExerciseById("Dead_Hang"))
+    }
+
+    @Test
     fun `existing libraries import the two-handed dead hang as bodyweight`() = runTest {
         assertEquals("free-exercise-db@unlicense-1+issue-857+issue-883+dead-hang", ExerciseImporter.BUNDLED_CATALOG_SOURCE)
         importer.importFromFreeExerciseJson(Json.encodeToString(SupplementalCatalogSeed.rows)).getOrThrow()

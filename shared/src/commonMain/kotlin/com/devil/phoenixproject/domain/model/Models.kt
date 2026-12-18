@@ -135,6 +135,7 @@ sealed class WorkoutState {
         val variants: List<BodyweightVariantOption>,
         val selectedVariant: BodyweightVariantOption,
         val canRestartTimer: Boolean = false,
+        val isTimedHang: Boolean = false,
     ) : WorkoutState()
     object Paused : WorkoutState()
     object Completed : WorkoutState()
@@ -669,7 +670,12 @@ data class WorkoutSession(
     val maxTorsoPitchDeg: Float? = null,
     val maxTorsoRollDeg: Float? = null,
     val baselineHeartRateBpm: Int? = null,
+    /** Older sessions and portal imports have no record of the routine's override. */
+    val bodyweightAtStart: Boolean? = null,
 ) {
+    fun wasBodyweight(catalogBodyweight: Boolean): Boolean =
+        bodyweightAtStart ?: (!isJustLift && !EchoAchievedLoadResolver.isEcho(this) && catalogBodyweight)
+
     /** True if this session has detailed summary metrics (v0.2.1+) */
     val hasSummaryMetrics: Boolean
         get() = peakForceConcentricA != null || peakForceConcentricB != null
@@ -693,9 +699,8 @@ fun WorkoutSession.effectiveHeaviestKgPerCable(): Float = heaviestLiftKg ?: weig
  * A finite positive recorded summary value is authoritative. Zero, negative, and non-finite
  * summary values fall back to the finite positive configured value. A deliberate zero is
  * preserved only when the caller supplies the canonical bodyweight classification and the
- * persisted rack context contains a positive counterweight. A WorkoutSession alone does not
- * persist that classification, so counterweight must never be treated as proof. Legacy sessions
- * have no summary value and therefore use their configured weight unchanged.
+ * persisted rack context contains a positive counterweight. Counterweight alone cannot
+ * identify a bodyweight set. Sessions without a summary use their configured weight.
  */
 fun WorkoutSession.displayHeaviestKgPerCable(isBodyweight: Boolean = false): Float {
     val measured = heaviestLiftKg
@@ -749,7 +754,7 @@ fun WorkoutSession.toSetSummary(isBodyweight: Boolean = false): WorkoutState.Set
         totalVolumeKg = effectiveTotalVolumeKg(),
         cableCount = cableCount ?: 1,
         displayMultiplier = displayMultiplier ?: cableCount ?: 1,
-        heaviestLiftKgPerCable = effectiveHeaviestKgPerCable(),
+        heaviestLiftKgPerCable = if (isBodyweight) heaviestLiftKg ?: 0f else effectiveHeaviestKgPerCable(),
         configuredWeightKgPerCable = weightPerCableKg,
         // Issue #1182: historical Echo summaries carry the same achieved-load provenance
         // as live ones, resolved at read time (no rewrite/backfill).

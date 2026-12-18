@@ -1,0 +1,2 @@
+-- NULL keeps older sessions and portal imports on catalog classification.
+ALTER TABLE WorkoutSession ADD COLUMN bodyweightAtStart INTEGER CHECK(bodyweightAtStart IN (0, 1));

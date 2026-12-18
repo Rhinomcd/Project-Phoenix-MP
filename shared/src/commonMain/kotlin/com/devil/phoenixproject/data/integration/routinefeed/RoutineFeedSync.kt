@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.data.auth.sha256
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.ExerciseRepository
+import com.devil.phoenixproject.data.repository.RoutineCsvImportConflictException
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.data.repository.WorkoutRepository
 import com.devil.phoenixproject.domain.csv.RoutineCsvCodec
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -39,6 +41,14 @@ data class RoutineFeedStatus(
 )
 
 enum class RoutineFeedError { OFFLINE_OR_GITHUB, CONFIGURATION, FAILED }
+
+@Serializable
+private data class PendingRetry(
+    val path: String,
+    val sha: String,
+    val routineIds: Set<String>,
+    val completeFile: Boolean,
+)
 
 class RoutineFeedSync(
     private val config: RoutineFeedConfig?,
@@ -91,6 +101,27 @@ class RoutineFeedSync(
             val undated = profileId !in datedProfiles
             val allDates = Json.decodeFromString<Map<String, Map<String, String>>>(settings.getString(DATES_KEY, "{}"))
             val dateByRoutineId = allDates[profileId].orEmpty().toMutableMap()
+            // A create-only retry allocates fresh UUIDs. If SQLite committed before
+            // Settings saved the dates, only those IDs can prove which rows we added.
+            val retryKey = "routine_feed_pending_retry_$profileId"
+            settings.getStringOrNull(retryKey)?.let { encoded ->
+                val pending = Json.decodeFromString<PendingRetry>(encoded)
+                if (rejectedByPath[pending.path] == pending.sha) {
+                    val headers = workoutRepository.getRoutineHeaders(profileId)
+                    if (activeProfileId() != profileId) return
+                    val saved = headers.mapTo(mutableSetOf()) { it.id }
+                    val file = listing.first { it.path == pending.path }
+                    scheduledDateOf(file.name)?.let { date ->
+                        pending.routineIds.filter { it in saved }.forEach { dateByRoutineId.getOrPut(it) { date.toString() } }
+                        settings.putString(DATES_KEY, Json.encodeToString(allDates + (profileId to dateByRoutineId.toMap())))
+                    }
+                    if (pending.completeFile && saved.containsAll(pending.routineIds)) {
+                        rejectedByPath.remove(pending.path)
+                        settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
+                    }
+                }
+                settings.remove(retryKey)
+            }
             val rejectedLibraryKey = "routine_feed_rejected_library_$profileId"
             val needsPlanning = legacyUnclassified || undated || rejectedByPath.isNotEmpty() ||
                 listing.any { shaByPath[it.path] != it.sha }
@@ -147,13 +178,26 @@ class RoutineFeedSync(
                                 val writes = if (retry) plan.writes.filterNot { it.id in plan.overwriteRoutineIds } else plan.writes
                                 if (writes.isNotEmpty()) {
                                     val groups = writes.mapNotNull { it.groupId }.toSet()
-                                    workoutRepository.commitRoutineCsvImport(
-                                        profileId = profileId,
-                                        newGroups = plan.newGroups.filter { it.id in groups },
-                                        routines = writes,
-                                        overwriteRoutineIds = if (retry) emptySet() else plan.overwriteRoutineIds,
-                                        createOnly = retry,
-                                    )
+                                    if (retry) {
+                                        val intent = PendingRetry(
+                                            entry.path, entry.sha, writes.map { it.id }.toSet(), writes.size == plan.writes.size,
+                                        )
+                                        settings.putString(retryKey, Json.encodeToString(intent))
+                                    }
+                                    try {
+                                        workoutRepository.commitRoutineCsvImport(
+                                            profileId = profileId,
+                                            newGroups = plan.newGroups.filter { it.id in groups },
+                                            routines = writes,
+                                            overwriteRoutineIds = if (retry) emptySet() else plan.overwriteRoutineIds,
+                                            createOnly = retry,
+                                        )
+                                    } catch (conflict: RoutineCsvImportConflictException) {
+                                        if (!retry) throw conflict
+                                        settings.remove(retryKey)
+                                        Logger.w { "Routine feed ${entry.name}: conflicting edit, kept file rejected" }
+                                        continue
+                                    }
                                     for (routine in writes) {
                                         if (date != null) dateByRoutineId[routine.id] = date else dateByRoutineId.remove(routine.id)
                                     }
@@ -171,6 +215,7 @@ class RoutineFeedSync(
                 settings.putString(DATES_KEY, Json.encodeToString(allDates + (profileId to dateByRoutineId.toMap())))
                 settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))
                 settings.putString(SETTINGS_KEY, Json.encodeToString(recorded + (profileId to shaByPath.toMap())))
+                settings.remove(retryKey)
             }
             // Only a complete pass marks the profile classified; an interrupted one runs again.
             settings.putString(REJECTED_KEY, Json.encodeToString(recordedRejected + (profileId to rejectedByPath.toMap())))

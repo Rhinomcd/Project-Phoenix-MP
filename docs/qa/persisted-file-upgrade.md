@@ -4,6 +4,14 @@ This runbook verifies PR 709's physical filename migration without treating a sy
 
 The harness default `-ExpectedSchemaVersion` is 68, the current database `user_version` (highest migration file + 1). Pass that parameter only to override it.
 
+## Recovery across schema 67 and 68
+
+The first open upgrades an existing `phoenix.db` in place. Adding a nullable column preserves existing sessions, but both platform drivers require the exact schema version. A schema-67 build cannot reopen the upgraded file. The recovery copy for a filename migration only covers the move from `vitruvian.db`.
+
+1. Before a retained-install test, preserve the schema-67 fixture on an authorized test device. Close the app and take a consistent device snapshot including the SQLite WAL. Verify the old build on a separate restored copy.
+2. Upgrade in place. Check the old session and its samples, save a new hold, quit, then reopen with the same build or a recovery build that supports schema 68. Verify both sessions and the new classification. Run `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*Android109UpgradeTest*'` for the automated Android check.
+3. If startup fails after migration, keep the installed data and ship a fix that can open schema 68 under the same app identity. Never lower `user_version`, clear storage or reinstall the schema-67 binary against that file. A pre-upgrade snapshot omits all later writes.
+
 ## Automated v0.9.6 debug-lineage matrix
 
 There is no `v0.9.6` tag. Build the legacy APK from commit `631e208f49361d028f640f8bd72aafada2018588` (the last commit whose `versionName` and `APP_VERSION` are still `0.9.6`) and the candidate from the current checkout. Both debug APKs use the same application ID suffix and local debug certificate, so `adb install -r` exercises Android's real retained-sandbox upgrade path.

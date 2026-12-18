@@ -187,6 +187,24 @@ class RoutineCsvImportRepositoryTest {
     )
 
     @Test
+    fun createOnlyRetryIgnoresCycleTemplateNamesButPreservesTheTemplate() = runTest {
+        val template = "cycle_routine_push"
+        repository.saveRoutine(importWrite(template, "Push", "cycle-child"))
+        val plan = planFor(
+            csv(
+                ",Push,,,1,bench-id,Bench Press,0,,,,,8|8,40|42.5,120,OLD_SCHOOL,false",
+                ",Legs,,,1,row-id,Seated Row,0,,,,,10|10,30|30,120,PUMP,false",
+            ),
+            RoutineCsvImportMode.OVERWRITE_MATCHING,
+        )
+        assertTrue(plan.canCommit, plan.issues.toString())
+        assertTrue(plan.overwriteRoutineIds.isEmpty())
+        repository.commitRoutineCsvImport("p1", plan.newGroups, plan.writes, emptySet(), createOnly = true)
+        assertEquals(listOf("Legs", "Push", "Push"), repository.getRoutineHeaders("p1").map { it.name }.sorted())
+        assertEquals("cycle-child", repository.getRoutineById(template)?.exercises?.single()?.id)
+    }
+
+    @Test
     fun createOnlyRetryRechecksBothIdentityAndNameAtCommit() = runTest {
         repository.saveRoutine(importWrite(csvRoutineId, "Locally edited"))
         for (write in listOf(importWrite(csvRoutineId, "Push"), importWrite("new", "  LOCALLY   edited "))) {

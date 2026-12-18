@@ -1441,7 +1441,8 @@ class SqlDelightWorkoutRepository(
         withContext(Dispatchers.IO) {
             db.transaction {
                 if (createOnly) {
-                    val names = queries.selectAllRoutines(profileId, ::mapToRoutineBasic).executeAsList()
+                    val headers = queries.selectAllRoutines(profileId, ::mapToRoutineBasic).executeAsList()
+                    val names = RoutineCsvImportPlanner.liveImportTargets(headers, profileId)
                         .mapTo(mutableSetOf()) { RoutineCsvImportPlanner.normalizedName(it.name) }
                     for (routine in routines) {
                         if (!names.add(RoutineCsvImportPlanner.normalizedName(routine.name))) {

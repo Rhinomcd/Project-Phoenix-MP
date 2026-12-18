@@ -381,7 +381,8 @@ class FakeWorkoutRepository : WorkoutRepository {
         createOnly: Boolean,
     ) {
         if (createOnly) {
-            val names = getRoutineHeaders(profileId).mapTo(mutableSetOf()) { RoutineCsvImportPlanner.normalizedName(it.name) }
+            val names = RoutineCsvImportPlanner.liveImportTargets(getRoutineHeaders(profileId), profileId)
+                .mapTo(mutableSetOf()) { RoutineCsvImportPlanner.normalizedName(it.name) }
             for (routine in routines) {
                 if (routine.id in this.routines || !names.add(RoutineCsvImportPlanner.normalizedName(routine.name))) {
                     throw RoutineCsvImportConflictException(routine.id)

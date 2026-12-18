@@ -94,6 +94,47 @@ class Android109UpgradeTest {
         }
     }
 
+    @Test
+    fun canonicalSchema67ReopensWithBothTheOldSessionAndANewHold() {
+        seedReleased108Database()
+        context.openOrCreateDatabase(DatabaseFileNames.TARGET, Context.MODE_PRIVATE, null).use { database ->
+            for (version in 59 until 67) getMigrationStatements(version).forEach(database::execSQL)
+            database.version = 67
+        }
+
+        val upgraded = DriverFactory(context).createDriver()
+        try {
+            assertHealthyUpgrade(upgraded)
+            assertReleasedDataPreserved(upgraded)
+            upgraded.execute(
+                null,
+                """
+                INSERT INTO WorkoutSession (
+                    id, timestamp, mode, targetReps, weightPerCableKg, workingReps, totalReps,
+                    exerciseName, duration, bodyweightAtStart
+                ) VALUES ('new-hold', 1730000100000, 'OldSchool', 1, 0, 1, 1, 'Dead Hang', 32000, 1)
+                """.trimIndent(),
+                0,
+            )
+        } finally {
+            upgraded.close()
+        }
+
+        val reopened = DriverFactory(context).createDriver()
+        try {
+            assertHealthyUpgrade(reopened)
+            val queries = PhoenixDatabase(reopened).phoenixDatabaseQueries
+            assertEquals(2L, reopened.longValue("SELECT COUNT(*) FROM WorkoutSession"))
+            assertNull(queries.selectSessionById(SESSION_ID).executeAsOne().bodyweightAtStart)
+            assertEquals(SESSION_ID, queries.selectMetricById(41).executeAsOne().sessionId)
+            val hold = queries.selectSessionById("new-hold").executeAsOne()
+            assertEquals(1L, hold.bodyweightAtStart)
+            assertEquals(32_000L, hold.duration)
+        } finally {
+            reopened.close()
+        }
+    }
+
     private fun seedReleased108Database() {
         assertTrue(!context.getDatabasePath(DatabaseFileNames.TARGET).exists())
         val fixture = checkNotNull(javaClass.getResource("/startup109/v1.0.8-schema-v59.sql"))

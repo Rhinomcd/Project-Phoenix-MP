@@ -614,21 +614,10 @@ fun ActiveWorkoutScreen(
     if (showExitConfirmation) {
         if (isRoutineFlow) {
             RoutineStopSetDialog(
-                // Issue #320: stopAndReturnToSetReady routes through handleSetCompletion
-                // when reps > 0 (saves reps, auto-advances). Only nav to SetReady when
-                // no reps were completed (true "retry from scratch" scenario).
                 onStopSet = {
-                    val hasCompletedReps = viewModel.repCount.value.workingReps > 0
+                    // The SetReady observer navigates only after a discard reaches Idle.
                     viewModel.stopAndReturnToSetReady()
                     showExitConfirmation = false
-                    if (!hasCompletedReps) {
-                        navController.navigate(NavigationRoutes.SetReady.route) {
-                            // Issue #541: see comment at the first SetReady nav site.
-                            popUpTo(NavigationRoutes.ActiveWorkout.route) {
-                                inclusive = true
-                            }
-                        }
-                    }
                 },
                 onSkipExercise = {
                     viewModel.stopAndSkipCurrentExercise()

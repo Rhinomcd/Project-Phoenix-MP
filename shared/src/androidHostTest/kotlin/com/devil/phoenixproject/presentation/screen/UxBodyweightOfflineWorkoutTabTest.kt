@@ -21,7 +21,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.rules.ActivityScenarioRule
+import com.devil.phoenixproject.data.ble.HrmBleManager
+import com.devil.phoenixproject.data.repository.GamificationRepository
+import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.domain.model.BodyweightVariantOption
 import com.devil.phoenixproject.domain.model.ConnectionState
 import com.devil.phoenixproject.domain.model.Exercise
@@ -29,12 +35,16 @@ import com.devil.phoenixproject.domain.model.ProgramMode
 import com.devil.phoenixproject.domain.model.RepCount
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineExercise
+import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
+import com.devil.phoenixproject.domain.voice.SafeWordDetectionManager
 import com.devil.phoenixproject.presentation.components.ExerciseQuickHistoryCard
+import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
 import com.devil.phoenixproject.presentation.util.calculateWindowSizeClass
@@ -46,6 +56,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -81,6 +94,63 @@ class UxBodyweightOfflineWorkoutTabTest {
             RoutineExercise(id = "re-squat", exercise = squat, orderIndex = 2, weightPerCableKg = 30f),
         ),
     )
+
+    @Test
+    fun stopSetBeforeTheHangMinimumStaysOnConfirmationAndSavesOneHold() {
+        val fixture = RoutineCompleteRuntimeFixture()
+        val vm = fixture.viewModel
+        try {
+            startKoin {
+                modules(module {
+                    single<UserProfileRepository> { fixture.fakeUserProfileRepository }
+                    single<GamificationRepository> { fixture.fakeGamificationRepository }
+                    single { RoutineTimeEstimator(fixture.fakeWorkoutRepository) }
+                    single { HrmBleManager() }
+                    single { SafeWordDetectionManager(get(), UnavailableSafeWordListenerFactory) }
+                })
+            }
+            val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
+            val hold = RoutineExercise(
+                id = "hold", exercise = hang, orderIndex = 0, setReps = listOf(1, 1), duration = 20, weightPerCableKg = 0f,
+            )
+            val plan = routine.copy(exercises = listOf(hold))
+            fixture.fakeExerciseRepository.addExercise(hang)
+            fixture.fakeWorkoutRepository.addRoutine(plan)
+            vm.enterRoutineOverview(plan)
+            rule.waitUntil(5_000) { vm.routineFlowState.value is RoutineFlowState.Overview }
+            vm.confirmSessionBodyWeight(80f, saveToProfile = false)
+            vm.enterSetReady(0, 0)
+            vm.startWorkout(skipCountdown = true)
+            rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Active }
+            rule.setContent {
+                PhoenixTheme(ThemeMode.LIGHT) {
+                    val nav = rememberNavController()
+                    NavHost(nav, startDestination = NavigationRoutes.ActiveWorkout.route) {
+                        composable(NavigationRoutes.ActiveWorkout.route) {
+                            ActiveWorkoutScreen(nav, vm, fixture.fakeExerciseRepository, it.id)
+                        }
+                        composable(NavigationRoutes.SetReady.route) {
+                            SetReadyScreen(nav, vm, fixture.fakeExerciseRepository)
+                        }
+                    }
+                }
+            }
+            rule.onNodeWithText("STOP").performClick()
+            rule.onNodeWithText("Stop Set").performClick()
+            rule.onNodeWithText("Save this hold?").assertExists()
+            rule.onNodeWithText("Restart timer").assertDoesNotExist()
+            assertTrue(fixture.fakeWorkoutRepository.allSessions().isEmpty())
+            save("early-hang-stop", dialog = true)
+            rule.onNodeWithText("Save Set").performClick()
+            rule.waitUntil(5_000) { fixture.fakeWorkoutRepository.allSessions().isNotEmpty() }
+            val saved = fixture.fakeWorkoutRepository.allSessions().single()
+            assertTrue(saved.workingReps == 1 && saved.bodyweightAtStart == true)
+            println("EVIDENCE|early-hang-stop|confirmed one hold after Stop Set")
+        } finally {
+            fixture.close()
+            stopKoin()
+        }
+    }
 
     @Test
     fun mixedQuickHistoryLabelsTheLoadOnEachRow() {

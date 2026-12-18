@@ -90,7 +90,7 @@ class RoutineCsvImportPlanner(
     ): RoutineCsvImportPlan {
         val issues = mutableListOf<RoutineCsvIssue>()
         val warnings = mutableListOf<RoutineCsvIssue>()
-        val liveRoutines = existingRoutines.filter { it.profileId == profileId && !it.id.startsWith(CYCLE_ROUTINE_PREFIX) }
+        val liveRoutines = liveImportTargets(existingRoutines, profileId)
         val exercisesById = exerciseLibrary.filter { !it.id.isNullOrBlank() }.associateBy { it.id!! }
         val exercisesByName = exerciseLibrary.groupBy { normalizedName(it.name) }
 
@@ -434,6 +434,9 @@ class RoutineCsvImportPlanner(
     companion object {
         /** Routines generated for training-cycle templates; never a CSV import target. */
         const val CYCLE_ROUTINE_PREFIX = "cycle_routine_"
+
+        internal fun liveImportTargets(routines: List<Routine>, profileId: String): List<Routine> =
+            routines.filter { it.profileId == profileId && !it.id.startsWith(CYCLE_ROUTINE_PREFIX) }
 
         /** Trimmed, lower-case, single-spaced: how routine, group and exercise names are matched. */
         fun normalizedName(name: String): String = name.trim().lowercase().split(Regex("\\s+")).joinToString(" ")

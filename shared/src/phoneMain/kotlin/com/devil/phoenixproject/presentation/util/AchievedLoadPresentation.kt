@@ -4,6 +4,7 @@ import com.devil.phoenixproject.domain.model.CompletedSet
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.model.WorkoutState
+import com.devil.phoenixproject.domain.model.bodyweightEstimateKg
 import com.devil.phoenixproject.domain.model.effectiveHeaviestKgPerCable
 import com.devil.phoenixproject.domain.usecase.EchoAchievedLoadResolver
 
@@ -42,7 +43,7 @@ object AchievedLoadPresentation {
         mixedLoads: Boolean = false,
     ): String {
         if (isBodyweight) {
-            val kg = session.heaviestLiftKg?.takeIf { it > 0f } ?: return "Bodyweight"
+            val kg = session.bodyweightEstimateKg() ?: return "Bodyweight"
             val load = formatWeight(kg, weightUnit)
             return if (mixedLoads) "Est. $load" else load
         }
@@ -77,7 +78,7 @@ object AchievedLoadPresentation {
     fun setSummaryPrimary(summary: WorkoutState.SetSummary, weightUnit: WeightUnit): SetSummaryPrimary {
         val unitLabel = WeightDisplayFormatter.unitLabel(weightUnit)
         if (summary.isBodyweight) {
-            if (summary.heaviestLiftKgPerCable <= 0f) return SetSummaryPrimary("Estimated load", LOAD_UNAVAILABLE, "")
+            if (!summary.hasBodyweightEstimate) return SetSummaryPrimary("Estimated load", LOAD_UNAVAILABLE, "")
             return SetSummaryPrimary(
                 label = "Estimated load",
                 valueText = WeightDisplayFormatter.formatDisplayWeight(summary.heaviestLiftKgPerCable, weightUnit),
@@ -120,7 +121,7 @@ object AchievedLoadPresentation {
     }
 
     fun estimatedLoadText(sessions: List<WorkoutSession>, weightUnit: WeightUnit): String =
-        sessions.mapNotNull { it.heaviestLiftKg }.maxOrNull()?.takeIf { it > 0f }
+        sessions.mapNotNull { it.bodyweightEstimateKg() }.maxOrNull()
             ?.let { "${WeightDisplayFormatter.formatDisplayWeight(it, weightUnit)} ${WeightDisplayFormatter.unitLabel(weightUnit)}" }
             ?: "Bodyweight"
 

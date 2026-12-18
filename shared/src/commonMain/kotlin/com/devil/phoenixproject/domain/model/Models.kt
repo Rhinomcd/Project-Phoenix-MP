@@ -124,6 +124,7 @@ sealed class WorkoutState {
         val taggedExerciseName: String? = null,
         val isAmrap: Boolean = false,
         val isBodyweight: Boolean = false,
+        val hasBodyweightEstimate: Boolean = false,
     ) : WorkoutState()
     data class BodyweightRepEntry(
         val exerciseKey: String,
@@ -693,6 +694,11 @@ data class WorkoutSession(
  */
 fun WorkoutSession.effectiveHeaviestKgPerCable(): Float = heaviestLiftKg ?: weightPerCableKg
 
+/** Legacy rows used zero for a missing estimate. A counterweight can also bring a known load to zero. */
+fun WorkoutSession.bodyweightEstimateKg(): Float? = heaviestLiftKg?.takeIf { kg ->
+    kg.isFinite() && (kg > 0f || (kg == 0f && counterweightKg.isFinite() && counterweightKg > 0f))
+}
+
 /**
  * Resolves the safe per-cable load for history, progression, and 1RM display.
  *
@@ -703,18 +709,8 @@ fun WorkoutSession.effectiveHeaviestKgPerCable(): Float = heaviestLiftKg ?: weig
  * identify a bodyweight set. Sessions without a summary use their configured weight.
  */
 fun WorkoutSession.displayHeaviestKgPerCable(isBodyweight: Boolean = false): Float {
-    val measured = heaviestLiftKg
-    if (measured != null && measured.isFinite()) {
-        if (measured > 0f) return measured
-        if (
-            measured == 0f &&
-            isBodyweight &&
-            counterweightKg.isFinite() &&
-            counterweightKg > 0f
-        ) {
-            return 0f
-        }
-    }
+    if (isBodyweight) bodyweightEstimateKg()?.let { return it }
+    heaviestLiftKg?.takeIf { it.isFinite() && it > 0f }?.let { return it }
     return weightPerCableKg.takeIf { it.isFinite() && it > 0f } ?: 0f
 }
 
@@ -750,6 +746,7 @@ fun WorkoutSession.toSetSummary(isBodyweight: Boolean = false): WorkoutState.Set
         avgLoadKgPerCable = 0f,
         repCount = totalReps,
         isBodyweight = isBodyweight,
+        hasBodyweightEstimate = isBodyweight && bodyweightEstimateKg() != null,
         durationMs = duration,
         totalVolumeKg = effectiveTotalVolumeKg(),
         cableCount = cableCount ?: 1,

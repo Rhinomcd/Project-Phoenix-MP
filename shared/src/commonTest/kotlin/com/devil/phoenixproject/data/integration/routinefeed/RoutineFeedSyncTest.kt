@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.data.integration.routinefeed
 
+import com.devil.phoenixproject.data.repository.WorkoutRepository
 import com.devil.phoenixproject.domain.csv.RoutineCsvCodec
 import com.devil.phoenixproject.domain.csv.RoutineCsvExportResult
 import com.devil.phoenixproject.domain.model.Exercise
@@ -127,6 +128,57 @@ class RoutineFeedSyncTest {
         assertEquals("Import", fixture.workouts.getRoutineGroupsSnapshot("default").single().name)
         assertEquals(1, sync.status.value.routinesUpdated)
         assertEquals(1, sync.status.value.rejectedFiles)
+        fixture.client.close()
+    }
+
+    @Test
+    fun concurrentEditDuringRetryDoesNotBlockLaterFilesOrReplaceTheEdit() = runTest {
+        val fixture = Fixture()
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang").replace("Push", "Hold")
+        fixture.sync().syncOnce()
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        fixture.extraEntries = """,{"name":"Z.csv","path":"feed/Z.csv","sha":"later","type":"file"}"""
+        fixture.goodPath = "/repos/owner/routines/contents/feed/Z.csv"
+        val racing = object : WorkoutRepository by fixture.workouts {
+            override suspend fun getRoutineHeaders(profileId: String): List<Routine> {
+                val before = fixture.workouts.getRoutineHeaders(profileId)
+                if (before.isEmpty()) fixture.workouts.saveRoutine(Routine("local", "Hold", description = "Local edit"))
+                return before
+            }
+        }
+        val sync = fixture.sync(repository = racing)
+        sync.syncOnce()
+        assertNull(sync.status.value.lastError)
+        assertEquals(1, sync.status.value.rejectedFiles)
+        assertEquals(1, sync.status.value.routinesUpdated)
+        assertEquals("Local edit", fixture.workouts.getRoutineById("local")?.description)
+        assertEquals(listOf("Hold", "Push"), fixture.workouts.getRoutineHeaders("default").map { it.name }.sorted())
+        fixture.requests.clear()
+        fixture.sync().syncOnce()
+        assertEquals(1, fixture.requests.size)
+        fixture.client.close()
+    }
+
+    @Test
+    fun interruptedRetryRestoresTheDateWithoutRewritingTheRoutine() = runTest {
+        val fixture = Fixture(fileName = "2026-12-17-push.csv")
+        fixture.content = csv().replace("bench-id", "Dead_Hang").replace("Bench Press", "Dead Hang")
+        fixture.sync().syncOnce()
+        fixture.exercises.addExercise(Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms"))
+        val failing = object : Settings by fixture.settings {
+            override fun putString(key: String, value: String) {
+                if (key == RoutineFeedSync.DATES_KEY) error("interrupted after commit")
+                fixture.settings.putString(key, value)
+            }
+        }
+        fixture.sync(settings = failing).syncOnce()
+        val stored = fixture.workouts.getRoutineHeaders("default").single()
+        val restarted = fixture.sync()
+        restarted.syncOnce()
+        assertEquals("2026-12-17", restarted.scheduledDates.value["default"]?.get(stored.id).toString())
+        assertEquals(0, restarted.status.value.rejectedFiles)
+        assertEquals(0, restarted.status.value.routinesUpdated)
+        assertEquals(stored, fixture.workouts.getRoutineHeaders("default").single())
         fixture.client.close()
     }
 
@@ -456,7 +508,7 @@ class RoutineFeedSyncTest {
         fixture.client.close()
     }
 
-    private class Fixture {
+    private class Fixture(fileName: String = "Push.CSV") {
         var fetchGate: CompletableDeferred<Unit>? = null
         var fetchStarted: CompletableDeferred<Unit>? = null
         var failPath: String? = null
@@ -476,7 +528,7 @@ class RoutineFeedSyncTest {
             requests += request
             if (request.url.encodedPath == "/repos/owner/routines/contents/feed") {
                 respond(
-                    """[{"name":"Push.CSV","path":"feed/Push.CSV","sha":"$sha","type":"file"}$extraEntries]""",
+                    """[{"name":"$fileName","path":"feed/$fileName","sha":"$sha","type":"file"}$extraEntries]""",
                     listStatus,
                     headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
                 )
@@ -496,10 +548,11 @@ class RoutineFeedSyncTest {
         fun sync(
             config: RoutineFeedConfig? = RoutineFeedConfig("owner/routines", "feed", "test-token"),
             settings: Settings = this.settings,
+            repository: WorkoutRepository = workouts,
         ) = RoutineFeedSync(
             config = config,
             client = client,
-            workoutRepository = workouts,
+            workoutRepository = repository,
             exerciseRepository = exercises,
             userProfileRepository = profiles,
             settings = settings,

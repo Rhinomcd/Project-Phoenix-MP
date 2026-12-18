@@ -6013,20 +6013,14 @@ class ActiveSessionEngine(
     }
 
     /**
-     * Issue #1182: the shared persistence rule for the session's MEASURED column. Echo sets
-     * record the achieved load — the accepted working-window measured peak per cable — with
-     * the existing non-null 0 sentinel when unmeasured; never the summary's compatibility
-     * fallback heaviest (warmup transient, or the configured seed for an empty window), which
-     * is not a measurement and must never be read back as achieved load. Non-Echo keeps the
-     * summary heaviest unchanged. Used by both terminal persistence sites (exit snapshot and
-     * manual stop) so the rule cannot drift between them.
+     * Echo uses a zero sentinel for missing measurements. A bodyweight estimate can
+     * legitimately be zero after assistance, so store null when its inputs were missing.
      */
-    private fun WorkoutState.SetSummary.recordedHeaviestKg(isEchoMode: Boolean): Float =
-        if (isEchoMode) {
-            EchoAchievedLoadResolver.fromSummary(this) ?: 0f
-        } else {
-            heaviestLiftKgPerCable
-        }
+    private fun WorkoutState.SetSummary.recordedHeaviestKg(isEchoMode: Boolean): Float? = when {
+        isBodyweight -> heaviestLiftKgPerCable.takeIf { hasBodyweightEstimate }
+        isEchoMode -> EchoAchievedLoadResolver.fromSummary(this) ?: 0f
+        else -> heaviestLiftKgPerCable
+    }
 
     /**
      * Apply bodyweight volume overrides to a set summary.
@@ -6080,6 +6074,7 @@ class ActiveSessionEngine(
 
         return summary.copy(
             isBodyweight = true,
+            hasBodyweightEstimate = bodyWeightKg > 0f && resolvedPercentage > 0f,
             peakLoadKgPerCable = effectiveWeight,
             avgLoadKgPerCable = effectiveWeight,
             totalVolumeKg = volume,
@@ -6137,6 +6132,9 @@ class ActiveSessionEngine(
         )
     }
 
+    private val RoutineExercise.isTimedDeadHang: Boolean
+        get() = exercise.id == DEAD_HANG_ID && exercise.isBodyweight && executionTimedDurationSeconds != null
+
     private suspend fun showBodyweightRepEntry(currentExercise: RoutineExercise, canRestartTimer: Boolean) {
         val exerciseName = currentExercise.exercise.displayName.takeIf { it.isNotBlank() }
             ?: currentExercise.exercise.name
@@ -6159,7 +6157,7 @@ class ActiveSessionEngine(
         coordinator._workoutState.value = WorkoutState.BodyweightRepEntry(
             exerciseKey = exerciseKey,
             canRestartTimer = canRestartTimer,
-            isTimedHang = exerciseKey == DEAD_HANG_ID && currentExercise.executionTimedDurationSeconds != null,
+            isTimedHang = currentExercise.isTimedDeadHang,
             exerciseName = exerciseName,
             plannedReps = plannedReps,
             currentSet = currentSetIndex + 1,
@@ -11434,7 +11432,7 @@ class ActiveSessionEngine(
                         // Issue #1182: Echo records achieved load (measured peak per cable),
                         // never the configured/command seed; non-Echo is unchanged.
                         actualWeightKg = if (legacySetIsEcho) {
-                            recordedHeaviestKgPerCable
+                            recordedHeaviestKgPerCable ?: 0f
                         } else {
                             recordedWeightPerCableKg
                         },
@@ -11575,19 +11573,12 @@ class ActiveSessionEngine(
         // C1: Atomic compareAndSet prevents TOCTOU race
         if (!coordinator.stopWorkoutInProgress.compareAndSet(expect = false, update = true)) return
 
-        // Issue #320: When user has completed working reps in a real routine AND the set is still
-        // Active, save partial reps and advance to next set instead of discarding.
-        // The Active check is critical: _repCount isn't cleared until the next set starts,
-        // so pressing Back during SetSummary/Resting would also match workingReps > 0 and
-        // double-save the set. Only intercept when genuinely mid-set.
-        // Excludes temp single-exercise routines (temp_single_*) — those should use the
-        // original discard-and-retry behavior since there's no multi-set routine to advance.
-        val isActiveSet = coordinator._workoutState.value is WorkoutState.Active
-        val hasCompletedReps = coordinator._repCount.value.workingReps > 0
-        val isRealRoutine = !isSingleExerciseMode(coordinator)
-
-        if (isActiveSet && hasCompletedReps && isRealRoutine) {
-            Logger.d { "stopAndReturnToSetReady: Issue #320 - workingReps=${coordinator._repCount.value.workingReps} > 0, routing through handleSetCompletion to save reps and advance" }
+        // A timed hang has no working reps until the lifter confirms the hold. Only
+        // intercept active sets because summary and rest still carry the last rep count.
+        val active = coordinator._workoutState.value is WorkoutState.Active
+        val current = coordinator._loadedRoutine.value?.exercises?.getOrNull(coordinator._currentExerciseIndex.value)
+        val hasWork = coordinator._repCount.value.workingReps > 0 || current?.isTimedDeadHang == true
+        if (active && hasWork && !isSingleExerciseMode(coordinator)) {
             // Release stop guard before delegating — handleSetCompletion owns its lease-scoped claim.
             coordinator.stopWorkoutInProgress.value = false
             executionGuard.currentLease?.let { lease ->

@@ -56,6 +56,7 @@ import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
 import com.devil.phoenixproject.domain.voice.SafeWordDetectionManager
 import com.devil.phoenixproject.presentation.components.ExerciseQuickHistoryCard
 import com.devil.phoenixproject.presentation.manager.MachineSafetyUiState
+import com.devil.phoenixproject.presentation.manager.MachineTeardownState
 import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
@@ -298,7 +299,10 @@ class UxBodyweightOfflineWorkoutTabTest {
 
     private val trainer = ScannedDevice("Vee_Test", "AA:BB:CC:DD:EE:FF", -50)
 
-    private fun withInterruptedSet(check: (RoutineCompleteRuntimeFixture) -> Unit) {
+    private fun withInterruptedSet(
+        disconnectAtStart: Boolean = false,
+        check: (RoutineCompleteRuntimeFixture) -> Unit,
+    ) {
         val fixture = RoutineCompleteRuntimeFixture()
         val vm = fixture.viewModel
         val ble = fixture.fakeBleRepository
@@ -311,6 +315,7 @@ class UxBodyweightOfflineWorkoutTabTest {
             rule.waitUntil(5_000) { vm.routineFlowState.value is RoutineFlowState.Overview }
             vm.skipSessionBodyWeightPrompt()
             vm.enterSetReady(0, 0)
+            if (disconnectAtStart) ble.afterWorkoutCommand = { ble.simulateDisconnect() }
             vm.startSetFromReady()
             rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Active }
             rule.setContent {
@@ -328,7 +333,7 @@ class UxBodyweightOfflineWorkoutTabTest {
             }
             val commands = ble.commandsReceived.size
             rule.runOnIdle {
-                ble.simulateDisconnect()
+                if (!disconnectAtStart) ble.simulateDisconnect()
                 vm.viewModelScope.launch {
                     ble.emitReconnectionRequest(ReconnectionRequest(trainer.name, trainer.address, "restart", 1L))
                 }
@@ -393,7 +398,7 @@ class UxBodyweightOfflineWorkoutTabTest {
     }
 
     @Test
-    fun trainerRestartAfterOfflineAcknowledgementOnlyReconnectsOriginalTrainer() = withInterruptedSet { fixture ->
+    fun trainerRestartAtActivationReconnectsOriginalTrainerAfterAcknowledgement() = withInterruptedSet(disconnectAtStart = true) { fixture ->
         val vm = fixture.viewModel
         val ble = fixture.fakeBleRepository
         rule.onNodeWithText("I checked: handles at rest, clear warning").performClick()
@@ -407,6 +412,32 @@ class UxBodyweightOfflineWorkoutTabTest {
         assertTrue(ble.stopWorkoutCallCount == 0)
         rule.onNodeWithText("Workout Paused").assertIsDisplayed()
         rule.onNodeWithText("STOP").assertIsDisplayed()
+    }
+
+    @Test
+    fun trainerRestartEndCancelsOrdinaryScanAndLimitsTeardownToOriginalTrainer() = withInterruptedSet { fixture ->
+        val vm = fixture.viewModel
+        val ble = fixture.fakeBleRepository
+        rule.onNodeWithText("I checked: handles at rest, clear warning").performClick()
+        rule.waitUntil(5_000) { vm.machineSafetyUiState.value == MachineSafetyUiState.Hidden }
+        rule.onNodeWithText("Reconnect").performClick()
+        rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Scanning }
+        rule.onNodeWithText("STOP").performClick()
+        rule.onNodeWithText("End Workout").performClick()
+        rule.waitUntil(5_000) {
+            vm.connectionState.value is ConnectionState.Disconnected &&
+                vm.machineTeardownState.value is MachineTeardownState.RecoveryRequired
+        }
+        val other = ScannedDevice("Other", "other", -10)
+        ble.simulateConnect(other.name, other.address)
+        rule.runOnIdle { vm.retryWorkoutTeardown() }
+        rule.waitUntil(5_000) { vm.machineTeardownState.value is MachineTeardownState.RecoveryRequired }
+        assertTrue(ble.stopWorkoutCallCount == 0)
+        ble.simulateScanResults(other, trainer)
+        rule.runOnIdle { vm.reconnectWorkoutTeardown() }
+        rule.waitUntil(5_000) { vm.machineTeardownState.value is MachineTeardownState.Ready }
+        assertTrue(ble.stopWorkoutCallCount == 1)
+        assertTrue((vm.connectionState.value as ConnectionState.Connected).deviceAddress == trainer.address)
     }
 
     @Test

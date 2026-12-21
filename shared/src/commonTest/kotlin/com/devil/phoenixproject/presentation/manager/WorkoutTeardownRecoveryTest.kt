@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.manager
 
+import com.devil.phoenixproject.data.repository.ScannedDevice
 import com.devil.phoenixproject.testutil.DWSMTestHarness
 import com.devil.phoenixproject.util.BleConstants
 import kotlin.test.Test
@@ -293,6 +294,7 @@ class WorkoutTeardownRecoveryTest {
         try {
             harness.forceResetFailureThenRecoveryRequired()
             harness.fakeBleRepo.simulateDisconnect()
+            harness.fakeBleRepo.simulateScanResults(ScannedDevice("Vee_Test", "AA:BB:CC:DD:EE:FF"))
             harness.fakeBleRepo.stopWorkoutBlock = {
                 postConnectResetStarted.complete(Unit)
                 postConnectReset.await()
@@ -303,7 +305,8 @@ class WorkoutTeardownRecoveryTest {
             postConnectResetStarted.await()
 
             assertEquals(1, harness.fakeBleRepo.disconnectCallCount)
-            assertEquals(1, harness.fakeBleRepo.reconnectCallCount)
+            assertEquals(1, harness.fakeBleRepo.scanCallCount)
+            assertEquals(0, harness.fakeBleRepo.reconnectCallCount)
             assertEquals(2, harness.fakeBleRepo.stopWorkoutCallCount)
             assertIs<MachineTeardownState.TearingDown>(harness.dwsm.machineTeardownState.value)
 
@@ -311,7 +314,8 @@ class WorkoutTeardownRecoveryTest {
             runCurrent()
 
             assertEquals(1, harness.fakeBleRepo.disconnectCallCount)
-            assertEquals(1, harness.fakeBleRepo.reconnectCallCount)
+            assertEquals(1, harness.fakeBleRepo.scanCallCount)
+            assertEquals(0, harness.fakeBleRepo.reconnectCallCount)
             assertEquals(2, harness.fakeBleRepo.stopWorkoutCallCount)
 
             postConnectReset.complete(Result.success(Unit))

@@ -13,6 +13,7 @@ import com.devil.phoenixproject.data.repository.MachineSafetyPhysicalRelease
 import com.devil.phoenixproject.data.repository.MachineSafetyRejection
 import com.devil.phoenixproject.data.repository.MachineSafetyWorkoutKind
 import com.devil.phoenixproject.data.repository.MachineSafetyWriteResult
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -94,6 +95,15 @@ class MachineSafetyCoordinator(
     /** The hidden arm row this coordinator last persisted; only it may be resolved by a clean teardown. */
     private var armedDocument: MachineSafetyHazardDocument? = null
 
+    // Keep the set's trainer through acknowledgement and teardown, even if Bluetooth
+    // drops before the screen first observes the active set.
+    private val lastArm = atomic<MachineSafetyHazardDocument?>(null)
+    internal fun trainerForExecution(executionId: Long): String? =
+        lastArm.value?.takeIf { it.executionId == executionId }?.trainerAddress
+
+    internal val releaseInProgress: Boolean
+        get() = pendingWarning?.document?.phase == MachineSafetyPhase.CONNECTING
+
     suspend fun restoreOnStartup() = surfaceStoredHazard()
 
     /**
@@ -159,6 +169,7 @@ class MachineSafetyCoordinator(
             // A visible loss replaces that trainer's arm row and is never cleared by a clean teardown.
             if (!showRecoveryUi) {
                 armedDocument = persisted
+                lastArm.value = persisted
             } else if (armedDocument?.trainerAddress == persisted.trainerAddress) {
                 armedDocument = null
             }
@@ -300,7 +311,8 @@ class MachineSafetyCoordinator(
             phase = MachineSafetyPhase.UNRESOLVED,
             lastConnectResult = MachineSafetyConnectResult.NONE,
             lastWriteResult = MachineSafetyWriteResult.NONE,
-            recoveryAttemptToken = 0L,
+            // A second loss invalidates even a release result waiting to acquire the mutex.
+            recoveryAttemptToken = durable.recoveryAttemptToken + 1L,
         )
         armedDocument = null
         try {

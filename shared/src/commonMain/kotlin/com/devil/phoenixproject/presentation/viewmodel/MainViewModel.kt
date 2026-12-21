@@ -882,6 +882,7 @@ class MainViewModel(
     val machineSafetyUiState: StateFlow<MachineSafetyUiState> = machineSafetyCoordinator.uiState
 
     val deferredTrainerWarning = machineSafetyCoordinator.deferredWarning
+    private var interruptedReconnect: Job? = null
     private val _interruptedTrainer = MutableStateFlow<String?>(null)
     val interruptedTrainer = _interruptedTrainer.asStateFlow()
 
@@ -894,14 +895,17 @@ class MainViewModel(
             is WorkoutState.Countdown, is WorkoutState.Resting -> ensureConnection(onConnected = {})
             is WorkoutState.Active -> {
                 val address = interruptedTrainer.value ?: return
-                viewModelScope.launch {
+                if (interruptedReconnect?.isActive == true) return
+                interruptedReconnect = viewModelScope.launch {
                     if (!machineSafetyCoordinator.canStartMachine()) {
                         machineSafetyCoordinator.surfaceStoredHazard()
                         return@launch
                     }
                     // The user already checked the handles. Reconnect only to the interrupted
                     // trainer so Stop Set can finish teardown, never resume a load.
-                    if (interruptedTrainer.value == address && connectionState.value !is ConnectionState.Connected) {
+                    if (interruptedTrainer.value == address && workoutState.value is WorkoutState.Active &&
+                        connectionState.value !is ConnectionState.Connected
+                    ) {
                         BleRepositoryMachineSafetyTransport(bleRepository).connectMatchingTrainer(address)
                     }
                 }
@@ -1453,15 +1457,14 @@ class MainViewModel(
     init {
         viewModelScope.launch { machineSafetyCoordinator.restoreOnStartup() }
         viewModelScope.launch {
-            var originalTrainer: String? = null
-            combine(workoutState, connectionState) { workout, link -> workout to link }.collect { (workout, link) ->
-                if (workout !is WorkoutState.Active) {
-                    originalTrainer = null
+            combine(workoutState, connectionState) { _, _ -> Unit }.collect {
+                // Both flows can have queued updates while a set starts. Read the live pair.
+                if (workoutState.value !is WorkoutState.Active) {
+                    interruptedReconnect?.cancel()
                     _interruptedTrainer.value = null
-                } else if (link is ConnectionState.Connected) {
-                    if (originalTrainer == null) originalTrainer = link.deviceAddress
-                } else {
-                    _interruptedTrainer.value = originalTrainer
+                } else if (connectionState.value !is ConnectionState.Connected && _interruptedTrainer.value == null) {
+                    val lease = workoutSessionManager.activeSessionEngine.currentExecutionLeaseOrNull() ?: return@collect
+                    _interruptedTrainer.value = machineSafetyCoordinator.trainerForExecution(lease.executionId)
                 }
             }
         }

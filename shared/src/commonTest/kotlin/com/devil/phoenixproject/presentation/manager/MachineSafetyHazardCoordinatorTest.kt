@@ -184,6 +184,28 @@ class MachineSafetyHazardCoordinatorTest {
     }
 
     @Test
+    fun `a second disconnect supersedes a deferred release attempt`() = runTest {
+        val store = InMemoryMachineSafetyHazardRepository()
+        val transport = FakeMachineSafetyTransport("trainer-1")
+        val finish = CompletableDeferred<Result<Unit>>()
+        transport.stopBlock = { finish.await() }
+        val coordinator = coordinator(store, transport)
+        assertTrue(coordinator.recordTestConnectionLost("trainer-1"))
+        val warning = assertIs<MachineSafetyUiState.Visible>(coordinator.uiState.value)
+        coordinator.requestReleaseRecovery(warning.identity)
+        runCurrent()
+        coordinator.hideTemporarily()
+        val attempt = store.rows.getValue("trainer-1").recoveryAttemptToken
+        assertTrue(coordinator.recordUnexpectedDisconnect("trainer-1"))
+        finish.complete(Result.success(Unit))
+        advanceUntilIdle()
+        val latest = store.rows.getValue("trainer-1")
+        assertTrue(latest.recoveryAttemptToken > attempt)
+        assertEquals(MachineSafetyPhase.UNRESOLVED, latest.phase)
+        assertFalse(coordinator.canStartMachine())
+    }
+
+    @Test
     fun `matching recovery sends stop only and ack does not claim physical unload`() = runTest {
         val store = InMemoryMachineSafetyHazardRepository()
         val transport = FakeMachineSafetyTransport(connectedTrainerAddress = "trainer-1")

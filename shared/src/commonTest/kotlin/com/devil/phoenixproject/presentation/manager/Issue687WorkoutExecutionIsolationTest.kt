@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.manager
 
+import com.devil.phoenixproject.data.repository.ScannedDevice
 import com.devil.phoenixproject.data.repository.ConnectionLogRepository
 import com.devil.phoenixproject.data.repository.HandleState
 import com.devil.phoenixproject.data.repository.LogEventType
@@ -1276,13 +1277,15 @@ class Issue687WorkoutExecutionIsolationTest {
             harness.dwsm.stopWorkout(exitingWorkout = true)
             advanceUntilIdle()
             harness.fakeBleRepo.simulateDisconnect()
+            harness.fakeBleRepo.simulateScanResults(ScannedDevice("Vee_Test", "AA:BB:CC:DD:EE:FF"))
             harness.fakeBleRepo.stopWorkoutBlock = { postConnectReset.await() }
 
             harness.dwsm.reconnectWorkoutTeardown(harness.bleConnectionManager)
             runCurrent()
 
             assertEquals(1, harness.fakeBleRepo.disconnectCallCount)
-            assertEquals(1, harness.fakeBleRepo.reconnectCallCount)
+            assertEquals(1, harness.fakeBleRepo.scanCallCount)
+            assertEquals(0, harness.fakeBleRepo.reconnectCallCount)
             assertEquals(2, harness.fakeBleRepo.stopWorkoutCallCount)
             assertIs<MachineTeardownState.TearingDown>(harness.dwsm.machineTeardownState.value)
 

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -24,12 +26,16 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.devil.phoenixproject.data.ble.HrmBleManager
 import com.devil.phoenixproject.data.repository.GamificationRepository
+import com.devil.phoenixproject.data.repository.MachineSafetyPhase
+import com.devil.phoenixproject.data.repository.ReconnectionRequest
+import com.devil.phoenixproject.data.repository.ScannedDevice
 import com.devil.phoenixproject.data.repository.UserProfileRepository
 import com.devil.phoenixproject.domain.model.BodyweightVariantOption
 import com.devil.phoenixproject.domain.model.ConnectionState
@@ -49,6 +55,8 @@ import com.devil.phoenixproject.domain.usecase.ResolveCurrentOneRepMaxUseCase
 import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
 import com.devil.phoenixproject.domain.voice.SafeWordDetectionManager
 import com.devil.phoenixproject.presentation.components.ExerciseQuickHistoryCard
+import com.devil.phoenixproject.presentation.manager.MachineSafetyUiState
+import com.devil.phoenixproject.presentation.manager.MachineTeardownState
 import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
 import com.devil.phoenixproject.presentation.util.LocalWindowSizeClass
 import com.devil.phoenixproject.presentation.util.WeightDisplayFormatter
@@ -59,6 +67,7 @@ import com.devil.phoenixproject.testutil.FakeVelocityOneRepMaxRepository
 import com.devil.phoenixproject.ui.theme.PhoenixTheme
 import com.devil.phoenixproject.ui.theme.ThemeMode
 import java.io.File
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -103,20 +112,24 @@ class UxBodyweightOfflineWorkoutTabTest {
         ),
     )
 
+    private fun startWorkoutKoin(fixture: RoutineCompleteRuntimeFixture) {
+        startKoin {
+            modules(module {
+                single<UserProfileRepository> { fixture.fakeUserProfileRepository }
+                single<GamificationRepository> { fixture.fakeGamificationRepository }
+                single { RoutineTimeEstimator(fixture.fakeWorkoutRepository) }
+                single { HrmBleManager() }
+                single { SafeWordDetectionManager(get(), UnavailableSafeWordListenerFactory) }
+            })
+        }
+    }
+
     @Test
     fun stopSetBeforeTheHangMinimumLetsYouRestartOrSaveOneHold() {
         val fixture = RoutineCompleteRuntimeFixture()
         val vm = fixture.viewModel
         try {
-            startKoin {
-                modules(module {
-                    single<UserProfileRepository> { fixture.fakeUserProfileRepository }
-                    single<GamificationRepository> { fixture.fakeGamificationRepository }
-                    single { RoutineTimeEstimator(fixture.fakeWorkoutRepository) }
-                    single { HrmBleManager() }
-                    single { SafeWordDetectionManager(get(), UnavailableSafeWordListenerFactory) }
-                })
-            }
+            startWorkoutKoin(fixture)
             val hang = Exercise(id = "Dead_Hang", name = "Dead Hang", muscleGroup = "Forearms", isBodyweightOverride = true)
             val hold = RoutineExercise(
                 id = "hold", exercise = hang, orderIndex = 0, setReps = listOf(1, 1), duration = 20, weightPerCableKg = 0f,
@@ -284,6 +297,215 @@ class UxBodyweightOfflineWorkoutTabTest {
         assertTrue(saved == 1)
     }
 
+    private val trainer = ScannedDevice("Vee_Test", "AA:BB:CC:DD:EE:FF", -50)
+
+    private fun withInterruptedSet(
+        disconnectAtStart: Boolean = false,
+        check: (RoutineCompleteRuntimeFixture) -> Unit,
+    ) {
+        val fixture = RoutineCompleteRuntimeFixture()
+        val vm = fixture.viewModel
+        val ble = fixture.fakeBleRepository
+        try {
+            startWorkoutKoin(fixture)
+            routine.exercises.forEach { fixture.fakeExerciseRepository.addExercise(it.exercise) }
+            fixture.fakeWorkoutRepository.addRoutine(routine)
+            ble.simulateConnect(trainer.name, trainer.address)
+            vm.enterRoutineOverview(routine)
+            rule.waitUntil(5_000) { vm.routineFlowState.value is RoutineFlowState.Overview }
+            vm.skipSessionBodyWeightPrompt()
+            vm.enterSetReady(0, 0)
+            if (disconnectAtStart) ble.afterWorkoutCommand = { ble.simulateDisconnect() }
+            vm.startSetFromReady()
+            rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Active }
+            rule.setContent {
+                PhoenixTheme(ThemeMode.LIGHT) {
+                    val nav = rememberNavController()
+                    NavHost(nav, startDestination = NavigationRoutes.ActiveWorkout.route) {
+                        composable(NavigationRoutes.ActiveWorkout.route) {
+                            ActiveWorkoutScreen(nav, vm, fixture.fakeExerciseRepository, it.id)
+                        }
+                        composable(NavigationRoutes.DailyRoutines.route) { Text("Routines list") }
+                        composable(NavigationRoutes.SetReady.route) { Text("Ready again") }
+                    }
+                    WorkoutConnectionAlert(vm)
+                }
+            }
+            val commands = ble.commandsReceived.size
+            rule.runOnIdle {
+                if (!disconnectAtStart) ble.simulateDisconnect()
+                vm.viewModelScope.launch {
+                    ble.emitReconnectionRequest(ReconnectionRequest(trainer.name, trainer.address, "restart", 1L))
+                }
+            }
+            rule.waitUntil(5_000) { vm.machineSafetyUiState.value is MachineSafetyUiState.Visible }
+            check(fixture)
+            assertTrue(ble.reconnectCallCount == 0 && ble.commandsReceived.size == commands)
+        } finally {
+            fixture.close()
+            stopKoin()
+        }
+    }
+
+    @Test
+    fun trainerRestartDuringCalibrationAllowsEndWorkoutOffline() = withInterruptedSet { fixture ->
+        val vm = fixture.viewModel
+        fixture.fakeBleRepository.scanResult = Result.failure(IllegalStateException("Bluetooth unavailable"))
+        rule.onNodeWithText("Reconnect to request release").performClick()
+        rule.waitUntil(5_000) {
+            (vm.machineSafetyUiState.value as? MachineSafetyUiState.Visible)?.document?.phase ==
+                MachineSafetyPhase.RELEASE_REQUEST_FAILED
+        }
+        rule.onNodeWithText("Remind me later").performClick()
+        rule.onNodeWithText("Workout Paused").assertIsDisplayed()
+        save("trainer-restart-after-tap")
+        rule.onNodeWithText("STOP").performClick()
+        rule.onNodeWithText("Stop Set").assertDoesNotExist()
+        rule.onNodeWithText("Skip Exercise").assertDoesNotExist()
+        rule.onNodeWithText("End Workout").performClick()
+        rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Idle }
+        rule.onNodeWithText("Routines list").assertIsDisplayed()
+        assertTrue(vm.routineFlowState.value == RoutineFlowState.NotInRoutine)
+        assertTrue(vm.deferredTrainerWarning.value != null)
+    }
+
+    @Test
+    fun trainerRestartDismissalDuringScanStillReleasesAndReturnsToSetReady() = withInterruptedSet { fixture ->
+        val vm = fixture.viewModel
+        val ble = fixture.fakeBleRepository
+        rule.onNodeWithText("Reconnect to request release").performClick()
+        rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Scanning }
+        rule.onNodeWithText("Remind me later").performClick()
+        rule.onNodeWithText("Connecting…").assertIsDisplayed()
+        rule.onNodeWithText("STOP").performClick()
+        rule.onNodeWithText("End Workout").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        ble.simulateScanResults(ScannedDevice("Other", "other", -10), trainer)
+        rule.waitUntil(5_000) {
+            vm.deferredTrainerWarning.value?.document?.phase == MachineSafetyPhase.RELEASE_REQUEST_SENT
+        }
+        assertTrue(ble.stopWorkoutCallCount == 1)
+        assertTrue((vm.connectionState.value as ConnectionState.Connected).deviceAddress == trainer.address)
+        rule.onNodeWithText("Workout Paused").assertIsDisplayed()
+        rule.onNodeWithText("Review trainer warning").performClick()
+        rule.onNodeWithText("I checked: handles at rest, clear warning").performClick()
+        rule.waitUntil(5_000) { vm.machineSafetyUiState.value == MachineSafetyUiState.Hidden }
+        rule.onNodeWithText("Workout Paused").assertIsDisplayed()
+        rule.onNodeWithText("STOP").performClick()
+        rule.onNodeWithText("Stop Set").performClick()
+        rule.waitUntil(5_000) { vm.workoutState.value is WorkoutState.Idle }
+        rule.onNodeWithText("Ready again").assertIsDisplayed()
+    }
+
+    @Test
+    fun trainerRestartAtActivationReconnectsOriginalTrainerAfterAcknowledgement() = withInterruptedSet(disconnectAtStart = true) { fixture ->
+        val vm = fixture.viewModel
+        val ble = fixture.fakeBleRepository
+        rule.onNodeWithText("I checked: handles at rest, clear warning").performClick()
+        rule.waitUntil(5_000) { vm.machineSafetyUiState.value == MachineSafetyUiState.Hidden }
+        rule.onNodeWithText("Reconnect to request release").assertDoesNotExist()
+        rule.onNodeWithText("Reconnect").performClick()
+        rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Scanning }
+        ble.simulateScanResults(ScannedDevice("Other", "other", -10), trainer)
+        rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Connected }
+        assertTrue((vm.connectionState.value as ConnectionState.Connected).deviceAddress == trainer.address)
+        assertTrue(ble.stopWorkoutCallCount == 0)
+        rule.onNodeWithText("Workout Paused").assertIsDisplayed()
+        rule.onNodeWithText("STOP").assertIsDisplayed()
+    }
+
+    @Test
+    fun trainerRestartEndCancelsOrdinaryScanAndLimitsTeardownToOriginalTrainer() = withInterruptedSet { fixture ->
+        val vm = fixture.viewModel
+        val ble = fixture.fakeBleRepository
+        rule.onNodeWithText("I checked: handles at rest, clear warning").performClick()
+        rule.waitUntil(5_000) { vm.machineSafetyUiState.value == MachineSafetyUiState.Hidden }
+        rule.onNodeWithText("Reconnect").performClick()
+        rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Scanning }
+        rule.onNodeWithText("STOP").performClick()
+        rule.onNodeWithText("End Workout").performClick()
+        rule.waitUntil(5_000) {
+            vm.connectionState.value is ConnectionState.Disconnected &&
+                vm.machineTeardownState.value is MachineTeardownState.RecoveryRequired
+        }
+        val other = ScannedDevice("Other", "other", -10)
+        ble.simulateConnect(other.name, other.address)
+        rule.runOnIdle { vm.retryWorkoutTeardown() }
+        rule.waitUntil(5_000) { vm.machineTeardownState.value is MachineTeardownState.RecoveryRequired }
+        assertTrue(ble.stopWorkoutCallCount == 0)
+        ble.simulateScanResults(other, trainer)
+        rule.runOnIdle { vm.reconnectWorkoutTeardown() }
+        rule.waitUntil(5_000) { vm.machineTeardownState.value is MachineTeardownState.Ready }
+        assertTrue(ble.stopWorkoutCallCount == 1)
+        assertTrue((vm.connectionState.value as ConnectionState.Connected).deviceAddress == trainer.address)
+    }
+
+    @Test
+    fun trainerRestartDuringRestReconnectsWithoutStartingTheNextSet() {
+        val fixture = RoutineCompleteRuntimeFixture()
+        val vm = fixture.viewModel
+        val ble = fixture.fakeBleRepository
+        try {
+            startWorkoutKoin(fixture)
+            ble.simulateConnect(trainer.name, trainer.address)
+            vm.workoutSessionManager.loadRoutine(routine)
+            val rest = uiState(Case.REST_BEFORE_CABLE).workoutState
+            vm.workoutSessionManager.coordinator._workoutState.value = rest
+            rule.setContent {
+                PhoenixTheme(ThemeMode.LIGHT) {
+                    ActiveWorkoutScreen(rememberNavController(), vm, fixture.fakeExerciseRepository, "rest")
+                    WorkoutConnectionAlert(vm)
+                }
+            }
+            rule.runOnIdle { ble.simulateDisconnect() }
+            rule.waitUntil(5_000) { vm.connectionLostDuringWorkout.value }
+            rule.onNodeWithText("Reconnect to request release").assertDoesNotExist()
+            rule.onNodeWithText("Reconnect").assertIsDisplayed().performClick()
+            rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Connected }
+            rule.onNodeWithText("Workout Paused").assertDoesNotExist()
+            rule.onNodeWithText("Skip Rest").assertIsDisplayed()
+            rule.onNodeWithText("End Workout").assertIsDisplayed()
+            assertTrue(vm.workoutState.value == rest)
+            assertTrue(ble.reconnectCallCount == 1 && ble.commandsReceived.isEmpty())
+        } finally {
+            fixture.close()
+            stopKoin()
+        }
+    }
+
+    @Test
+    fun trainerRestartKeepsAnExitWhileSearchingAndConnecting() {
+        var connection by mutableStateOf<ConnectionState>(ConnectionState.Scanning)
+        var stops = 0
+        val handlers = object : WorkoutActions by actions {
+            override fun onStopWorkout() { stops++ }
+        }
+        rule.setContent {
+            PhoenixTheme(ThemeMode.LIGHT) {
+                WorkoutTab(
+                    state = uiState(Case.ACTIVE_CABLE).copy(connectionState = connection, interruptedTrainer = trainer.address),
+                    actions = handlers,
+                    exerciseRepository = FakeExerciseRepository(),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        for (state in listOf(ConnectionState.Scanning, ConnectionState.Connecting)) {
+            rule.runOnIdle { connection = state }
+            save("trainer-restart-" + state.javaClass.simpleName)
+            rule.onNodeWithText("Workout Paused").assertIsDisplayed()
+            rule.onNodeWithText("Connecting…").assertIsDisplayed()
+            rule.onNodeWithText("Reconnect", substring = true).assertDoesNotExist()
+            rule.onNodeWithText("STOP").assertIsDisplayed().performClick()
+        }
+        assertTrue(stops == 2)
+        rule.runOnIdle { connection = ConnectionState.Error("Timed out") }
+        rule.onNodeWithText("Reconnect").assertIsDisplayed()
+        rule.runOnIdle { connection = ConnectionState.Connected(trainer.name, trainer.address) }
+        rule.onNodeWithText("Workout Paused").assertIsDisplayed()
+        rule.onNode(hasTestTag(HUD_TOP_BAR_TAG)).assertDoesNotExist()
+    }
+
     @Test
     fun bodyweightSetsRunOfflineWhileCableSetsStayPaused() {
         var case by mutableStateOf(Case.entries.first())
@@ -352,7 +574,7 @@ class UxBodyweightOfflineWorkoutTabTest {
     }
 
     private val actions = workoutActions(
-        onScan = {},
+        onReconnectTrainer = {},
         onStopWorkout = {},
         onSkipRest = {},
         onSkipCountdown = {},

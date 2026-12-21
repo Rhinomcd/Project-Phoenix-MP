@@ -13,7 +13,7 @@ import com.devil.phoenixproject.data.preferences.InMemoryRecentJustLiftExerciseS
 import com.devil.phoenixproject.data.repository.ActiveProfileContext
 import com.devil.phoenixproject.data.repository.ProfileEquipmentRackRepository
 import com.devil.phoenixproject.data.repository.WorkoutRepository
-import com.devil.phoenixproject.domain.model.ConnectionState
+import com.devil.phoenixproject.data.repository.BleRepositoryMachineSafetyTransport
 import com.devil.phoenixproject.domain.model.DropSetFeatureGate
 import com.devil.phoenixproject.domain.model.Routine
 import com.devil.phoenixproject.domain.model.RoutineFlowState
@@ -27,7 +27,6 @@ import com.devil.phoenixproject.domain.usecase.RecommendWeightAdjustmentUseCase
 import com.devil.phoenixproject.domain.usecase.RepCounterFromMachine
 import com.devil.phoenixproject.domain.usecase.ResolveRoutineWeightsUseCase
 import com.devil.phoenixproject.presentation.manager.MachineSafetyCoordinator
-import com.devil.phoenixproject.presentation.manager.MachineSafetyTransport
 import com.devil.phoenixproject.presentation.manager.NoOpWorkoutServiceController
 import com.devil.phoenixproject.presentation.viewmodel.MainViewModel
 import com.devil.phoenixproject.testutil.FakeActiveWorkoutRuntimeRepository
@@ -160,7 +159,7 @@ internal class RoutineCompleteRuntimeFixture {
         ),
         machineSafetyCoordinator = MachineSafetyCoordinator(
             repository = safetyStore,
-            transport = FakeBleMachineSafetyTransport(fakeBleRepository),
+            transport = BleRepositoryMachineSafetyTransport(fakeBleRepository),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
             nowEpochMs = { System.currentTimeMillis() },
         ),
@@ -245,22 +244,6 @@ internal class RoutineCompleteRuntimeFixture {
         profileEquipmentRackRepository.close()
         equipmentRackScope.cancel()
     }
-}
-
-private class FakeBleMachineSafetyTransport(
-    private val bleRepository: FakeBleRepository,
-) : MachineSafetyTransport {
-    override val connectedTrainerAddress: String?
-        get() = (bleRepository.connectionState.value as? ConnectionState.Connected)?.deviceAddress
-
-    override suspend fun connectMatchingTrainer(trainerAddress: String): Result<Unit> =
-        if (connectedTrainerAddress == trainerAddress) {
-            Result.success(Unit)
-        } else {
-            Result.failure(IllegalStateException("matching trainer unavailable"))
-        }
-
-    override suspend fun stopWorkout(): Result<Unit> = bleRepository.stopWorkout()
 }
 
 /**

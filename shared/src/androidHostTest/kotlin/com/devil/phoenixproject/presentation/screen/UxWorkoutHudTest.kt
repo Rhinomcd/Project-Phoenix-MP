@@ -679,7 +679,7 @@ class UxWorkoutHudTest {
     }
 
     private val actions = workoutActions(
-        onScan = {},
+        onReconnectTrainer = {},
         onStopWorkout = {},
         onSkipRest = {},
         onSkipCountdown = {},

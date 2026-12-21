@@ -4892,10 +4892,19 @@ class ActiveSessionEngine(
             val startedAt = elapsedRealtimeProvider()
             var failureReason: TeardownFailureReason? = null
             try {
-                withTimeout(BleConstants.GATT_OPERATION_TIMEOUT_MS) {
-                    bleRepository.stopWorkout().getOrThrow()
+                val original = machineSafetyCoordinator?.trainerForExecution(lease.executionId)
+                fun matchesTrainer(): Boolean {
+                    val connected = bleRepository.connectionState.value as? ConnectionState.Connected
+                    return original == null || connected?.deviceAddress == original
                 }
-                if (bleRepository.connectionState.value !is ConnectionState.Connected) {
+                if (matchesTrainer()) {
+                    withTimeout(BleConstants.GATT_OPERATION_TIMEOUT_MS) {
+                        bleRepository.stopWorkout().getOrThrow()
+                    }
+                } else {
+                    failureReason = TeardownFailureReason.DISCONNECTED
+                }
+                if (bleRepository.connectionState.value !is ConnectionState.Connected || !matchesTrainer()) {
                     failureReason = TeardownFailureReason.DISCONNECTED
                 }
             } catch (error: TimeoutCancellationException) {

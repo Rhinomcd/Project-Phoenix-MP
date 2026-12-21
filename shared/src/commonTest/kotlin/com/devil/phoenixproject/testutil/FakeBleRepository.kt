@@ -137,6 +137,8 @@ class FakeBleRepository : BleRepository {
         return true
     }
     var disconnectCallCount = 0
+    var scanCallCount = 0
+        private set
     var reconnectCallCount = 0
 
     // ========== Test control methods ==========
@@ -170,6 +172,10 @@ class FakeBleRepository : BleRepository {
 
     fun simulateError(message: String, throwable: Throwable? = null) {
         setConnectionState(ConnectionState.Error(message, throwable))
+    }
+
+    fun simulateScanResults(vararg devices: ScannedDevice) {
+        _scannedDevices.value = devices.toList()
     }
 
     fun simulateScanning() {
@@ -230,12 +236,14 @@ class FakeBleRepository : BleRepository {
         restartPollingCallCount = 0
         monitorPollingActive = false
         disconnectCallCount = 0
+        scanCallCount = 0
         reconnectCallCount = 0
     }
 
     // ========== BleRepository interface implementation ==========
 
     override suspend fun startScanning(): Result<Unit> {
+        scanCallCount++
         if (scanResult.isSuccess) {
             setConnectionState(ConnectionState.Scanning)
         }

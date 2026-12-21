@@ -157,7 +157,7 @@ class ExerciseAlternatesUiTest {
     )
 
     private fun actions() = workoutActions(
-        onScan = {}, onStopWorkout = {}, onSkipRest = {}, onSkipCountdown = {}, onProceedFromSummary = {},
+        onReconnectTrainer = {}, onStopWorkout = {}, onSkipRest = {}, onSkipCountdown = {}, onProceedFromSummary = {},
         onRpeLogged = {}, onResetForNewWorkout = {}, onStartNextExercise = {}, onJumpToExercise = {},
         onUpdateParameters = {},
         kgToDisplay = { kg, u -> if (u == WeightUnit.LB) kg * 2.20462f else kg },

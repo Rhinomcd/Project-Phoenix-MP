@@ -118,8 +118,8 @@ data class WorkoutUiState(
  * and make testing easier.
  */
 interface WorkoutActions {
-    /** Start BLE scanning for Phoenix machines */
-    fun onScan()
+    fun onReconnectTrainer()
+    fun onRequestRelease()
 
     /** Estimated seconds for the given remaining routine; null hides the time on the progress line. */
     suspend fun estimateRemainingSeconds(remaining: Routine): Int? = null
@@ -234,7 +234,8 @@ interface WorkoutActions {
  * Used to bridge between ViewModel and composable.
  */
 fun workoutActions(
-    onScan: () -> Unit,
+    onReconnectTrainer: () -> Unit,
+    onRequestRelease: () -> Unit = {},
     onRetryWorkoutTeardown: () -> Unit = {},
     onReconnectWorkoutTeardown: () -> Unit = {},
     onStopWorkout: () -> Unit,
@@ -271,7 +272,8 @@ fun workoutActions(
     onSwapPickerOpenChanged: (Boolean) -> Unit = {},
     estimateRemainingSeconds: suspend (Routine) -> Int? = { null },
 ): WorkoutActions = object : WorkoutActions {
-    override fun onScan() = onScan()
+    override fun onReconnectTrainer() = onReconnectTrainer()
+    override fun onRequestRelease() = onRequestRelease()
     override suspend fun estimateRemainingSeconds(remaining: Routine) = estimateRemainingSeconds(remaining)
     override fun onRetryWorkoutTeardown() = onRetryWorkoutTeardown()
     override fun onReconnectWorkoutTeardown() = onReconnectWorkoutTeardown()

@@ -133,8 +133,11 @@ import projectphoenix.shared.generated.resources.cd_connection_lost
 import projectphoenix.shared.generated.resources.cd_start_new_workout
 import projectphoenix.shared.generated.resources.cd_workout_completed
 import projectphoenix.shared.generated.resources.cd_workout_error
+import projectphoenix.shared.generated.resources.connecting
 import projectphoenix.shared.generated.resources.reconnect
+import projectphoenix.shared.generated.resources.reconnect_to_request_release
 import projectphoenix.shared.generated.resources.save_set
+import projectphoenix.shared.generated.resources.stop_label
 import projectphoenix.shared.generated.resources.tag_lift_message
 import projectphoenix.shared.generated.resources.tag_lift_title
 import projectphoenix.shared.generated.resources.workout_teardown_finishing
@@ -188,7 +191,6 @@ fun WorkoutTab(
     val kgToDisplay = actions::kgToDisplay
     val displayToKg = actions::displayToKg
     val formatWeight = actions::formatWeight
-    val onScan = actions::onScan
     val onRetryWorkoutTeardown = actions::onRetryWorkoutTeardown
     val onReconnectWorkoutTeardown = actions::onReconnectWorkoutTeardown
     val onStopWorkout = actions::onStopWorkout
@@ -270,7 +272,8 @@ fun WorkoutTab(
     )
 
     // HUD LAYOUT FOR ACTIVE WORKOUT
-    if (workoutState is WorkoutState.Active && machineReadyFor(setNeedsMachine, connectionState)) {
+    val machineReady = machineReadyFor(setNeedsMachine, connectionState)
+    if (workoutState is WorkoutState.Active && machineReady) {
         Box(modifier = modifier) {
             WorkoutHud(
                 metric = currentMetric,
@@ -321,8 +324,6 @@ fun WorkoutTab(
     val isWorkoutInProgress = workoutState is WorkoutState.Active ||
         workoutState is WorkoutState.Countdown ||
         workoutState is WorkoutState.Resting
-    val isDisconnected = connectionState is ConnectionState.Disconnected ||
-        connectionState is ConnectionState.Error
     // A pinned-footer card puts these at the top of its scrolling body, so they never push its footer off screen.
     val notices: @Composable ColumnScope.() -> Unit = {
         WorkoutStartGateNotice(
@@ -330,11 +331,8 @@ fun WorkoutTab(
             onRetry = onRetryWorkoutTeardown,
             onReconnect = onReconnectWorkoutTeardown,
         )
-        if (isWorkoutInProgress && isDisconnected && setNeedsMachine) {
-            WorkoutPausedCard(
-                onScan = onScan,
-                repCount = repCount,
-            )
+        if (isWorkoutInProgress && !machineReady) {
+            WorkoutPausedCard(state, actions)
         }
     }
     val exerciseNavigator: @Composable ColumnScope.() -> Unit = {
@@ -995,7 +993,11 @@ internal val WorkoutUiState.hostsPinnedFooterCard: Boolean
  * Displays workout progress and prompts user to reconnect
  */
 @Composable
-private fun WorkoutPausedCard(onScan: () -> Unit, repCount: RepCount) {
+private fun WorkoutPausedCard(state: WorkoutUiState, actions: WorkoutActions) {
+    val active = state.workoutState is WorkoutState.Active
+    val connecting = state.connectionState is ConnectionState.Scanning ||
+        state.connectionState is ConnectionState.Connecting
+    val repCount = state.repCount
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
@@ -1023,25 +1025,35 @@ private fun WorkoutPausedCard(onScan: () -> Unit, repCount: RepCount) {
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "Connection to trainer lost",
+                if (connecting) stringResource(Res.string.connecting) else "Connection to trainer lost",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 textAlign = TextAlign.Center,
             )
-            Button(
-                onClick = onScan,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.tertiary,
-                    contentColor = MaterialTheme.colorScheme.onTertiary,
-                ),
-            ) {
-                Icon(
-                    Icons.Default.Bluetooth,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(Spacing.small))
-                Text(stringResource(Res.string.reconnect), fontWeight = FontWeight.Bold)
+            if (!state.hostsPinnedFooterCard) {
+                Button(
+                    onClick = actions::onStopWorkout,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(Res.string.stop_label), fontWeight = FontWeight.Bold)
+                }
+            }
+            if (!connecting && state.machineTeardownState is MachineTeardownState.Ready) {
+                Button(
+                    onClick = if (active) actions::onRequestRelease else actions::onReconnectTrainer,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                    ),
+                ) {
+                    Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(Spacing.small))
+                    Text(
+                        stringResource(if (active) Res.string.reconnect_to_request_release else Res.string.reconnect),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
             Text(
                 when {

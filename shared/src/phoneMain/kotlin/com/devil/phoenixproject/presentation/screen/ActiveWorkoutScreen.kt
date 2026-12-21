@@ -59,6 +59,7 @@ import com.devil.phoenixproject.presentation.components.PRCelebrationDialog
 import com.devil.phoenixproject.presentation.components.HrmWorkoutStrip
 import com.devil.phoenixproject.presentation.components.WatchConnectControl
 import com.devil.phoenixproject.presentation.manager.DefaultWorkoutSessionManager
+import com.devil.phoenixproject.presentation.manager.MachineTeardownState
 import com.devil.phoenixproject.presentation.manager.RestControlFeedback
 import com.devil.phoenixproject.presentation.navigation.JustLiftExitContext
 import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
@@ -527,7 +528,21 @@ fun ActiveWorkoutScreen(
                 val profileId = userProfileRepository.activeProfile.value?.id ?: remaining.profileId
                 routineTimeEstimator.estimateRoutineDuration(remaining, profileId).totalSeconds
             },
-            onScan = { viewModel.startScanning() },
+            onReconnectTrainer = {
+                // Never run first-device discovery for an interrupted live set.
+                when (viewModel.workoutState.value) {
+                    is WorkoutState.Countdown, is WorkoutState.Resting -> viewModel.ensureConnection(onConnected = {})
+                    else -> Unit
+                }
+            },
+            onRequestRelease = {
+                if (viewModel.workoutState.value is WorkoutState.Active &&
+                    viewModel.connectionState.value !is ConnectionState.Connected &&
+                    viewModel.machineTeardownState.value is MachineTeardownState.Ready
+                ) {
+                    viewModel.requestMachineSafetyRecovery(null)
+                }
+            },
             onRetryWorkoutTeardown = { viewModel.retryWorkoutTeardown() },
             onReconnectWorkoutTeardown = { viewModel.reconnectWorkoutTeardown() },
             onStopWorkout = { showExitConfirmation = true },

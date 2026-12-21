@@ -66,7 +66,7 @@ class Issue1360RestTimerUiTest {
         val seconds = mutableStateOf(60)
         val paused = mutableStateOf(false)
         val actions = workoutActions(
-            onScan = {},
+            onReconnectTrainer = {},
             onStopWorkout = {},
             onSkipRest = {},
             onExtendRest = { seconds.value += it },

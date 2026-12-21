@@ -135,7 +135,8 @@ import projectphoenix.shared.generated.resources.cd_workout_completed
 import projectphoenix.shared.generated.resources.cd_workout_error
 import projectphoenix.shared.generated.resources.connecting
 import projectphoenix.shared.generated.resources.reconnect
-import projectphoenix.shared.generated.resources.reconnect_to_request_release
+import projectphoenix.shared.generated.resources.interrupted_set_connected
+import projectphoenix.shared.generated.resources.review_trainer_warning
 import projectphoenix.shared.generated.resources.save_set
 import projectphoenix.shared.generated.resources.stop_label
 import projectphoenix.shared.generated.resources.tag_lift_message
@@ -272,7 +273,10 @@ fun WorkoutTab(
     )
 
     // HUD LAYOUT FOR ACTIVE WORKOUT
-    val machineReady = machineReadyFor(setNeedsMachine, connectionState)
+    // A release reconnects Bluetooth, but the interrupted set is no longer running.
+    val interrupted = workoutState is WorkoutState.Active && setNeedsMachine &&
+        (state.interruptedTrainer != null || state.hasDeferredTrainerWarning)
+    val machineReady = !interrupted && machineReadyFor(setNeedsMachine, connectionState)
     if (workoutState is WorkoutState.Active && machineReady) {
         Box(modifier = modifier) {
             WorkoutHud(
@@ -994,7 +998,7 @@ internal val WorkoutUiState.hostsPinnedFooterCard: Boolean
  */
 @Composable
 private fun WorkoutPausedCard(state: WorkoutUiState, actions: WorkoutActions) {
-    val active = state.workoutState is WorkoutState.Active
+    val connected = state.connectionState is ConnectionState.Connected
     val connecting = state.connectionState is ConnectionState.Scanning ||
         state.connectionState is ConnectionState.Connecting
     val repCount = state.repCount
@@ -1025,7 +1029,11 @@ private fun WorkoutPausedCard(state: WorkoutUiState, actions: WorkoutActions) {
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                if (connecting) stringResource(Res.string.connecting) else "Connection to trainer lost",
+                when {
+                    connecting -> stringResource(Res.string.connecting)
+                    connected -> stringResource(Res.string.interrupted_set_connected)
+                    else -> "Connection to trainer lost"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 textAlign = TextAlign.Center,
@@ -1039,9 +1047,11 @@ private fun WorkoutPausedCard(state: WorkoutUiState, actions: WorkoutActions) {
                     Text(stringResource(Res.string.stop_label), fontWeight = FontWeight.Bold)
                 }
             }
-            if (!connecting && state.machineTeardownState is MachineTeardownState.Ready) {
+            val canReconnect = !connected && !connecting && state.machineTeardownState is MachineTeardownState.Ready &&
+                (state.workoutState !is WorkoutState.Active || state.interruptedTrainer != null)
+            if (state.hasDeferredTrainerWarning || canReconnect) {
                 Button(
-                    onClick = if (active) actions::onRequestRelease else actions::onReconnectTrainer,
+                    onClick = actions::onReconnectTrainer,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.tertiary,
                         contentColor = MaterialTheme.colorScheme.onTertiary,
@@ -1050,7 +1060,7 @@ private fun WorkoutPausedCard(state: WorkoutUiState, actions: WorkoutActions) {
                     Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(Spacing.small))
                     Text(
-                        stringResource(if (active) Res.string.reconnect_to_request_release else Res.string.reconnect),
+                        stringResource(if (state.hasDeferredTrainerWarning) Res.string.review_trainer_warning else Res.string.reconnect),
                         fontWeight = FontWeight.Bold,
                     )
                 }

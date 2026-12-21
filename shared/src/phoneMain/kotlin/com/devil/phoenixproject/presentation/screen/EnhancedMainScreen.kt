@@ -160,8 +160,6 @@ fun EnhancedMainScreen(
 ) {
     val workoutState by viewModel.workoutState.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
-    val connectionLostDuringWorkout by viewModel.connectionLostDuringWorkout.collectAsState()
-    val machineSafetyUiState by viewModel.machineSafetyUiState.collectAsState()
     val topBarTitle by viewModel.topBarTitle.collectAsState()
     val topBarBackAction by viewModel.topBarBackAction.collectAsState()
 
@@ -577,27 +575,7 @@ fun EnhancedMainScreen(
                 }
             }
 
-            // Show connection lost alert during workout (Issue #43)
-            if (connectionLostDuringWorkout || machineSafetyUiState is MachineSafetyUiState.Visible) {
-                ConnectionLostDialog(
-                    hazard = (machineSafetyUiState as? MachineSafetyUiState.Visible)?.document,
-                    onReconnect = {
-                        viewModel.requestMachineSafetyRecovery(
-                            (machineSafetyUiState as? MachineSafetyUiState.Visible)?.identity,
-                        )
-                    },
-                    onDismiss = {
-                        viewModel.dismissMachineSafetyWarning()
-                        viewModel.dismissConnectionLostAlert()
-                    },
-                    onAcknowledgeUnloaded = (machineSafetyUiState as? MachineSafetyUiState.Visible)?.let { visible ->
-                        {
-                            viewModel.acknowledgeMachineSafetyUnloaded(visible.identity)
-                            viewModel.dismissConnectionLostAlert()
-                        }
-                    },
-                )
-            }
+            WorkoutConnectionAlert(viewModel)
 
             if (switcherState.showSwitcher) {
                 ProfileSwitcherSheet(
@@ -1189,4 +1167,29 @@ private fun shouldResumeActiveWorkout(workoutState: WorkoutState): Boolean = whe
     -> true
 
     else -> false
+}
+
+@Composable
+internal fun WorkoutConnectionAlert(viewModel: MainViewModel) {
+    val lost by viewModel.connectionLostDuringWorkout.collectAsState()
+    val safety by viewModel.machineSafetyUiState.collectAsState()
+    val workout by viewModel.workoutState.collectAsState()
+    val bodyweight by viewModel.isCurrentExerciseBodyweight.collectAsState()
+    val warning = safety as? MachineSafetyUiState.Visible
+    // Between sets, the rest screen can reconnect directly. A stored hazard always wins.
+    if (warning == null && !(lost && workout is WorkoutState.Active && !bodyweight)) return
+    ConnectionLostDialog(
+        hazard = warning?.document,
+        onReconnect = { viewModel.requestMachineSafetyRecovery(warning?.identity) },
+        onDismiss = {
+            viewModel.dismissMachineSafetyWarning()
+            viewModel.dismissConnectionLostAlert()
+        },
+        onAcknowledgeUnloaded = warning?.let {
+            {
+                viewModel.acknowledgeMachineSafetyUnloaded(it.identity)
+                viewModel.dismissConnectionLostAlert()
+            }
+        },
+    )
 }

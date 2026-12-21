@@ -172,6 +172,10 @@ class FakeBleRepository : BleRepository {
         setConnectionState(ConnectionState.Error(message, throwable))
     }
 
+    fun simulateScanResults(vararg devices: ScannedDevice) {
+        _scannedDevices.value = devices.toList()
+    }
+
     fun simulateScanning() {
         setConnectionState(ConnectionState.Scanning)
     }

@@ -110,6 +110,8 @@ data class WorkoutUiState(
     // drives the Complete Routine label and the Add Exercise entry point. Defaults false
     // so preview states stay non-terminal and the add button stays hidden.
     val isTerminalRoutineSummary: Boolean = false,
+    val interruptedTrainer: String? = null,
+    val hasDeferredTrainerWarning: Boolean = false,
 )
 
 /**
@@ -119,7 +121,6 @@ data class WorkoutUiState(
  */
 interface WorkoutActions {
     fun onReconnectTrainer()
-    fun onRequestRelease()
 
     /** Estimated seconds for the given remaining routine; null hides the time on the progress line. */
     suspend fun estimateRemainingSeconds(remaining: Routine): Int? = null
@@ -235,7 +236,6 @@ interface WorkoutActions {
  */
 fun workoutActions(
     onReconnectTrainer: () -> Unit,
-    onRequestRelease: () -> Unit = {},
     onRetryWorkoutTeardown: () -> Unit = {},
     onReconnectWorkoutTeardown: () -> Unit = {},
     onStopWorkout: () -> Unit,
@@ -273,7 +273,6 @@ fun workoutActions(
     estimateRemainingSeconds: suspend (Routine) -> Int? = { null },
 ): WorkoutActions = object : WorkoutActions {
     override fun onReconnectTrainer() = onReconnectTrainer()
-    override fun onRequestRelease() = onRequestRelease()
     override suspend fun estimateRemainingSeconds(remaining: Routine) = estimateRemainingSeconds(remaining)
     override fun onRetryWorkoutTeardown() = onRetryWorkoutTeardown()
     override fun onReconnectWorkoutTeardown() = onReconnectWorkoutTeardown()

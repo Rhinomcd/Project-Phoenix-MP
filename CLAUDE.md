@@ -176,6 +176,6 @@ enum class SyncErrorCategory {
 
 This section applies only in `Rhinomcd/Project-Phoenix-MP`.
 
-Read [docs/personal-build.md](docs/personal-build.md) before you work on the routine feed, fitness hub push, traces, the Settings tab, the Apple Watch workout or a release of the fork. Document fork-only behavior there, not in the sections above, which belong to upstream.
+Read [docs/personal-build.md](docs/personal-build.md) before you merge from upstream, add or change a way a workout starts or ends, or work on the routine feed, fitness hub push, traces, the Settings tab, the Apple Watch workout or a release of the fork. Document fork-only behavior there, not in the sections above, which belong to upstream.
 
 Ryan authorizes full send by default for work in `Rhinomcd/Project-Phoenix-MP`. Prove the change, get an independent review, address findings and wait for the current head to pass the merge gate. Then squash-merge into `main` without asking again. Honor explicit requests to stop at review. This permission covers Ryan’s fork only. Public releases and upstream changes require a separate request.

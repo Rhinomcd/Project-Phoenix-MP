@@ -835,9 +835,12 @@ class MainViewModelTest {
 
     @Test
     fun `clearTopBarBackAction clears back action`() = runTest(testCoroutineRule.dispatcher) {
-        viewModel.setTopBarBackAction { }
+        val back = {}
+        viewModel.setTopBarBackAction(back)
+        viewModel.clearTopBarBackAction { error("another screen's action") }
+        assertNotNull(viewModel.topBarBackAction.value)
 
-        viewModel.clearTopBarBackAction()
+        viewModel.clearTopBarBackAction(back)
 
         assertNull(viewModel.topBarBackAction.value)
     }

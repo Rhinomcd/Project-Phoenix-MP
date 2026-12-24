@@ -430,10 +430,9 @@ fun EnhancedMainScreen(
                                                     topBarBackAction?.invoke() ?: navController.navigateUp()
                                                 }
 
-                                                NavigationRoutes.SetReady.route -> {
-                                                    viewModel.returnToOverview()
-                                                    navController.navigateUp()
-                                                }
+                                                // Set Ready may have no overview behind it, so only the screen
+                                                // knows where back goes. Popping blindly would leave the workout.
+                                                NavigationRoutes.SetReady.route -> topBarBackAction?.invoke()
 
                                                 else -> {
                                                     if (topBarBackAction != null) {

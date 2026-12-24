@@ -10,6 +10,9 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
+/** Something open over the rest screen that must not have a set start behind it. */
+enum class RestHold { SWAP_PICKER, DIALOG }
+
 @Serializable
 sealed interface RestTransitionPlan {
     val transitionId: String
@@ -38,11 +41,16 @@ sealed interface RestTransitionPlan {
         @OptIn(ExperimentalSerializationApi::class)
         @EncodeDefault(EncodeDefault.Mode.NEVER)
         val repeatLast: Boolean = false,
+        /** The set the user chose to do next; null follows the routine. */
+        @OptIn(ExperimentalSerializationApi::class)
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val destination: Coordinates? = null,
     ) : RestTransitionPlan {
         init {
             validateIdentity(transitionId, sourceExecutionId, logicalSetKey, plannedSetId)
             require(sourceCoordinates.setIndex == logicalSetKey.setIndex)
             require(restDurationSeconds >= 0)
+            require(!repeatLast || destination == null)
         }
     }
 
@@ -160,6 +168,12 @@ sealed interface RestTransitionCommand {
 
     data class RepeatLast(override val identity: RestActionIdentity) : RestTransitionCommand
 
+    /** Do [destination] after this rest instead of the routine's next set; null follows the routine again. */
+    data class ChooseNext(
+        override val identity: RestActionIdentity,
+        val destination: RestTransitionPlan.Coordinates?,
+    ) : RestTransitionCommand
+
     data class SkipRest(
         override val identity: RestActionIdentity,
     ) : RestTransitionCommand
@@ -242,6 +256,18 @@ fun RestTransitionPlan.actionIdentity(): RestActionIdentity = RestActionIdentity
     },
     selectedPercentage = (this as? RestTransitionPlan.AcceptedRetry)?.percentage,
 )
+
+/** The advance this rest will run, or null while a drop set is undecided or accepted. */
+internal val RestTransitionPlan.normalAdvanceOrNull: RestTransitionPlan.NormalAdvance?
+    get() = when (this) {
+        is RestTransitionPlan.NormalAdvance -> this
+        is RestTransitionPlan.Declined -> normalAdvance
+        is RestTransitionPlan.UnresolvedDropOffer, is RestTransitionPlan.AcceptedRetry -> null
+    }
+
+/** The step the user queued for after this rest, or null to follow the routine. */
+internal val RestTransitionPlan.NormalAdvance.queuedStep: Pair<Int, Int>?
+    get() = (if (repeatLast) sourceCoordinates else destination)?.let { it.exerciseIndex to it.setIndex }
 
 internal fun RestTransitionPlan.withRestDurationSeconds(restDurationSeconds: Int): RestTransitionPlan = when (this) {
     is RestTransitionPlan.NormalAdvance -> copy(restDurationSeconds = restDurationSeconds)
@@ -390,7 +416,19 @@ fun reduceRestTransition(
         is RestTransitionCommand.RepeatLast -> when {
             plan !is RestTransitionPlan.NormalAdvance -> RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
             plan.repeatLast -> RestTransitionReduction.NoOp(RestTransitionNoOpReason.DUPLICATE_COMMAND)
-            else -> RestTransitionReduction.Changed(plan.copy(repeatLast = true))
+            else -> RestTransitionReduction.Changed(plan.copy(repeatLast = true, destination = null))
+        }
+
+        is RestTransitionCommand.ChooseNext -> when (plan) {
+            is RestTransitionPlan.NormalAdvance ->
+                RestTransitionReduction.Changed(plan.copy(repeatLast = false, destination = command.destination))
+
+            is RestTransitionPlan.Declined ->
+                RestTransitionReduction.Changed(plan.copy(normalAdvance = plan.normalAdvance.copy(destination = command.destination)))
+
+            is RestTransitionPlan.UnresolvedDropOffer,
+            is RestTransitionPlan.AcceptedRetry,
+            -> RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
         }
 
         is RestTransitionCommand.SkipRest -> when (plan) {

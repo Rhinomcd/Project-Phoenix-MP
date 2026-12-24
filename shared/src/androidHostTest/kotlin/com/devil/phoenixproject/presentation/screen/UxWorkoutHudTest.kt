@@ -687,7 +687,6 @@ class UxWorkoutHudTest {
         onRpeLogged = {},
         onResetForNewWorkout = {},
         onStartNextExercise = {},
-        onJumpToExercise = {},
         onUpdateParameters = {},
         kgToDisplay = WeightDisplayFormatter::toDisplayWeight,
         displayToKg = { weight, _ -> weight },

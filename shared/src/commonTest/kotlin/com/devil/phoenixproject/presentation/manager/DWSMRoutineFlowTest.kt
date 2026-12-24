@@ -984,7 +984,7 @@ class DWSMRoutineFlowTest {
     }
 
     @Test
-    fun jumpToExercise_clearsWorkingRepsSoSecondJumpDoesNotMarkDestinationCompleted() = runTest {
+    fun jumpToExercise_marksAnExerciseCompletedOnlyWhenAllItsSetsAreDone() = runTest {
         val harness = DWSMTestHarness(this)
         val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 3)
         routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
@@ -998,17 +998,14 @@ class DWSMRoutineFlowTest {
         advanceUntilIdle()
 
         assertEquals(0, harness.dwsm.coordinator.repCount.value.workingReps)
-        assertTrue(0 in harness.dwsm.coordinator.completedExercises.value)
+        assertEquals(emptySet(), harness.dwsm.coordinator.completedExercises.value, "set 1 of 3 does not finish an exercise")
 
+        harness.dwsm.coordinator._completedRoutineSetKeys.value = setOf(1 to 0, 1 to 1, 1 to 2)
         harness.dwsm.jumpToExercise(2)
         advanceUntilIdle()
 
-        assertEquals(0, harness.dwsm.coordinator.repCount.value.workingReps)
-        assertFalse(
-            1 in harness.dwsm.coordinator.completedExercises.value,
-            "A second jump before START must not mark the unstarted destination as completed.",
-        )
-        assertTrue(1 in harness.dwsm.coordinator.skippedExercises.value)
+        assertEquals(setOf(1), harness.dwsm.coordinator.completedExercises.value)
+        assertEquals(emptySet(), harness.dwsm.coordinator.skippedExercises.value)
         harness.cleanup()
     }
 
@@ -1390,37 +1387,6 @@ class DWSMRoutineFlowTest {
             exercise1.id,
             params.selectedExerciseId,
             "Selected exercise should advance to exercise 1",
-        )
-        harness.cleanup()
-    }
-
-    @Test
-    fun goToPreviousExercise_navigatesBackward() = runTest {
-        val harness = DWSMTestHarness(this)
-        val routine = WorkoutStateFixtures.createTestRoutine(exerciseCount = 3)
-        routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
-        advanceUntilIdle() // Let init block settle
-
-        harness.dwsm.loadRoutine(routine)
-        advanceUntilIdle()
-
-        // Advance to exercise 1; jump navigation lands on Set Ready.
-        harness.dwsm.advanceToNextExercise()
-        advanceUntilIdle()
-        assertEquals(
-            routine.exercises[1].exercise.id,
-            harness.dwsm.coordinator.workoutParameters.value.selectedExerciseId,
-        )
-
-        // Now go back while Set Ready is idle.
-        harness.dwsm.goToPreviousExercise()
-        advanceUntilIdle()
-
-        val params = harness.dwsm.coordinator.workoutParameters.value
-        assertEquals(
-            routine.exercises[0].exercise.id,
-            params.selectedExerciseId,
-            "After goToPreviousExercise, should be back to the first exercise",
         )
         harness.cleanup()
     }

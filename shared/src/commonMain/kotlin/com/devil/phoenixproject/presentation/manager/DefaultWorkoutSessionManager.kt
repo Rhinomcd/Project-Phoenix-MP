@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 // ===== Data classes that move with DefaultWorkoutSessionManager =====
@@ -524,6 +525,8 @@ class DefaultWorkoutSessionManager(
                 rackItemIds = command.activeRackItemIds,
                 rackBehaviorOverrides = rackBehaviorOverrides,
             )
+            override fun prepareChosenSet(exerciseIndex: Int, setIndex: Int) =
+                routineFlowManager.prepareChosenSet(exerciseIndex, setIndex)
             override fun skipCurrentExerciseAndEnterNextStep(): Boolean = routineFlowManager.skipCurrentExerciseAndEnterNextStep()
             override fun showRoutineComplete() = routineFlowManager.showRoutineComplete()
             override fun getCurrentExercise(): RoutineExercise? = routineFlowManager.getCurrentExercise()
@@ -1082,21 +1085,14 @@ class DefaultWorkoutSessionManager(
     fun advanceToNextExercise() = routineFlowManager.advanceToNextExercise()
     fun jumpToExercise(index: Int) = routineFlowManager.jumpToExercise(index)
     fun skipCurrentExercise() = routineFlowManager.skipCurrentExercise()
-    fun goToPreviousExercise() = routineFlowManager.goToPreviousExercise()
-    fun canGoBack(): Boolean = routineFlowManager.canGoBack()
-    fun canSkipForward(): Boolean = routineFlowManager.canSkipForward()
     fun logRpeForCurrentSet(rpe: Int) = routineFlowManager.logRpeForCurrentSet(rpe)
-    fun setReadyPrev() = routineFlowManager.setReadyPrev()
-    fun setReadySkip() {
-        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return
-        routineFlowManager.setReadySkip()
-        if (coordinator._routineFlowState.value != ready) activeSessionEngine.onSetReadySkipped(ready)
-    }
+    fun setReadyPrev() = leavingSetReady(routineFlowManager::setReadyPrev)
+    fun setReadySkip() = leavingSetReady(routineFlowManager::setReadySkip)
 
     // ===== Step Navigation — delegated to RoutineFlowManager =====
 
-    fun hasNextStep(exerciseIndex: Int, setIndex: Int): Boolean = routineFlowManager.hasNextStep(exerciseIndex, setIndex)
-    fun hasPreviousStep(exerciseIndex: Int, setIndex: Int): Boolean = routineFlowManager.hasPreviousStep(exerciseIndex, setIndex)
+    fun stepAfter(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = routineFlowManager.stepAfter(exerciseIndex, setIndex)
+    fun stepBefore(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = routineFlowManager.stepBefore(exerciseIndex, setIndex)
 
     fun applyWeightRecommendation() {
         val recommendation = coordinator._weightAdjustmentRecommendation.value ?: return
@@ -1334,9 +1330,50 @@ class DefaultWorkoutSessionManager(
         return routineFlowManager.swapExercise(exerciseIndex, replacement)
     }
 
-    /** The swap picker is open (true) or closed: while open, rest autoplay waits at 0. */
-    fun setSwapPickerOpen(open: Boolean) {
-        coordinator.swapPickerHoldsRest.value = open
+    /** [hold] opened (true) or closed. While any is open, rest autoplay waits at 0. */
+    fun setRestHold(hold: RestHold, open: Boolean) {
+        coordinator.restHolds.update { if (open) it + hold else it - hold }
+    }
+
+    /**
+     * Do the set at [setIndex] of [exerciseIndex] next. During rest the clock keeps running and the
+     * set waits for it. From the summary the rest runs first. On Set Ready the set opens at once.
+     * Ignored while a set is starting or running.
+     */
+    fun chooseNextSet(exerciseIndex: Int, setIndex: Int) {
+        val step = exerciseIndex to setIndex
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(exerciseIndex) ?: return
+        if (setIndex !in exercise.setReps.indices) return
+        when (coordinator._workoutState.value) {
+            is WorkoutState.Resting -> activeSessionEngine.chooseNextSet(step)
+
+            is WorkoutState.SetSummary -> {
+                val planned = routineFlowManager.getNextStep(
+                    coordinator._loadedRoutine.value ?: return,
+                    coordinator._currentExerciseIndex.value,
+                    coordinator._currentSetIndex.value,
+                )
+                coordinator.chosenAfterSummary =
+                    RestTransitionPlan.Coordinates(exerciseIndex, setIndex).takeUnless { step == planned }
+                proceedFromSummary()
+            }
+
+            is WorkoutState.Idle -> leavingSetReady { routineFlowManager.openChosenSet(exerciseIndex, setIndex) }
+
+            else -> Unit
+        }
+    }
+
+    fun resumeSetIndex(exerciseIndex: Int): Int = routineFlowManager.resumeSetIndex(exerciseIndex)
+
+    /** Undo a chosen or repeated set during rest: the routine's own next set is up again. */
+    fun followRoutine() = activeSessionEngine.chooseNextSet(null)
+
+    /** Leaving a queued repeat without doing it drops it from the saved checkpoint. */
+    private fun leavingSetReady(move: () -> Unit) {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady
+        move()
+        if (ready != null && coordinator._routineFlowState.value != ready) activeSessionEngine.onSetReadySkipped(ready)
     }
 
     /** Whether routine exercise [exerciseIndex] can be swapped right now (see [RoutineFlowManager.canSwapExercise]). */
@@ -1457,6 +1494,7 @@ class DefaultWorkoutSessionManager(
                         activeSessionEngine.startRestTimer(completion)
                         return@launch
                     }
+                    coordinator.chosenAfterSummary = null
 
                     // Check if there are ANY more steps using superset-aware navigation
                     restTransitionNavigationLookupsForTest++

@@ -346,10 +346,9 @@ class RoutineFlowManager(
         // Jumping straight to an extra set can put it ahead of an unfinished superset partner.
         val start = if (extra != null && exercise.isInSuperset) exercise.addedSets.first().index - 1 else source
         var next = nextPlannedStep(routine, currentExIndex, start) ?: return null
-        if (extra != null || routine.exercises[next.first].addedSet(next.second) != null) {
-            while (next in completed || next == (currentExIndex to currentSetIndex)) {
-                next = nextPlannedStep(routine, next.first, next.second) ?: return null
-            }
+        // Sets can be done in any order, so what follows in the routine may already be finished.
+        while (next in completed || next == (currentExIndex to currentSetIndex)) {
+            next = nextPlannedStep(routine, next.first, next.second) ?: return null
         }
         return next
     }
@@ -545,20 +544,73 @@ class RoutineFlowManager(
         return null
     }
 
-    /**
-     * Check if there is a next step in the routine from the given position.
-     */
-    fun hasNextStep(exerciseIndex: Int, setIndex: Int): Boolean {
-        val routine = coordinator._loadedRoutine.value ?: return false
-        return nextPlannedStep(routine, exerciseIndex, setIndex) != null
+    /** The set after this one in routine order, finished or not. */
+    fun stepAfter(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? {
+        val routine = coordinator._loadedRoutine.value ?: return null
+        return nextPlannedStep(routine, exerciseIndex, setIndex)
+    }
+
+    /** The set before this one in routine order, finished or not. */
+    fun stepBefore(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? {
+        val routine = coordinator._loadedRoutine.value ?: return null
+        return getPreviousStep(routine, exerciseIndex, setIndex)
     }
 
     /**
-     * Check if there is a previous step in the routine from the given position.
+     * Make a chosen set ready to run and return its coordinates, or null when it does not exist.
+     * History collapses attempts that share a set number, so a finished set gets a repeat of its own.
      */
-    fun hasPreviousStep(exerciseIndex: Int, setIndex: Int): Boolean {
-        val routine = coordinator._loadedRoutine.value ?: return false
-        return getPreviousStep(routine, exerciseIndex, setIndex) != null
+    fun prepareChosenSet(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? {
+        val routine = coordinator._loadedRoutine.value ?: return null
+        val exercise = routine.exercises.getOrNull(exerciseIndex) ?: return null
+        if (setIndex !in exercise.setReps.indices) return null
+        val completed = coordinator._completedRoutineSetKeys.value
+        markExerciseActive(exerciseIndex)
+        if ((exerciseIndex to setIndex) !in completed) return exerciseIndex to setIndex
+
+        val source = exercise.repeatedSetIndex(setIndex) ?: setIndex
+        exercise.addedSets.firstOrNull { it.isRepeat && it.copiedFrom == source && (exerciseIndex to it.index) !in completed }
+            ?.let { return exerciseIndex to it.index }
+        val repeated = exercise.withAddedSet(
+            AddedRoutineSet(
+                index = exercise.sets,
+                copiedFrom = source,
+                reps = if (exercise.isAmrapSet(source)) null else exercise.setReps[source] ?: exercise.reps,
+                weightPerCableKg = exercise.setWeightsPerCableKg.getOrNull(source) ?: exercise.weightPerCableKg,
+                restSeconds = exercise.getRestForSet(source),
+                echoLevel = exercise.getEchoLevelForSet(source),
+                eccentricLoad = exercise.getEccentricLoadForSet(source),
+                progressionKg = exercise.getProgressionForSet(source),
+                isRepeat = true,
+            ),
+        )
+        coordinator._loadedRoutine.value = routine.copy(
+            exercises = routine.exercises.toMutableList().also { it[exerciseIndex] = repeated },
+        )
+        return exerciseIndex to exercise.sets
+    }
+
+    /** Open Set Ready on a chosen set. Warm-ups run only before an exercise's first finished set. */
+    fun openChosenSet(exerciseIndex: Int, setIndex: Int) {
+        val (index, set) = prepareChosenSet(exerciseIndex, setIndex) ?: return
+        val started = coordinator._completedRoutineSetKeys.value.any { it.first == index }
+        enterSetReady(index, set, reinitializeWarmups = !started)
+        if (started || set != 0) coordinator._currentWarmupSetIndex.value = -1
+    }
+
+    /** Where to pick an exercise up again: the set already on screen, else its first unfinished set. */
+    fun resumeSetIndex(exerciseIndex: Int): Int {
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(exerciseIndex) ?: return 0
+        val completed = coordinator._completedRoutineSetKeys.value
+        val current = coordinator._currentSetIndex.value
+        if (exerciseIndex == coordinator._currentExerciseIndex.value && current in exercise.setReps.indices &&
+            (exerciseIndex to current) !in completed
+        ) {
+            return current
+        }
+        return exercise.setReps.indices.firstOrNull {
+            exercise.repeatedSetIndex(it) == null && (exerciseIndex to it) !in completed
+        } ?: 0
     }
 
     /**
@@ -1898,16 +1950,13 @@ class RoutineFlowManager(
             return
         }
 
-        // Save current exercise progress
-        val currentRepCount = coordinator._repCount.value
-        if (currentRepCount.workingReps > 0 && coordinator._workoutState.value !is WorkoutState.Completed) {
-            markExerciseCompleted(coordinator._currentExerciseIndex.value)
-            Logger.d(tag = "RoutineFlowManager") {
-                "Saving progress for exercise ${coordinator._currentExerciseIndex.value}: ${currentRepCount.workingReps} reps"
-            }
-        } else if (coordinator._workoutState.value !is WorkoutState.Completed) {
-            markExerciseSkipped(coordinator._currentExerciseIndex.value)
-            Logger.d(tag = "RoutineFlowManager") { "Skipping exercise ${coordinator._currentExerciseIndex.value}" }
+        // Leaving an exercise says nothing about its other sets: only finished sets complete it.
+        val leaving = coordinator._currentExerciseIndex.value
+        val planned = routine.exercises.getOrNull(leaving)?.let { exercise ->
+            exercise.setReps.indices.filter { exercise.repeatedSetIndex(it) == null }
+        }.orEmpty()
+        if (planned.isNotEmpty() && planned.all { (leaving to it) in coordinator._completedRoutineSetKeys.value }) {
+            markExerciseCompleted(leaving)
         }
 
         // Cancel any active timers
@@ -1966,45 +2015,6 @@ class RoutineFlowManager(
         val (nextExIdx, nextSetIdx) = nextStep
         enterSetReady(nextExIdx, nextSetIdx)
         return true
-    }
-
-    /**
-     * Go back to the previous exercise in the routine (display order).
-     *
-     * Unlike advanceToNextExercise/skipCurrentExercise which follow
-     * superset-interleaved set progression, this is a simple "previous
-     * in display order" navigation. Uses getItems() for ordering so
-     * non-contiguous superset members are handled correctly.
-     */
-    fun goToPreviousExercise() {
-        val routine = coordinator._loadedRoutine.value ?: return
-        val currentExIndex = coordinator._currentExerciseIndex.value
-        val currentExercise = routine.exercises.getOrNull(currentExIndex) ?: return
-
-        // Build display-order list and find the previous exercise
-        val displayOrder = routine.getItems().flatMap { item ->
-            when (item) {
-                is RoutineItem.Single -> listOf(item.exercise)
-
-                is RoutineItem.SupersetItem ->
-                    item.superset.exercises.sortedBy { it.orderInSuperset }
-            }
-        }
-        val currentDisplayIdx = displayOrder.indexOf(currentExercise)
-        if (currentDisplayIdx > 0) {
-            val prevExercise = displayOrder[currentDisplayIdx - 1]
-            val prevFlatIdx = routine.exercises.indexOf(prevExercise)
-            if (prevFlatIdx >= 0) {
-                jumpToExercise(prevFlatIdx)
-            }
-        }
-    }
-
-    fun canGoBack(): Boolean = coordinator._loadedRoutine.value != null && coordinator._currentExerciseIndex.value > 0
-
-    fun canSkipForward(): Boolean {
-        val routine = coordinator._loadedRoutine.value ?: return false
-        return coordinator._currentExerciseIndex.value < routine.exercises.size - 1
     }
 
     /**

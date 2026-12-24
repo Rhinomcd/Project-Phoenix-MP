@@ -72,7 +72,6 @@ fun CountdownCard(
     // Issue #237: Motion-triggered set start progress (null = disabled, 0..1 = hold progress)
     motionStartHoldProgress: Float? = null,
     notices: @Composable ColumnScope.() -> Unit = {},
-    scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     val countdownSize = when (LocalWindowSizeClass.current.widthSizeClass) {
         WindowWidthSizeClass.Expanded -> 280.dp
@@ -249,7 +248,6 @@ fun CountdownCard(
                     CenteredScrollColumn(modifier = Modifier.weight(1f)) {
                         notices()
                         setConfiguration()
-                        scrollContent()
                     }
                     actions()
                 }
@@ -287,7 +285,6 @@ fun CountdownCard(
                             )
                             setConfiguration()
                         }
-                        scrollContent()
                     }
                 }
                 actions()

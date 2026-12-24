@@ -82,6 +82,7 @@ import com.devil.phoenixproject.domain.model.RoutineFlowState
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
+import com.devil.phoenixproject.domain.usecase.WorkoutPlan
 import com.devil.phoenixproject.presentation.components.ExerciseSwapControl
 import com.devil.phoenixproject.presentation.components.ExerciseSwapSheet
 import com.devil.phoenixproject.presentation.components.BackHandler
@@ -94,8 +95,11 @@ import com.devil.phoenixproject.presentation.components.SliderWithButtons
 import com.devil.phoenixproject.presentation.components.StartGateLabel
 import com.devil.phoenixproject.presentation.components.WeightChangePerRepControl
 import com.devil.phoenixproject.presentation.components.WeightRecommendationCard
+import com.devil.phoenixproject.presentation.components.WorkoutListSheet
+import com.devil.phoenixproject.presentation.components.WorkoutProgressLine
 import com.devil.phoenixproject.presentation.components.WorkoutStartGateNotice
 import com.devil.phoenixproject.presentation.components.formatRackLoadContributionSummary
+import com.devil.phoenixproject.presentation.components.rememberWorkoutProgress
 import com.devil.phoenixproject.presentation.components.toStartGatePresentation
 import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
 import com.devil.phoenixproject.presentation.navigation.safePopOrNavigate
@@ -129,6 +133,7 @@ import projectphoenix.shared.generated.resources.set_type_repeat
 import projectphoenix.shared.generated.resources.set_type_warmup
 import projectphoenix.shared.generated.resources.set_type_working
 import projectphoenix.shared.generated.resources.target_reps
+import projectphoenix.shared.generated.resources.workout_list_choose_now
 import projectphoenix.shared.generated.resources.workout_teardown_finishing
 
 /**
@@ -228,8 +233,8 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     val weightStepKg = userPreferences.effectiveWeightIncrementKg
 
     // Navigation state - uses superset-aware helpers from ViewModel
-    val canGoPrev = viewModel.hasPreviousStep(setReadyState.exerciseIndex, setReadyState.setIndex)
-    val canSkip = viewModel.hasNextStep(setReadyState.exerciseIndex, setReadyState.setIndex)
+    val canGoPrev = viewModel.stepBefore(setReadyState.exerciseIndex, setReadyState.setIndex) != null
+    val canSkip = viewModel.stepAfter(setReadyState.exerciseIndex, setReadyState.setIndex) != null
 
     // Stop confirmation dialog
     var showStopConfirmation by remember { mutableStateOf(false) }
@@ -244,10 +249,45 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
         showSessionBodyweightEditor = true
     }
 
-    // Handle system back button
-    BackHandler {
-        viewModel.returnToOverview()
-        navController.navigateUp()
+    val completedSets by viewModel.completedRoutineSets.collectAsState()
+    val completedExercises by viewModel.completedExercises.collectAsState()
+    val skippedExercises by viewModel.skippedExercises.collectAsState()
+    var showWorkoutList by remember { mutableStateOf(false) }
+
+    // A resumed workout opens Set Ready with no overview behind it. Popping would leave the
+    // workout, so back shows the workout list there instead.
+    val onBack: () -> Unit = remember(viewModel, navController) {
+        {
+            val overviewIsBehind =
+                navController.previousBackStackEntry?.destination?.route == NavigationRoutes.RoutineOverview.route
+            if (overviewIsBehind || !viewModel.loadedRoutine.value.hasWorkoutList) {
+                viewModel.returnToOverview()
+                navController.navigateUp()
+            } else {
+                showWorkoutList = true
+            }
+        }
+    }
+    BackHandler { onBack() }
+    DisposableEffect(onBack) {
+        viewModel.setTopBarBackAction(onBack)
+        onDispose { viewModel.clearTopBarBackAction(onBack) }
+    }
+
+    if (showWorkoutList) {
+        WorkoutListSheet(
+            plan = WorkoutPlan.of(routine, completedSets, setReadyState.exerciseIndex to setReadyState.setIndex, skippedExercises),
+            note = stringResource(Res.string.workout_list_choose_now),
+            onChooseSet = { exercise, set ->
+                showWorkoutList = false
+                if (exercise != setReadyState.exerciseIndex || set != setReadyState.setIndex) viewModel.chooseNextSet(exercise, set)
+            },
+            onEndWorkout = {
+                showWorkoutList = false
+                showStopConfirmation = true
+            },
+            onDismiss = { showWorkoutList = false },
+        )
     }
 
     // Clear topbar title to allow dynamic title from EnhancedMainScreen
@@ -470,7 +510,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                             SetPicker(
                                 setIndex = setReadyState.setIndex,
                                 setCount = currentExercise.setReps.size,
-                                onPickSet = { viewModel.enterSetReady(setReadyState.exerciseIndex, it) },
+                                onPickSet = { viewModel.chooseNextSet(setReadyState.exerciseIndex, it) },
                             )
                         }
                         if (viewModel.canAddSetFromReady()) {
@@ -495,6 +535,18 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                         }
                     }
                 }
+            }
+
+            if (routine.hasWorkoutList) {
+                rememberWorkoutProgress(
+                    routine = routine,
+                    exerciseIndex = setReadyState.exerciseIndex,
+                    setIndex = setReadyState.setIndex,
+                    completedExercises = completedExercises,
+                    skippedExercises = skippedExercises,
+                    warmupSetIndex = currentWarmupSetIndex,
+                    completedSets = completedSets,
+                )?.let { WorkoutProgressLine(state = it, compact = false, onOpen = { showWorkoutList = true }) }
             }
 
             Spacer(Modifier.height(12.dp))

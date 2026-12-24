@@ -464,7 +464,7 @@ class UxBodyweightOfflineWorkoutTabTest {
             rule.waitUntil(5_000) { vm.connectionState.value is ConnectionState.Connected }
             rule.onNodeWithText("Workout Paused").assertDoesNotExist()
             rule.onNodeWithText("Skip Rest").assertIsDisplayed()
-            rule.onNodeWithText("End Workout").assertIsDisplayed()
+            rule.onNodeWithText("All sets").assertIsDisplayed()
             assertTrue(vm.workoutState.value == rest)
             assertTrue(ble.reconnectCallCount == 1 && ble.commandsReceived.isEmpty())
         } finally {
@@ -582,7 +582,6 @@ class UxBodyweightOfflineWorkoutTabTest {
         onRpeLogged = {},
         onResetForNewWorkout = {},
         onStartNextExercise = {},
-        onJumpToExercise = {},
         onUpdateParameters = {},
         kgToDisplay = { kg, _ -> kg },
         displayToKg = { kg, _ -> kg },

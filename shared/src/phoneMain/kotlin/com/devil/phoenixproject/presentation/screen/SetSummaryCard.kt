@@ -119,7 +119,6 @@ fun SetSummaryCard(
     hrmBleManager: HrmBleManager? = null,
     workoutRepository: WorkoutRepository? = null,
     notices: @Composable ColumnScope.() -> Unit = {},
-    scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     // State for RPE tracking
     var loggedRpe by remember { mutableStateOf<Int?>(null) }
@@ -509,7 +508,6 @@ fun SetSummaryCard(
             )
         }
 
-        scrollContent()
     }
 
         // Done/Continue button - only show in live view

@@ -249,11 +249,11 @@ class UxBetweenSetsLayoutTest {
         val tab = rule.onNodeWithTag(TAB_TAG).getUnclippedBoundsInRoot()
         assertEquals("Scaffold pads the status bar", 59f, tab.top.value, 1f)
         assertEquals("Scaffold pads the home indicator", 852f - 34f, tab.bottom.value, 1f)
-        val header = textBounds("REST TIME")
-        assertTrue("REST TIME ($header) is padded for the status bar again below the tab top $tab", header.top - tab.top < 59.dp)
-        val endWorkout = requireNotNull(buttonBounds("End Workout"))
-        assertTrue("End Workout ($endWorkout) sits above the home indicator", endWorkout.bottom <= tab.bottom)
-        assertTrue("End Workout ($endWorkout) is padded for the home indicator again", tab.bottom - endWorkout.bottom < 34.dp)
+        val header = textBounds("All sets")
+        assertTrue("The header ($header) is padded for the status bar again below the tab top $tab", header.top - tab.top < 59.dp)
+        val skipRest = requireNotNull(buttonBounds("Skip Rest"))
+        assertTrue("Skip Rest ($skipRest) sits above the home indicator", skipRest.bottom <= tab.bottom)
+        assertTrue("Skip Rest ($skipRest) is padded for the home indicator again", tab.bottom - skipRest.bottom < 34.dp)
     }
 
     /** UX-25: in landscape the Dynamic Island side inset keeps Rest content clear of the cutout. */
@@ -264,11 +264,11 @@ class UxBetweenSetsLayoutTest {
         dispatchInsets(top = 0, bottom = 21, sides = 59)
         saveScreenshot("insets-rest-cable-852x393-sides59.png")
 
-        // The tab and the card each pad 20 dp inside the safe area.
+        // The tab pads 20 dp inside the safe area.
         val leftmost = requireNotNull(buttonBounds("30s"))
-        val rightmost = requireNotNull(buttonBounds("End Workout"))
-        assertEquals("+30s starts inside the left cutout inset", 59f + 40f, leftmost.left.value, 1f)
-        assertEquals("End Workout ends inside the right cutout inset", 852f - 59f - 40f, rightmost.right.value, 1f)
+        val rightmost = requireNotNull(buttonBounds("Skip Rest"))
+        assertEquals("+30s starts inside the left cutout inset", 59f + 20f, leftmost.left.value, 1f)
+        assertEquals("Skip Rest ends inside the right cutout inset", 852f - 59f - 20f, rightmost.right.value, 1f)
     }
 
     private fun assertMatrix(width: Dp, height: Dp, fontScales: List<Float>) {
@@ -300,8 +300,8 @@ class UxBetweenSetsLayoutTest {
 
                 Screen.REST -> {
                     inViewport("Skip Rest", buttonBounds("Skip Rest"))
-                    inViewport("End Workout", buttonBounds("End Workout"))
-                    checkWhole(name, listOf("Skip Rest", "End Workout"), failures)
+                    inViewport("All sets", buttonBounds("All sets"))
+                    checkWhole(name, listOf("Skip Rest", "All sets"), failures)
                     checkTimerButtons(name, listOf("30s", "Pause", "Reset"), failures)
                     val hasConfig = exists("NEXT SET CONFIGURATION")
                     when (f.case) {
@@ -390,7 +390,7 @@ class UxBetweenSetsLayoutTest {
 
     private fun footerLabels(screen: Screen) = when (screen) {
         Screen.COUNTDOWN -> listOf("Start Now", "End Workout")
-        Screen.REST -> listOf("Skip Rest", "End Workout")
+        Screen.REST -> listOf("Skip Rest", "All sets")
         Screen.SUMMARY -> listOf("Next Set (10)")
     }
 
@@ -520,7 +520,7 @@ class UxBetweenSetsLayoutTest {
 
     private fun actions() = workoutActions(
         onReconnectTrainer = {}, onStopWorkout = {}, onSkipRest = {}, onSkipCountdown = {}, onProceedFromSummary = {},
-        onRpeLogged = {}, onResetForNewWorkout = {}, onStartNextExercise = {}, onJumpToExercise = {},
+        onRpeLogged = {}, onResetForNewWorkout = {}, onStartNextExercise = {},
         onUpdateParameters = {},
         kgToDisplay = { kg, u -> if (u == WeightUnit.LB) kg * 2.20462f else kg },
         displayToKg = { d, u -> if (u == WeightUnit.LB) d / 2.20462f else d },

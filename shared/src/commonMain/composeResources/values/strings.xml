@@ -101,6 +101,7 @@
     <string name="stop_current_set_message">Stop this set, skip this exercise, or end the entire workout.</string>
 
     <!-- Exit workout dialog -->
+    <string name="end_workout_title">End workout?</string>
     <string name="exit_workout_title">Exit Workout?</string>
     <string name="exit_workout_message">The workout is currently active. Are you sure you want to exit?</string>
 
@@ -576,8 +577,6 @@
     <string name="cd_workout_history">Workout history</string>
 
     <!-- Exercises -->
-    <string name="cd_previous_exercise">Previous exercise</string>
-    <string name="cd_next_exercise">Next exercise</string>
     <string name="cd_completed">Completed</string>
     <string name="cd_thumbnail_for">Thumbnail for %1$s</string>
     <string name="cd_clear_filters">Clear filters</string>
@@ -779,10 +778,28 @@
     <string name="progress_time_full">about %1$s</string>
     <string name="progress_minutes">%1$d min</string>
     <string name="progress_hours">%1$d h %2$s</string>
-    <string name="up_next_title">What’s left</string>
-    <string name="up_next_now">Now</string>
+    <string name="workout_list_title">Workout</string>
+    <string name="workout_list_open">Show every exercise</string>
+    <string name="workout_list_all">All sets</string>
+    <string name="workout_list_next">Up next</string>
+    <string name="workout_list_done">Done</string>
+    <string name="workout_list_skipped">Skipped</string>
+    <string name="workout_list_choose">Tap a set to do it next. The rest clock keeps running.</string>
+    <string name="workout_list_choose_now">Tap a set to go to it.</string>
+    <string name="workout_list_during_set">Finish or stop this set to choose another.</string>
+    <string name="workout_list_drop_set">Answer the drop set offer to choose another set.</string>
+    <string name="workout_list_restored">Skip the rest to choose another set.</string>
+    <string name="workout_sets_not_done_one">1 set not done. Choose it</string>
+    <string name="workout_sets_not_done">%1$d sets not done. Choose one</string>
+    <string name="cd_workout_list_set">Set %1$d</string>
+    <string name="cd_workout_list_set_done">Set %1$d, done</string>
+    <string name="cd_workout_list_set_next">Set %1$d, up next</string>
+    <string name="cd_previous_set">Previous set</string>
+    <string name="cd_next_set">Next set</string>
+    <string name="rest_chosen">Your pick. It opens on Set Ready when rest ends.</string>
+    <string name="rest_chosen_undo">Back to plan</string>
+    <string name="rest_repeat_undo">Undo repeat</string>
     <string name="up_next_superset">Superset %1$s</string>
-    <string name="up_next_open">Show what’s left</string>
     <string name="equipment_rack_category_weighted_vest">Weighted vest</string>
     <string name="equipment_rack_category_dip_belt">Dip belt</string>
     <string name="equipment_rack_category_chains">Chains</string>

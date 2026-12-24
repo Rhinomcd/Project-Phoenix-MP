@@ -48,6 +48,8 @@ object WorkoutProgressCalculator {
         skippedExercises: Set<Int>,
         /** -1 once warm-ups are done or when the exercise has none. */
         currentWarmupSetIndex: Int = -1,
+        /** Finished sets as (exercise index, set index): sets can be done in any order. */
+        completedSets: Set<Pair<Int, Int>> = emptySet(),
     ): WorkoutProgress {
         val exercises = routine.exercises
         val current = exercises.getOrNull(currentExerciseIndex)
@@ -63,6 +65,7 @@ object WorkoutProgressCalculator {
             val remaining = exercise.remainingWork(
                 first = first,
                 activeIndex = currentSetIndex.takeIf { isCurrent },
+                completed = completedSets.filter { it.first == index }.map { it.second }.toSet(),
                 keepWarmupsFrom = when {
                     isCurrent -> if (currentWarmupSetIndex >= 0) currentWarmupSetIndex else Int.MAX_VALUE
                     first > 0 -> Int.MAX_VALUE
@@ -117,11 +120,12 @@ object WorkoutProgressCalculator {
         return first.coerceIn(0, exercise.sets)
     }
 
-    private fun RoutineExercise.remainingWork(first: Int, activeIndex: Int?, keepWarmupsFrom: Int): RoutineExercise {
+    private fun RoutineExercise.remainingWork(first: Int, activeIndex: Int?, completed: Set<Int>, keepWarmupsFrom: Int): RoutineExercise {
         val remainingIndices = (first until sets).mapNotNull { index ->
             when {
                 repeatedSetIndex(index) != null -> null
                 index == first && activeIndex != null && activeIndex in setReps.indices -> activeIndex
+                index in completed -> null
                 else -> index
             }
         }

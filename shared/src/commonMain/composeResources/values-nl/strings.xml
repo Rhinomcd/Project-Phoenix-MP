@@ -452,8 +452,6 @@
     <string name="cd_workout_completed">Training voltooid</string>
     <string name="cd_workout_error">Trainingsfout</string>
     <string name="cd_workout_history">Trainingsgeschiedenis</string>
-    <string name="cd_previous_exercise">Vorige oefening</string>
-    <string name="cd_next_exercise">Volgende oefening</string>
     <string name="cd_completed">Voltooid</string>
     <string name="cd_thumbnail_for">Miniatuur voor %1$s</string>
     <string name="cd_clear_filters">Filters wissen</string>
@@ -656,10 +654,7 @@
     <string name="progress_time_full">ongeveer %1$s</string>
     <string name="progress_minutes">%1$d min</string>
     <string name="progress_hours">%1$d u %2$s</string>
-    <string name="up_next_title">Wat er nog komt</string>
-    <string name="up_next_now">Nu</string>
     <string name="up_next_superset">Superset %1$s</string>
-    <string name="up_next_open">Toon wat er nog komt</string>
 
     <string name="nav_profile">Profiel</string>
     <string name="cd_profile">Profiel</string>

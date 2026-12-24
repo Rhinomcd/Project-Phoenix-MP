@@ -19,6 +19,7 @@ import com.devil.phoenixproject.domain.model.WorkoutParameters
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.usecase.RepRanges
 import com.devil.phoenixproject.presentation.manager.MachineTeardownState
+import com.devil.phoenixproject.presentation.manager.DefaultWorkoutSessionManager
 import com.devil.phoenixproject.presentation.manager.RestActionIdentity
 import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
 
@@ -42,8 +43,6 @@ import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
  * @property skippedExercises Indices of exercises user skipped
  * @property completedExercises Indices of completed exercises
  * @property autoplayEnabled Whether to auto-advance after set summary
- * @property canGoBack Whether user can navigate to previous exercise
- * @property canSkipForward Whether user can skip to next exercise
  * @property loadBaselineA Resting load for cable A, used as an activity threshold (engaged when load exceeds this baseline by more than 1 kg)
  * @property loadBaselineB Resting load for cable B, used as an activity threshold (engaged when load exceeds this baseline by more than 1 kg)
  * @property timedExerciseRemainingSeconds Countdown timer for timed exercises (null = not timed)
@@ -70,8 +69,10 @@ data class WorkoutUiState(
     val completedExercises: Set<Int> = emptySet(),
     val autoplayEnabled: Boolean = false,
     val summaryCountdownSeconds: Int = 10, // Countdown duration for SetSummary auto-continue (0 = Manual: wait for the user)
-    val canGoBack: Boolean = false,
-    val canSkipForward: Boolean = false,
+    /** Finished sets as (exercise index, set index). */
+    val completedSets: Set<Pair<Int, Int>> = emptySet(),
+    /** The workout list or a dialog covers the screen: the summary must not advance behind it. */
+    val isCovered: Boolean = false,
     val loadBaselineA: Float = 0f,
     val loadBaselineB: Float = 0f,
     val timedExerciseRemainingSeconds: Int? = null,
@@ -114,6 +115,10 @@ data class WorkoutUiState(
     val hasDeferredTrainerWarning: Boolean = false,
 )
 
+/** Routine workouts list their sets; Single Exercise and Just Lift have nothing to move between. */
+internal val Routine?.hasWorkoutList: Boolean
+    get() = this != null && !id.startsWith(DefaultWorkoutSessionManager.TEMP_SINGLE_EXERCISE_PREFIX)
+
 /**
  * Action callbacks for WorkoutTab.
  * Separates UI events from state to keep the composable clean
@@ -139,6 +144,19 @@ interface WorkoutActions {
 
     fun onSkipRest(identity: RestActionIdentity) = onSkipRest()
     fun onRepeatLastSet(identity: RestActionIdentity) {}
+
+    /** Do this set next; during rest the clock keeps running. */
+    fun onChooseNextSet(exerciseIndex: Int, setIndex: Int) {}
+
+    /** Drop a chosen or repeated set and go back to the routine's own next set. */
+    fun onFollowRoutine() {}
+
+    /** The set before or after this one in routine order, or null at either end. */
+    fun stepBefore(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = null
+    fun stepAfter(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = null
+
+    /** Show every exercise and set of the workout. */
+    fun onOpenWorkoutList() {}
 
     fun onAcceptDropSet(identity: RestActionIdentity, percentage: DropPercentage) {}
 
@@ -167,9 +185,6 @@ interface WorkoutActions {
 
     /** Advance to next exercise in routine */
     fun onStartNextExercise()
-
-    /** Jump to specific exercise by index */
-    fun onJumpToExercise(index: Int)
 
     /** Update workout parameters */
     fun onUpdateParameters(params: WorkoutParameters)
@@ -243,6 +258,11 @@ fun workoutActions(
     onAddSet: (RoutineExercise, Int) -> Unit = { _, _ -> },
     onSkipRest: () -> Unit,
     onRepeatLastSet: (RestActionIdentity) -> Unit = {},
+    onChooseNextSet: (Int, Int) -> Unit = { _, _ -> },
+    onFollowRoutine: () -> Unit = {},
+    stepBefore: (Int, Int) -> Pair<Int, Int>? = { _, _ -> null },
+    stepAfter: (Int, Int) -> Pair<Int, Int>? = { _, _ -> null },
+    onOpenWorkoutList: () -> Unit = {},
     onSkipRestWithIdentity: (RestActionIdentity) -> Unit = { onSkipRest() },
     onAcceptDropSetAction: (RestActionIdentity, DropPercentage) -> Unit = { _, _ -> },
     onDeclineDropSetAction: (RestActionIdentity) -> Unit = {},
@@ -254,7 +274,6 @@ fun workoutActions(
     onRpeLogged: (Int) -> Unit,
     onResetForNewWorkout: () -> Unit,
     onStartNextExercise: () -> Unit,
-    onJumpToExercise: (Int) -> Unit,
     onUpdateParameters: (WorkoutParameters) -> Unit,
     onUpdateRackSelection: (List<String>) -> Unit = {},
     onUpdateRackBehaviorOverrides: (Map<String, RackItemBehavior>) -> Unit = {},
@@ -282,6 +301,11 @@ fun workoutActions(
     override fun onAddSet(exercise: RoutineExercise, setIndex: Int) = onAddSet(exercise, setIndex)
     override fun onSkipRest() = onSkipRest()
     override fun onRepeatLastSet(identity: RestActionIdentity) = onRepeatLastSet(identity)
+    override fun onChooseNextSet(exerciseIndex: Int, setIndex: Int) = onChooseNextSet(exerciseIndex, setIndex)
+    override fun onFollowRoutine() = onFollowRoutine()
+    override fun stepBefore(exerciseIndex: Int, setIndex: Int) = stepBefore(exerciseIndex, setIndex)
+    override fun stepAfter(exerciseIndex: Int, setIndex: Int) = stepAfter(exerciseIndex, setIndex)
+    override fun onOpenWorkoutList() = onOpenWorkoutList()
     override fun onSkipRest(identity: RestActionIdentity) = onSkipRestWithIdentity(identity)
     override fun onAcceptDropSet(identity: RestActionIdentity, percentage: DropPercentage) = onAcceptDropSetAction(identity, percentage)
     override fun onDeclineDropSet(identity: RestActionIdentity) = onDeclineDropSetAction(identity)
@@ -293,7 +317,6 @@ fun workoutActions(
     override fun onRpeLogged(rpe: Int) = onRpeLogged(rpe)
     override fun onResetForNewWorkout() = onResetForNewWorkout()
     override fun onStartNextExercise() = onStartNextExercise()
-    override fun onJumpToExercise(index: Int) = onJumpToExercise(index)
     override fun onUpdateParameters(params: WorkoutParameters) = onUpdateParameters(params)
     override fun onUpdateRackSelection(itemIds: List<String>) = onUpdateRackSelection(itemIds)
     override fun onUpdateRackBehaviorOverrides(overrides: Map<String, RackItemBehavior>) = onUpdateRackBehaviorOverrides(overrides)

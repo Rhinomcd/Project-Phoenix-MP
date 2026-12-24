@@ -1610,7 +1610,7 @@ class ActiveSessionEngine(
         if ((document.restTransitionPlan as? RestTransitionPlan.NormalAdvance)?.repeatLast == true) return preparation.rackSelection
         // The successor runs as the routine will be published (with its current swap).
         val publishedRoutine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
-        val nextStep = flowDelegate?.getNextStepForRecovery(
+        val nextStep = document.restTransitionPlan?.normalAdvanceOrNull?.queuedStep ?: flowDelegate?.getNextStepForRecovery(
             publishedRoutine,
             preparation.sourceExerciseIndex,
             preparation.sourceSetIndex,
@@ -1732,11 +1732,8 @@ class ActiveSessionEngine(
         )
         restoredTeardownRetryOwner = guardOwner
         val routine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
-        val next = if (plan is RestTransitionPlan.NormalAdvance && plan.repeatLast) {
-            document.sourceExerciseIndex to document.sourceSetIndex
-        } else {
-            flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
-        }
+        val next = plan.normalAdvanceOrNull?.queuedStep
+            ?: flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
         val upcoming = next?.let { routine.exercises.getOrNull(it.first) }
         val upcomingSet = next?.second ?: 0
         coordinator._workoutState.value = WorkoutState.Resting(
@@ -1748,6 +1745,7 @@ class ActiveSessionEngine(
             nextExerciseIndex = next?.first,
             isRestored = true,
             repeatQueued = plan is RestTransitionPlan.NormalAdvance && plan.repeatLast,
+            nextSetChosen = plan.normalAdvanceOrNull?.destination != null,
             restoredNextWeightPerCableKg = upcoming?.let { resolveOccurrenceSetWeight(it, upcomingSet) },
         )
         beforeRestoredRoutineFlowPublicationForTest?.invoke()
@@ -1917,7 +1915,8 @@ class ActiveSessionEngine(
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.LIVE_IDENTITY_MISMATCH)
             }
             if (command is RestTransitionCommand.RepeatLast &&
-                (coordinator._workoutState.value !is WorkoutState.Resting || !canRepeatLastSet(document))
+                (coordinator._workoutState.value !is WorkoutState.Resting || !canRepeatLastSet(document)) ||
+                command is RestTransitionCommand.ChooseNext && !canChooseNextSet(command.destination)
             ) {
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
             }
@@ -1987,6 +1986,12 @@ class ActiveSessionEngine(
                 coordinator._workoutParameters.value = document.sourceAuthority.commandTemplate.toWorkoutParameters()
                 coordinator._userAdjustedWeightDuringRest = false
                 refreshActivePlanOwnedRestPresentationLocked()
+            } else if (command is RestTransitionCommand.ChooseNext) {
+                // Edits belonged to the set that was up next. Publish the chosen set's own settings.
+                coordinator._userAdjustedWeightDuringRest = false
+                persistedRestTimerOwner?.navigationParametersPublished = false
+                refreshActivePlanOwnedRestPresentationLocked()
+                seedRackForUpcomingSet()
             }
             acceptedRetryPermission = if (
                 changed.plan is RestTransitionPlan.AcceptedRetry &&
@@ -2079,7 +2084,7 @@ class ActiveSessionEngine(
     private suspend fun applyRestoredActionLocked(
         command: RestTransitionCommand,
     ): RestoredActionApplication {
-        if (command is RestTransitionCommand.RepeatLast) {
+        if (command is RestTransitionCommand.RepeatLast || command is RestTransitionCommand.ChooseNext) {
             return RestoredActionApplication(RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH))
         }
         val owner = restoredRuntimeOwner
@@ -2607,7 +2612,10 @@ class ActiveSessionEngine(
         coordinator.restTimerJob?.cancel()
         coordinator.restTimerJob = null
         coordinator._workoutState.value = WorkoutState.Idle
-        if (nextStep == null) {
+        val chosen = dispatch.plan.destination?.let { flowDelegate?.prepareChosenSet(it.exerciseIndex, it.setIndex) }
+        if (chosen != null) {
+            flowDelegate?.enterSetReady(chosen.first, chosen.second)
+        } else if (nextStep == null) {
             // Issue #1384: durably admit the routine FINALIZE request BEFORE the
             // completion UI / runtime cleanup. Durable local acceptance only.
             if (admitRoutineCompletion(IntervalsFinishReason.NORMAL_FINISH)) {
@@ -2771,8 +2779,58 @@ class ActiveSessionEngine(
         if (isSingleExerciseMode(coordinator)) {
             advanceToNextSetInSingleExercise(lease)
         } else {
-            startNextSetOrExerciseFor(lease, cachedNavigation)
+            val chosen = plan.destination?.let { flowDelegate?.prepareChosenSet(it.exerciseIndex, it.setIndex) }
+            startNextSetOrExerciseFor(
+                lease,
+                cachedNavigation = if (chosen == null) cachedNavigation else cachedNavigation.copy(nextStep = chosen),
+                chosenByUser = chosen != null,
+            )
         }
+    }
+
+    /**
+     * Do [step] after this rest, or follow the routine again when null. The clock, the finished
+     * set and every completion mark stay as they are; only what comes next changes.
+     */
+    fun chooseNextSet(step: Pair<Int, Int>?) {
+        val plan = coordinator._restTransitionPlan.value ?: return
+        val normal = plan.normalAdvanceOrNull ?: return
+        val identity = plan.actionIdentity()
+        val chosen = step?.let { RestTransitionPlan.Coordinates(it.first, it.second) }
+        val planned = cachedTransitionNavigation?.takeIf {
+            it.transitionId == plan.transitionId && it.sourceExecutionId == plan.sourceExecutionId
+        }?.nextStep
+        applyRestTransition(
+            if (plan is RestTransitionPlan.NormalAdvance && chosen == normal.sourceCoordinates &&
+                activeRuntimeDocument?.let(::canRepeatLastSet) == true
+            ) {
+                RestTransitionCommand.RepeatLast(identity)
+            } else {
+                RestTransitionCommand.ChooseNext(identity, chosen.takeUnless { step == planned })
+            },
+        )
+    }
+
+    /** The plan is saved while the summary shows. Queue the set chosen there before the clock starts. */
+    private suspend fun withSummaryChoice(plan: RestTransitionPlan): RestTransitionPlan {
+        val chosen = coordinator.chosenAfterSummary ?: return plan
+        coordinator.chosenAfterSummary = null
+        val applied = applyRestTransitionAwait(RestTransitionCommand.ChooseNext(plan.actionIdentity(), chosen))
+        return (applied as? RestTransitionReduction.Changed)?.plan ?: plan
+    }
+
+    private fun canChooseNextSet(destination: RestTransitionPlan.Coordinates?): Boolean {
+        val betweenSets = coordinator._workoutState.value.let { it is WorkoutState.Resting || it is WorkoutState.SetSummary }
+        if (!betweenSets || isSingleExerciseMode(coordinator)) return false
+        if (destination == null) return true
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(destination.exerciseIndex) ?: return false
+        return destination.setIndex in exercise.setReps.indices
+    }
+
+    private fun seedRackForUpcomingSet() {
+        val index = (coordinator._workoutState.value as? WorkoutState.Resting)?.nextExerciseIndex ?: return
+        if (coordinator._loadedRoutine.value?.exercises?.getOrNull(index)?.exercise?.isBodyweight != false) return
+        flowDelegate?.seedRackSelectionForExercise(index)
     }
 
     private fun sourceRackBehaviorOverrides(lease: ExecutionLease): Map<String, RackItemBehavior>? =
@@ -5325,6 +5383,9 @@ class ActiveSessionEngine(
             command: WorkoutParameters,
             rackBehaviorOverrides: Map<String, RackItemBehavior>,
         )
+
+        /** Make a chosen set ready to run and return its coordinates; a finished set gets a repeat of its own. */
+        fun prepareChosenSet(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>?
 
         /** Skip the current exercise and move to the next available routine step in SetReady */
         fun skipCurrentExerciseAndEnterNextStep(): Boolean
@@ -8122,6 +8183,7 @@ class ActiveSessionEngine(
     private fun currentRestRackTarget(): Pair<Int, Int>? {
         if (coordinator._workoutState.value !is WorkoutState.Resting) return null
         val routine = coordinator._loadedRoutine.value ?: return null
+        coordinator._restTransitionPlan.value?.normalAdvanceOrNull?.destination?.let { return it.exerciseIndex to it.setIndex }
         return flowDelegate?.getNextStep(
             routine,
             coordinator._currentExerciseIndex.value,
@@ -12718,6 +12780,7 @@ class ActiveSessionEngine(
         completion: SetExecutionCompletion? = null,
     ) {
         if (!hasExpectedAuthority(lease, "rest_timer_start")) return
+        coordinator.restHeldPastZero = false
         val timerJob = scope.launch(start = CoroutineStart.LAZY) {
             if (!hasExpectedAuthority(lease, "rest_timer_launch")) return@launch
             val timerJob = coroutineContext[Job] ?: return@launch
@@ -12733,7 +12796,7 @@ class ActiveSessionEngine(
             val installResult = completion?.routineIdentity?.let {
                 installInitialRestPlan(completion, restDuration)
             }
-            val installedPlan = (installResult as? InitialRestPlanInstallResult.Installed)?.plan
+            val installedPlan = (installResult as? InitialRestPlanInstallResult.Installed)?.plan?.let { withSummaryChoice(it) }
             if (completion?.routineIdentity != null && installResult !is InitialRestPlanInstallResult.Installed) {
                 return@launch
             }
@@ -12757,7 +12820,7 @@ class ActiveSessionEngine(
             val deferredTransition = installedPlan != null && resolvedTransition == null
             val cachedNavigation = if (resolvedTransition != null) resolveNavigationOnce(resolvedTransition) else null
             val nextStep = when {
-                cachedNavigation != null -> cachedNavigation.nextStep
+                cachedNavigation != null -> resolvedTransition?.queuedStep ?: cachedNavigation.nextStep
 
                 installedPlan == null && routine != null ->
                     flowDelegate?.getNextStep(routine, coordinator._currentExerciseIndex.value, coordinator._currentSetIndex.value)
@@ -13019,10 +13082,12 @@ class ActiveSessionEngine(
 
                     val currentPlan = coordinator._restTransitionPlan.value
                     val blocksAutomaticAdvance = currentPlan is RestTransitionPlan.UnresolvedDropOffer
-                    // The open swap picker holds autoplay at 0 until the user picks or dismisses.
-                    if (remainingSeconds <= 0 && autoplay && !coordinator._isRestPaused.value && !blocksAutomaticAdvance &&
-                        !coordinator.swapPickerHoldsRest.value
-                    ) {
+                    val expired = remainingSeconds <= 0 && autoplay && !coordinator._isRestPaused.value && !blocksAutomaticAdvance
+                    // Never start the machine behind an open sheet or dialog.
+                    val held = coordinator.restHolds.value.isNotEmpty()
+                    if (remainingSeconds > 0) coordinator.restHeldPastZero = false
+                    if (expired && held) coordinator.restHeldPastZero = true
+                    if (expired && !held) {
                         if (installedPlan != null) {
                             beforePersistedRestTimerActionForTest?.invoke()
                             if (dispatchPersistedRestTimerAction(
@@ -13243,11 +13308,7 @@ class ActiveSessionEngine(
                 it.transitionId == normal.transitionId && it.sourceExecutionId == normal.sourceExecutionId
             }
         }
-        val nextStep = if (normalPlan?.repeatLast == true) {
-            document.sourceExerciseIndex to document.sourceSetIndex
-        } else {
-            navigation?.nextStep
-        }
+        val nextStep = normalPlan?.queuedStep ?: navigation?.nextStep
         val nextExercise = nextStep?.let { routine.exercises.getOrNull(it.first) }
         val nextSetIndex = nextStep?.second
         val displaySetIndex = nextSetIndex ?: (document.sourceSetIndex + 1)
@@ -13313,6 +13374,7 @@ class ActiveSessionEngine(
                 nextExerciseIndex = if (nextExercise != null) nextStep?.first else document.sourceExerciseIndex,
                 canRepeatLastSet = plan is RestTransitionPlan.NormalAdvance && !plan.repeatLast && canRepeatLastSet(document),
                 repeatQueued = normalPlan?.repeatLast == true,
+                nextSetChosen = normalPlan?.destination != null,
             ),
             navigationParameters = navigationParameters,
         )
@@ -13822,7 +13884,12 @@ class ActiveSessionEngine(
             repCounter.resetCountsOnly()
             resetAutoStopState()
             if (hasExpectedAuthority(lease, "single_exercise_start")) {
-                startWorkout(skipCountdown = true)
+                if (coordinator.restHeldPastZero) {
+                    startWorkoutOrSetReady(lease, autoplay = false, keepRestEdits = true)
+                    coordinator._workoutState.value = WorkoutState.Idle
+                } else {
+                    startWorkout(skipCountdown = true)
+                }
             }
         } else {
             coordinator._workoutState.value = WorkoutState.Completed
@@ -13886,6 +13953,8 @@ class ActiveSessionEngine(
     private fun startNextSetOrExerciseFor(
         lease: ExecutionLease?,
         cachedNavigation: CachedTransitionNavigation? = null,
+        /** A set the user picked by hand opens Set Ready: its setup may differ, so it never starts itself. */
+        chosenByUser: Boolean = false,
     ) {
         if (!hasExpectedAuthority(lease, "next_set_or_exercise")) return
         val currentState = coordinator._workoutState.value
@@ -13929,7 +13998,8 @@ class ActiveSessionEngine(
                 coordinator.exerciseSwappedThisSession &&
                 nextExercise.exercise.isBodyweight &&
                 coordinator._sessionBodyweightState.value.let { it.routineHasBodyweight && !it.promptHandled }
-            val autoplay = autoplayEnabled && !nextSetWaitsForTrainer && !nextSetNeedsBodyweightPrompt
+            val autoplay = autoplayEnabled && !nextSetWaitsForTrainer && !nextSetNeedsBodyweightPrompt &&
+                !chosenByUser && !coordinator.restHeldPastZero
 
             val isChangingExercise = nextExIdx != coordinator._currentExerciseIndex.value
             // Issue #572: when getNextStep advances to the next entry but the new entry

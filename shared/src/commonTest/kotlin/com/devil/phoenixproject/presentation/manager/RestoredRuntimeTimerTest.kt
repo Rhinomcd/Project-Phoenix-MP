@@ -891,7 +891,7 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
-    fun `an exercise is completed by its last open set, not its last numbered one`() = runTest {
+    fun `an exercise is completed by its last open set and not its last numbered one`() = runTest {
         val live = setReadyDWSM(WorkoutStateFixtures.createTestRoutine(exerciseCount = 3, setsPerExercise = 2))
         try {
             live.fakeBleRepo.simulateConnect("Vee_Test")

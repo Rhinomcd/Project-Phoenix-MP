@@ -670,7 +670,6 @@ private fun previewWorkoutActions(): WorkoutActions = workoutActions(
     onRpeLogged = { _ -> },
     onResetForNewWorkout = {},
     onStartNextExercise = {},
-    onJumpToExercise = { _ -> },
     onUpdateParameters = { _ -> },
     kgToDisplay = { kg, unit -> if (unit == WeightUnit.LB) UnitConverter.kgToLb(kg) else kg },
     displayToKg = { display, unit -> if (unit == WeightUnit.LB) display / UnitConverter.KG_TO_LB else display },

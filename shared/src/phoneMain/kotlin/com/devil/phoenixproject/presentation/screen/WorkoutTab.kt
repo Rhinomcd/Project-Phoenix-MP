@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,6 +46,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,10 +86,11 @@ import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.generateUUID
 import com.devil.phoenixproject.domain.usecase.BodyweightVolumeCalculator
 import com.devil.phoenixproject.domain.usecase.RemainingSetTargets
+import com.devil.phoenixproject.domain.usecase.WorkoutPlan
 import com.devil.phoenixproject.domain.usecase.SetTarget
 import com.devil.phoenixproject.presentation.components.AutoStopOverlay
 import com.devil.phoenixproject.presentation.components.ClearExerciseLabelDialog
-import com.devil.phoenixproject.presentation.components.ExerciseNavigator
+import com.devil.phoenixproject.presentation.components.WorkoutHeader
 import com.devil.phoenixproject.presentation.components.ExercisePickerDialog
 import com.devil.phoenixproject.presentation.components.ExerciseSwapControl
 import com.devil.phoenixproject.presentation.components.ExerciseSwapSheet
@@ -142,6 +145,8 @@ import projectphoenix.shared.generated.resources.save_set
 import projectphoenix.shared.generated.resources.stop_label
 import projectphoenix.shared.generated.resources.tag_lift_message
 import projectphoenix.shared.generated.resources.tag_lift_title
+import projectphoenix.shared.generated.resources.workout_sets_not_done
+import projectphoenix.shared.generated.resources.workout_sets_not_done_one
 import projectphoenix.shared.generated.resources.workout_teardown_finishing
 
 /**
@@ -187,9 +192,6 @@ fun WorkoutTab(
     val completedExercises = state.completedExercises
     val autoplayEnabled = state.autoplayEnabled
     val summaryCountdownSeconds = state.summaryCountdownSeconds
-    val onJumpToExercise = actions::onJumpToExercise
-    val canGoBack = state.canGoBack
-    val canSkipForward = state.canSkipForward
     val kgToDisplay = actions::kgToDisplay
     val displayToKg = actions::displayToKg
     val formatWeight = actions::formatWeight
@@ -254,22 +256,20 @@ fun WorkoutTab(
     val restingState = workoutState as? WorkoutState.Resting
     val progressExerciseIndex = restingState?.nextExerciseIndex ?: currentExerciseIndex
     val movingToAnotherExercise = restingState != null && progressExerciseIndex != currentExerciseIndex
-    // Moving within a superset (A1 -> B1) is not finishing A; the calculator counts rounds.
-    val currentSupersetId = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)?.supersetId
-    val nextSupersetId = loadedRoutine?.exercises?.getOrNull(progressExerciseIndex)?.supersetId
-    val leavingExercise = movingToAnotherExercise && (currentSupersetId == null || currentSupersetId != nextSupersetId)
     val workoutProgress = rememberWorkoutProgress(
         routine = loadedRoutine,
         exerciseIndex = progressExerciseIndex,
         setIndex = restingState?.currentSet ?: currentSetIndex,
-        completedExercises = if (leavingExercise) completedExercises + currentExerciseIndex else completedExercises,
-        skippedExercises = skippedExercises,
+        completedExercises = completedExercises,
+        // Choosing a set of a skipped exercise brings the exercise back.
+        skippedExercises = skippedExercises - progressExerciseIndex,
         // Resting before an exercise's first set: its warm-ups (if any) still come first.
         warmupSetIndex = when {
             restingState == null -> currentWarmupSetIndex
             movingToAnotherExercise && restingState.currentSet == 0 -> 0
             else -> -1
         },
+        completedSets = state.completedSets,
         estimateSeconds = actions::estimateRemainingSeconds,
     )
 
@@ -313,6 +313,7 @@ fun WorkoutTab(
                 currentWarmupSetIndex = currentWarmupSetIndex,
                 autoStopState = autoStopState,
                 workoutProgress = workoutProgress,
+                onOpenWorkoutList = actions::onOpenWorkoutList,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -340,22 +341,25 @@ fun WorkoutTab(
             WorkoutPausedCard(state, actions)
         }
     }
-    val exerciseNavigator: @Composable ColumnScope.() -> Unit = {
-        // Only during states where navigation makes sense (not during an active set)
-        if (loadedRoutine != null &&
-            loadedRoutine.exercises.size > 1 &&
-            workoutState !is WorkoutState.Active
-        ) {
-            Spacer(modifier = Modifier.height(Spacing.medium))
-            ExerciseNavigator(
-                currentIndex = currentExerciseIndex,
-                exerciseNames = loadedRoutine.exercises.map { it.exercise.name },
-                skippedIndices = skippedExercises,
-                completedIndices = completedExercises,
-                onNavigateToExercise = onJumpToExercise,
-                canGoBack = canGoBack,
-                canSkipForward = canSkipForward,
-            )
+    val hasWorkoutList = loadedRoutine.hasWorkoutList && !workoutParameters.isJustLift
+    val setsNotDone = remember(loadedRoutine, state.completedSets, skippedExercises) {
+        loadedRoutine?.let { WorkoutPlan.setsNotDone(WorkoutPlan.of(it, state.completedSets, next = null, skipped = skippedExercises)) } ?: 0
+    }
+    // The routine can end with sets passed over on the way. Say so before it does.
+    val setsNotDoneNotice: @Composable ColumnScope.() -> Unit = {
+        if (hasWorkoutList && setsNotDone > 0) {
+            OutlinedButton(
+                onClick = actions::onOpenWorkoutList,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(
+                    if (setsNotDone == 1) {
+                        stringResource(Res.string.workout_sets_not_done_one)
+                    } else {
+                        stringResource(Res.string.workout_sets_not_done, setsNotDone)
+                    },
+                )
+            }
         }
     }
     val scrollState = rememberScrollState()
@@ -379,6 +383,15 @@ fun WorkoutTab(
                 .then(if (hostsPinnedFooterCard) Modifier else Modifier.verticalScroll(scrollState)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val hasUpcomingSet = restingState?.isLastExercise == false
+            if (hasWorkoutList && workoutProgress != null && (restingState != null || workoutState is WorkoutState.SetSummary)) {
+                WorkoutHeader(
+                    progress = workoutProgress.progress,
+                    setsLeft = if (hasUpcomingSet) workoutProgress.progress.setsLeft else setsNotDone,
+                    minutesLeft = workoutProgress.minutesLeft.takeIf { hasUpcomingSet },
+                    onOpen = actions::onOpenWorkoutList,
+                )
+            }
             if (!hostsPinnedFooterCard) notices()
 
             if (connectionState is ConnectionState.Connected || workoutState is WorkoutState.Completed) {
@@ -425,7 +438,6 @@ fun WorkoutTab(
                             modifier = Modifier.weight(1f),
                             motionStartHoldProgress = motionStartHoldProgress,
                             notices = notices,
-                            scrollContent = exerciseNavigator,
                         )
                     }
                 }
@@ -460,6 +472,7 @@ fun WorkoutTab(
                     var holdAutoContinue by remember(summarySessionId) { mutableStateOf(false) }
                     var showAddExercisePicker by remember(summarySessionId) { mutableStateOf(false) }
                     var addExerciseToConfig by remember(summarySessionId) { mutableStateOf<RoutineExercise?>(null) }
+                    LaunchedEffect(state.isCovered) { if (state.isCovered) holdAutoContinue = true }
                     // Entry point: terminal session predicate + the editor pair's dependencies.
                     // This live card is never history, so no history check is needed here.
                     val canAddExercise = state.isTerminalRoutineSummary &&
@@ -479,17 +492,21 @@ fun WorkoutTab(
                         if (routine == null) {
                             "Done" // Just Lift / Single Exercise
                         } else {
-                            val currentExercise = routine.exercises.getOrNull(currentExerciseIndex)
-                            val isLastSetOfExercise = currentExercise != null &&
-                                currentSetIndex >= currentExercise.setReps.size - 1
+                            // Sets can be done in any order: the exercise goes on only if a later one is open.
+                            val exercise = routine.exercises.getOrNull(currentExerciseIndex)
+                            val doneSet = exercise?.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
+                            val hasLaterOpenSet = exercise != null && exercise.setReps.indices.any {
+                                it > doneSet && exercise.repeatedSetIndex(it) == null &&
+                                    (currentExerciseIndex to it) !in state.completedSets
+                            }
 
                             when {
                                 // Issue #1018: terminal is the session query
                                 // (state.isTerminalRoutineSummary = getNextStep == null / cached
                                 // successor == null), not list position — a routine ending in a
                                 // superset is terminal before its last flat-list entry.
-                                isLastSetOfExercise && state.isTerminalRoutineSummary -> "Complete Routine"
-                                isLastSetOfExercise -> "Next Exercise"
+                                state.isTerminalRoutineSummary -> "Complete Routine"
+                                !hasLaterOpenSet -> "Next Exercise"
                                 else -> "Next Set"
                             }
                         }
@@ -548,12 +565,14 @@ fun WorkoutTab(
                                 null
                             },
                             addExerciseLabel = stringResource(Res.string.add_exercise),
-                            holdAutoContinue = holdAutoContinue,
+                            holdAutoContinue = holdAutoContinue || state.isCovered,
                             // Issue #1226: the terminal routine summary is held — the Compose
                             // auto-continue countdown (scheduler #3 of 3) must be inert there.
                             isTerminalSummary = state.isTerminalRoutineSummary,
-                            notices = notices,
-                            scrollContent = exerciseNavigator,
+                            notices = {
+                                notices()
+                                if (state.isTerminalRoutineSummary) setsNotDoneNotice()
+                            },
                         )
 
                         if (showExerciseTagPicker && summarySessionId != null) {
@@ -731,6 +750,8 @@ fun WorkoutTab(
                             onDispose { actions.onSwapPickerOpenChanged(false) }
                         }
                     }
+                    // The tap takes the hold before the sheet composes, so release it here too.
+                    DisposableEffect(swapIndex) { onDispose { actions.onSwapPickerOpenChanged(false) } }
                     if (showSwapSheet && nextExercise != null && swapIndex != null) {
                         ExerciseSwapSheet(
                             routineExercise = nextExercise,
@@ -747,6 +768,16 @@ fun WorkoutTab(
 
                     val normal = restTransitionPlan as? RestTransitionPlan.NormalAdvance
                     val repeating = workoutState.repeatQueued
+                    val canChooseNext = hasWorkoutList && !workoutState.isRestored &&
+                        (normal != null || restTransitionPlan is RestTransitionPlan.Declined)
+                    val previousSet = if (!canChooseNext) null else if (workoutState.isLastExercise) {
+                        currentExerciseIndex to currentSetIndex
+                    } else {
+                        actions.stepBefore(progressExerciseIndex, workoutState.currentSet)
+                    }
+                    val followingSet = if (!canChooseNext || workoutState.isLastExercise) null else {
+                        actions.stepAfter(progressExerciseIndex, workoutState.currentSet)
+                    }
                     val targets = nextExercise?.let {
                         RemainingSetTargets.forRest(it, workoutState.currentSet, workoutParameters, repeating || state.nextSetUsesEditedParameters)
                     }.orEmpty()
@@ -776,9 +807,6 @@ fun WorkoutTab(
                         behaviorOverrides = activeRackBehaviorOverrides,
                         onRackSelectionChange = onUpdateRackSelection,
                         onRackBehaviorOverrideChange = onUpdateRackBehaviorOverrides,
-                        currentExerciseIndex = if (loadedRoutine != null) currentExerciseIndex else null,
-                        totalExercises = loadedRoutine?.exercises?.size,
-                        workoutProgress = workoutProgress,
                         weightUnit = weightUnit,
                         formatWeightWithUnit = formatWeight,
                         weightStepKg = weightStepKg, // Issue #266/#410
@@ -802,6 +830,10 @@ fun WorkoutTab(
                         onDeclineDropSet = onDeclineDropSet,
                         repeatQueued = repeating,
                         nextSetEdited = state.nextSetUsesEditedParameters,
+                        nextSetChosen = workoutState.nextSetChosen,
+                        onPreviousSet = previousSet?.let { (exercise, set) -> { actions.onChooseNextSet(exercise, set) } },
+                        onNextSet = followingSet?.let { (exercise, set) -> { actions.onChooseNextSet(exercise, set) } },
+                        onFollowRoutine = actions::onFollowRoutine,
                         onRepeatLastSet = if (normal != null && workoutState.canRepeatLastSet) {
                             { actions.onRepeatLastSet(normal.actionIdentity()) }
                         } else null,
@@ -816,7 +848,7 @@ fun WorkoutTab(
                         onExtendRest = onExtendRest,
                         onToggleRestPause = onToggleRestPause,
                         onResetRest = onResetRest,
-                        onEndWorkout = onStopWorkout,
+                        onEndWorkout = onStopWorkout.takeUnless { hasWorkoutList },
                         onUpdateReps = { newReps ->
                             onUpdateParameters(nextParameters.copy(reps = newReps))
                         },
@@ -862,15 +894,15 @@ fun WorkoutTab(
                             null
                         },
                         modifier = Modifier.weight(1f),
-                        notices = notices,
-                        scrollContent = exerciseNavigator,
+                        notices = {
+                            notices()
+                            if (workoutState.isLastExercise) setsNotDoneNotice()
+                        },
                     )
                 }
 
                 else -> {}
             }
-
-            if (!hostsPinnedFooterCard) exerciseNavigator()
         }
 
         // --- FLOATING OVERLAYS ---

@@ -1,6 +1,7 @@
 package com.devil.phoenixproject.presentation.screen
 
 import com.devil.phoenixproject.domain.usecase.RoutineTimeEstimator
+import com.devil.phoenixproject.domain.usecase.WorkoutPlan
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -58,8 +59,11 @@ import com.devil.phoenixproject.presentation.components.ConnectionErrorDialog
 import com.devil.phoenixproject.presentation.components.PRCelebrationDialog
 import com.devil.phoenixproject.presentation.components.HrmWorkoutStrip
 import com.devil.phoenixproject.presentation.components.WatchConnectControl
+import com.devil.phoenixproject.presentation.components.WorkoutListSheet
 import com.devil.phoenixproject.presentation.manager.DefaultWorkoutSessionManager
 import com.devil.phoenixproject.presentation.manager.RestControlFeedback
+import com.devil.phoenixproject.presentation.manager.RestHold
+import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
 import com.devil.phoenixproject.presentation.navigation.JustLiftExitContext
 import com.devil.phoenixproject.presentation.navigation.NavigationRoutes
 import com.devil.phoenixproject.presentation.navigation.exitToJustLift
@@ -77,6 +81,8 @@ import projectphoenix.shared.generated.resources.action_cancel
 import projectphoenix.shared.generated.resources.action_continue_set
 import projectphoenix.shared.generated.resources.action_exit
 import projectphoenix.shared.generated.resources.end_workout
+import projectphoenix.shared.generated.resources.end_workout_title
+import projectphoenix.shared.generated.resources.exit_routine_message
 import projectphoenix.shared.generated.resources.exit_workout_message
 import projectphoenix.shared.generated.resources.exit_workout_title
 import projectphoenix.shared.generated.resources.interrupted_set_exit
@@ -98,6 +104,12 @@ import projectphoenix.shared.generated.resources.voice_stop_reason_recognizer_un
 import projectphoenix.shared.generated.resources.voice_stop_reason_start_failed
 import projectphoenix.shared.generated.resources.voice_stop_unavailable_chip
 import projectphoenix.shared.generated.resources.voice_stop_unavailable_snackbar
+import projectphoenix.shared.generated.resources.workout_list_choose
+import projectphoenix.shared.generated.resources.workout_list_choose_after_rest
+import projectphoenix.shared.generated.resources.workout_list_choose_now
+import projectphoenix.shared.generated.resources.workout_list_drop_set
+import projectphoenix.shared.generated.resources.workout_list_during_set
+import projectphoenix.shared.generated.resources.workout_list_restored
 
 /**
  * Active Workout screen - displays workout controls and metrics during an active workout.
@@ -130,9 +142,9 @@ fun ActiveWorkoutScreen(
     val loadedRoutine by viewModel.loadedRoutine.collectAsState()
     val currentExerciseIndex by viewModel.currentExerciseIndex.collectAsState()
     val currentSetIndex by viewModel.currentSetIndex.collectAsState()
-    // Issue #152: Collect skipped/completed sets for ExerciseNavigator dot state
     val skippedExercises by viewModel.skippedExercises.collectAsState()
     val completedExercises by viewModel.completedExercises.collectAsState()
+    val completedSets by viewModel.completedRoutineSets.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     val interruptedTrainer by viewModel.interruptedTrainer.collectAsState()
     val deferredWarning by viewModel.deferredTrainerWarning.collectAsState()
@@ -169,6 +181,28 @@ fun ActiveWorkoutScreen(
 
     // State for confirmation dialog
     var showExitConfirmation by remember { mutableStateOf(false) }
+    var showWorkoutList by remember { mutableStateOf(false) }
+    // Rest must not run out and start the machine behind a sheet or dialog.
+    val isCovered = showExitConfirmation || showWorkoutList
+    DisposableEffect(isCovered) {
+        viewModel.setRestHold(RestHold.DIALOG, isCovered)
+        onDispose {}
+    }
+    // Leaving the screen always releases the hold, even one taken in the frame it left.
+    DisposableEffect(Unit) {
+        onDispose { viewModel.setRestHold(RestHold.DIALOG, false) }
+    }
+    // Taken on the tap itself: by the next frame the clock may have run out.
+    val holdAutoAdvance: () -> Unit = remember(viewModel) {
+        {
+            viewModel.setRestHold(RestHold.DIALOG, true)
+            if (viewModel.workoutState.value is WorkoutState.SetSummary) viewModel.cancelSummaryAutoAdvance()
+        }
+    }
+    val isOnSummary = workoutState is WorkoutState.SetSummary
+    LaunchedEffect(isCovered, isOnSummary) {
+        if (isCovered && isOnSummary) viewModel.cancelSummaryAutoAdvance()
+    }
     val isRoutineFlow = routineFlowState != RoutineFlowState.NotInRoutine
 
     // PR + badge celebration queue (Issue #1403 seam): the PR dialog shows first
@@ -272,14 +306,17 @@ fun ActiveWorkoutScreen(
 
     // Handle Back Button (System + Top Bar)
     // Hoisted out of LaunchedEffect so BackHandler and setTopBarBackAction share one code path.
-    // Guard change (lens-navigation-ux-1): ALL active states show the confirmation dialog.
-    // UNSAFE states (Active/Countdown/Initializing): no machine command before user confirms.
-    // SAFE states (Resting/SetSummary/BodyweightRepEntry): machine is already stopped but dialog
-    // gives user access to Skip Exercise and End Workout — per lens-navigation-ux-1 recommendation
-    // to set showExitConfirmation = true unconditionally when isWorkoutActive is true.
+    // While a set runs, back asks before anything reaches the machine. Between sets of a routine
+    // nothing is running, so back opens the workout list and the rest clock carries on.
     val onBack: () -> Unit = remember(viewModel, navController) {
         fun() {
             val workoutStateValue = viewModel.workoutState.value
+            val betweenSets = workoutStateValue is WorkoutState.Resting || workoutStateValue is WorkoutState.SetSummary
+            if (betweenSets && viewModel.loadedRoutine.value.hasWorkoutList) {
+                holdAutoAdvance()
+                showWorkoutList = true
+                return
+            }
             val isWorkoutActive = workoutStateValue is WorkoutState.Active ||
                 workoutStateValue is WorkoutState.Resting ||
                 workoutStateValue is WorkoutState.Countdown ||
@@ -287,6 +324,7 @@ fun ActiveWorkoutScreen(
                 workoutStateValue is WorkoutState.SetSummary ||
                 workoutStateValue is WorkoutState.BodyweightRepEntry
             if (isWorkoutActive) {
+                holdAutoAdvance()
                 showExitConfirmation = true
             } else {
                 navController.navigateUp()
@@ -303,9 +341,9 @@ fun ActiveWorkoutScreen(
     }
 
     // Clean up back action
-    DisposableEffect(Unit) {
+    DisposableEffect(onBack) {
         onDispose {
-            viewModel.clearTopBarBackAction()
+            viewModel.clearTopBarBackAction(onBack)
         }
     }
 
@@ -443,21 +481,12 @@ fun ActiveWorkoutScreen(
     }
 
     // Use the new state holder pattern for cleaner API
-    // Issue #53: Compute canGoBack/canSkipForward based on routine and exercise index
-    // Issue #152: Defensive gating — also disable during Active state (belt-and-suspenders
-    // with the navigator visibility check in WorkoutTab)
-    val isSetActive = workoutState is WorkoutState.Active || workoutState is WorkoutState.BodyweightRepEntry
-    val canGoBack = !isSetActive && loadedRoutine != null && currentExerciseIndex > 0
-    val canSkipForward =
-        !isSetActive && loadedRoutine != null &&
-            currentExerciseIndex < (loadedRoutine?.exercises?.size ?: 0) - 1
-
     val workoutUiState = remember(
         connectionState, interruptedTrainer, deferredWarning, workoutState, currentMetric, currentHeuristicKgMax, workoutParameters,
         repCount, repRanges, autoStopState, weightUnit, enableVideoPlayback,
         loadedRoutine, currentExerciseIndex, currentSetIndex, skippedExercises, completedExercises,
         autoplayEnabled, userPreferences.summaryCountdownSeconds, loadBaselineA, loadBaselineB,
-        canGoBack, canSkipForward,
+        completedSets, isCovered,
         timedExerciseRemainingSeconds, isCurrentExerciseBodyweight, latestRepQuality,
         latestBiomechanicsResult,
         motionStartHoldProgress, isRestPaused,
@@ -495,8 +524,8 @@ fun ActiveWorkoutScreen(
             summaryCountdownSeconds = userPreferences.summaryCountdownSeconds,
             loadBaselineA = loadBaselineA,
             loadBaselineB = loadBaselineB,
-            canGoBack = canGoBack,
-            canSkipForward = canSkipForward,
+            completedSets = completedSets,
+            isCovered = isCovered,
             timedExerciseRemainingSeconds = timedExerciseRemainingSeconds,
             isCurrentExerciseBodyweight = isCurrentExerciseBodyweight,
             latestRepQualityScore = latestRepQuality?.composite,
@@ -535,10 +564,21 @@ fun ActiveWorkoutScreen(
             onReconnectTrainer = viewModel::reconnectWorkoutTrainer,
             onRetryWorkoutTeardown = { viewModel.retryWorkoutTeardown() },
             onReconnectWorkoutTeardown = { viewModel.reconnectWorkoutTeardown() },
-            onStopWorkout = { showExitConfirmation = true },
+            onStopWorkout = {
+                holdAutoAdvance()
+                showExitConfirmation = true
+            },
             onAddSet = viewModel::addSetDuringWorkout,
             onSkipRest = { viewModel.skipRest() },
             onRepeatLastSet = viewModel::repeatLastSet,
+            onChooseNextSet = viewModel::chooseNextSet,
+            onFollowRoutine = viewModel::followRoutine,
+            stepBefore = viewModel::stepBefore,
+            stepAfter = viewModel::stepAfter,
+            onOpenWorkoutList = {
+                holdAutoAdvance()
+                showWorkoutList = true
+            },
             onSkipRestWithIdentity = { identity -> viewModel.skipRest(identity) },
             onAcceptDropSetAction = { identity, percentage -> viewModel.acceptDropSet(identity, percentage) },
             onDeclineDropSetAction = { identity -> viewModel.declineDropSet(identity) },
@@ -550,7 +590,6 @@ fun ActiveWorkoutScreen(
             onRpeLogged = { rpe -> viewModel.logRpeForCurrentSet(rpe) },
             onResetForNewWorkout = { viewModel.resetForNewWorkout() },
             onStartNextExercise = { viewModel.advanceToNextExercise() },
-            onJumpToExercise = { viewModel.jumpToExercise(it) },
             onUpdateParameters = { viewModel.updateWorkoutParameters(it) },
             onUpdateRackSelection = { viewModel.updateActiveRackSelection(it) },
             onUpdateRackBehaviorOverrides = { viewModel.updateActiveRackBehaviorOverrides(it) },
@@ -576,7 +615,7 @@ fun ActiveWorkoutScreen(
             onCancelSummaryAutoAdvance = { viewModel.cancelSummaryAutoAdvance() },
             onSwapExercise = { index, replacement -> viewModel.swapExercise(index, replacement) },
             canSwapExercise = { index -> viewModel.canSwapExercise(index) },
-            onSwapPickerOpenChanged = { open -> viewModel.setSwapPickerOpen(open) },
+            onSwapPickerOpenChanged = { open -> viewModel.setRestHold(RestHold.SWAP_PICKER, open) },
         )
     }
 
@@ -616,9 +655,78 @@ fun ActiveWorkoutScreen(
         )
     }
 
+    val listedRoutine = loadedRoutine
+    if (showWorkoutList && listedRoutine != null) {
+        val resting = workoutState as? WorkoutState.Resting
+        val next = when {
+            resting == null -> (currentExerciseIndex to currentSetIndex).takeUnless { isOnSummary }
+            resting.isLastExercise -> null
+            else -> (resting.nextExerciseIndex ?: currentExerciseIndex) to resting.currentSet
+        }
+        val note = when {
+            isOnSummary && autoplayEnabled -> Res.string.workout_list_choose_after_rest
+            isOnSummary -> Res.string.workout_list_choose_now
+            resting == null -> Res.string.workout_list_during_set
+            resting.isRestored -> Res.string.workout_list_restored
+            restTransitionPlan is RestTransitionPlan.NormalAdvance || restTransitionPlan is RestTransitionPlan.Declined ->
+                Res.string.workout_list_choose
+            else -> Res.string.workout_list_drop_set
+        }
+        WorkoutListSheet(
+            plan = remember(listedRoutine, completedSets, next, skippedExercises) {
+                WorkoutPlan.of(listedRoutine, completedSets, next, skippedExercises)
+            },
+            note = stringResource(note),
+            onChooseSet = if (!isOnSummary && note != Res.string.workout_list_choose) null else {
+                { exercise, set ->
+                    viewModel.chooseNextSet(exercise, set)
+                    showWorkoutList = false
+                }
+            },
+            onEndWorkout = {
+                showWorkoutList = false
+                showExitConfirmation = true
+            },
+            onDismiss = { showWorkoutList = false },
+        )
+    }
+
     // Exit confirmation dialog
     if (showExitConfirmation) {
-        if (isRoutineFlow) {
+        val endRoutine: () -> Unit = {
+            // lens-navigation-ux-2: read destination BEFORE stopWorkout().
+            // stopWorkout(exitingWorkout=true) clears _routineFlowState to
+            // NotInRoutine inline (does NOT call exitRoutineFlow) AND clears
+            // routineLaunchOrigin to null asynchronously. Read destination
+            // first so the correct route is captured before the async
+            // cleanup block runs and nulls out the origin.
+            val dest = viewModel.routineExitDestination()
+            viewModel.stopWorkout(exitingWorkout = true)
+            showExitConfirmation = false
+            hasNavigatedAway = true
+            navController.safePopOrNavigate(dest)
+        }
+        val betweenSets = workoutState is WorkoutState.Resting || isOnSummary
+        if (isRoutineFlow && betweenSets) {
+            AlertDialog(
+                onDismissRequest = { showExitConfirmation = false },
+                title = { Text(stringResource(Res.string.end_workout_title)) },
+                text = { Text(stringResource(Res.string.exit_routine_message)) },
+                containerColor = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.medium,
+                confirmButton = {
+                    Button(
+                        onClick = endRoutine,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(Res.string.end_workout))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showExitConfirmation = false }) { Text(stringResource(Res.string.action_cancel)) }
+                },
+            )
+        } else if (isRoutineFlow) {
             val connected = connectionState as? ConnectionState.Connected
             val endOnly = workoutState is WorkoutState.Active && !isCurrentExerciseBodyweight &&
                 (connected == null || deferredWarning != null ||
@@ -634,19 +742,7 @@ fun ActiveWorkoutScreen(
                     viewModel.stopAndSkipCurrentExercise()
                     showExitConfirmation = false
                 },
-                onEndWorkout = {
-                    // lens-navigation-ux-2: read destination BEFORE stopWorkout().
-                    // stopWorkout(exitingWorkout=true) clears _routineFlowState to
-                    // NotInRoutine inline (does NOT call exitRoutineFlow) AND clears
-                    // routineLaunchOrigin to null asynchronously. Read destination
-                    // first so the correct route is captured before the async
-                    // cleanup block runs and nulls out the origin.
-                    val dest = viewModel.routineExitDestination()
-                    viewModel.stopWorkout(exitingWorkout = true)
-                    showExitConfirmation = false
-                    hasNavigatedAway = true
-                    navController.safePopOrNavigate(dest)
-                },
+                onEndWorkout = endRoutine,
                 onContinueSet = { showExitConfirmation = false },
             )
         } else {

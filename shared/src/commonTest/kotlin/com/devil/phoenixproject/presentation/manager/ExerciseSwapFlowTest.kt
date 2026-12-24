@@ -210,7 +210,7 @@ class ExerciseSwapFlowTest {
     }
 
     @Test
-    fun `an open swap picker holds rest autoplay at zero until it closes`() = runTest {
+    fun `a rest that runs out behind the swap picker opens Set Ready when it closes`() = runTest {
         val harness = DWSMTestHarness(this)
         try {
             loadEchoDeadliftRoutine(harness)
@@ -220,18 +220,21 @@ class ExerciseSwapFlowTest {
             completeCurrentSet(harness)
             assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
 
-            harness.dwsm.setSwapPickerOpen(true)
+            harness.dwsm.setRestHold(RestHold.SWAP_PICKER, true)
             advanceTimeBy(70_000)
             runCurrent()
             assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value, "the picker holds the expired rest")
             assertEquals(0, harness.coordinator.currentSetIndex.value)
 
-            // Swap while held, then close the picker: autoplay continues into the alternate.
+            // Swap while held, then close the picker: the alternate waits on Set Ready for START.
+            val sent = harness.fakeBleRepo.commandsReceived.size
             assertTrue(harness.dwsm.swapExercise(0, alternate))
-            harness.dwsm.setSwapPickerOpen(false)
+            harness.dwsm.setRestHold(RestHold.SWAP_PICKER, false)
             advanceTimeBy(2_000)
             runCurrent()
-            assertFalse(harness.coordinator.workoutState.value is WorkoutState.Resting, "released hold lets autoplay advance")
+            assertIs<WorkoutState.Idle>(harness.coordinator.workoutState.value)
+            assertIs<RoutineFlowState.SetReady>(harness.coordinator.routineFlowState.value)
+            assertEquals(sent, harness.fakeBleRepo.commandsReceived.size, "closing the picker never starts the trainer")
             assertEquals(1, harness.coordinator.currentSetIndex.value)
             assertEquals(alternate.id, harness.coordinator.workoutParameters.value.selectedExerciseId)
         } finally {

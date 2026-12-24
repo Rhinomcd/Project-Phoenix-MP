@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -200,9 +201,11 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
         viewModel.updateTopBarTitle("")
     }
 
-    // Sync pager with viewmodel
-    LaunchedEffect(pagerState.currentPage) {
-        viewModel.selectExerciseInOverview(pagerState.currentPage)
+    // The pager restores the page it was left on. Coming back from Set Ready, show the exercise
+    // in progress first, then let swipes choose.
+    LaunchedEffect(pagerState) {
+        pagerState.scrollToPage(overview.selectedExerciseIndex)
+        snapshotFlow { pagerState.currentPage }.collect(viewModel::selectExerciseInOverview)
     }
 
     // Time estimate (Issue #225)
@@ -229,7 +232,7 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
     }
     DisposableEffect(Unit) {
         onDispose {
-            viewModel.clearTopBarBackAction()
+            viewModel.clearTopBarBackAction(onBack)
             setStartLauncher.cancel()
         }
     }
@@ -243,15 +246,29 @@ fun RoutineOverviewScreen(navController: NavController, viewModel: MainViewModel
             requiresMachine = !exercise.exercise.isBodyweight,
             ensureConnection = { viewModel.ensureConnection(onConnected = it) },
         ) {
-            viewModel.enterSetReadyWithAdjustments(
-                exerciseIndex = exerciseIndex,
-                setIndex = 0,
-                // A bodyweight exercise (including a swapped-in one) runs no cable load.
-                adjustedWeight = if (exercise.exercise.isBodyweight) 0f else adjustments.weight,
-                adjustedReps = adjustments.reps,
-                adjustedEchoLevel = adjustments.echoLevel,
-                adjustedEccentricLoad = adjustments.eccentricLoad,
-            )
+            val setIndex = viewModel.resumeSetIndex(exerciseIndex)
+            val underway = setIndex > 0 || viewModel.completedRoutineSets.value.any { it.first == exerciseIndex }
+            if (underway) {
+                // Pick the exercise up where it was left. The card shows set 1, so carry over only what was changed.
+                val shown = defaultOverviewAdjustments(exercise)
+                viewModel.chooseNextSet(exerciseIndex, setIndex)
+                if (adjustments.weight != shown.weight && !exercise.exercise.isBodyweight) viewModel.updateSetReadyWeight(adjustments.weight)
+                if (adjustments.reps != shown.reps) viewModel.updateSetReadyReps(adjustments.reps)
+                if (adjustments.echoLevel != shown.echoLevel) viewModel.updateSetReadyEchoLevel(adjustments.echoLevel)
+                if (adjustments.eccentricLoad != shown.eccentricLoad) {
+                    viewModel.updateSetReadyEccentricLoad(adjustments.eccentricLoad.percentage)
+                }
+            } else {
+                viewModel.enterSetReadyWithAdjustments(
+                    exerciseIndex = exerciseIndex,
+                    setIndex = 0,
+                    // A bodyweight exercise (including a swapped-in one) runs no cable load.
+                    adjustedWeight = if (exercise.exercise.isBodyweight) 0f else adjustments.weight,
+                    adjustedReps = adjustments.reps,
+                    adjustedEchoLevel = adjustments.echoLevel,
+                    adjustedEccentricLoad = adjustments.eccentricLoad,
+                )
+            }
             navController.navigate(NavigationRoutes.SetReady.route)
         }
     }

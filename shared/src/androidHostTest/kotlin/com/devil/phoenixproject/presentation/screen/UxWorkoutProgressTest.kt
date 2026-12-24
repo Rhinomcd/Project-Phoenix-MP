@@ -1,5 +1,9 @@
 package com.devil.phoenixproject.presentation.screen
 
+import androidx.compose.runtime.mutableStateOf
+import com.devil.phoenixproject.presentation.components.WorkoutList
+import com.devil.phoenixproject.domain.usecase.WorkoutPlan
+import androidx.compose.material3.Surface
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -121,25 +125,49 @@ class UxWorkoutProgressTest {
 
     @Test
     @Config(qualifiers = "w393dp-h852dp-port")
-    fun tappingTheLineListsEveryExerciseLeft() {
+    fun theHudLineOpensTheWorkoutList() {
         show(393, 852, 1f, active())
         rule.onAllNodes(hasText("Ex 4/6", substring = true) and hasClickAction())[0]
             .performSemanticsAction(SemanticsActions.OnClick)
-        repeat(5) { settle() } // the sheet opens in its own window over several frames
-        save("hud-up-next-sheet-393x852")
-        val failures = mutableListOf<String>()
-        checkWhole("Exercise 4 of 6 · 8 sets left", failures)
-        for (name in listOf("Overhead Press", "Lateral Raise", "Triceps Pushdown")) checkWhole(name, failures)
-        if (failures.isNotEmpty()) {
-            val roots = rule.onAllNodes(isRoot()).fetchSemanticsNodes().size
-            val texts = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
-                .fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
-            failures += "($roots roots; texts: $texts)"
+        assertTrue(openedList)
+    }
+
+    @Test
+    @Config(qualifiers = "w402dp-h874dp-xxhdpi")
+    fun theWorkoutListShowsFinishedAndComingSets() {
+        val state = active()
+        val plan = WorkoutPlan.of(requireNotNull(state.loadedRoutine), state.completedSets, next = 3 to 1, skipped = setOf(5))
+        rule.setContent {
+            PhoenixTheme(ThemeMode.DARK) {
+                Surface { WorkoutList(plan, "Tap a set to do it next. The rest clock keeps running.", { _, _ -> }, {}) }
+            }
         }
-        for (done in listOf("Bench Press", "Incline Press", "Chest Fly")) {
-            if (exists(done)) failures += "Up next lists the finished $done"
-        }
-        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        settle()
+        save("workout-list-402x874")
+        // It opens on the exercise that is up, one below the last finished one.
+        for (name in listOf("Chest Fly", "Overhead Press", "Lateral Raise")) assertTrue(name, exists(name))
+        assertTrue(rule.onAllNodes(hasContentDescription("Set 2, up next")).fetchSemanticsNodes().size == 1)
+        assertTrue(rule.onAllNodes(hasContentDescription("Set 1, done")).fetchSemanticsNodes().size >= 2)
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun theSummaryButtonNamesWhatComesNextWhenSetsWereDoneOutOfOrder() {
+        // Set 1 of exercise 4 was done last, so its sets 2 and 3 are already behind it.
+        val summary = active().copy(
+            workoutState = WorkoutState.SetSummary(
+                metrics = emptyList(), peakLoadKgPerCable = 20f, avgLoadKgPerCable = 20f, repCount = 10,
+            ),
+            currentSetIndex = 0,
+            completedSets = finished + setOf(3 to 1, 3 to 2),
+        )
+        val state = mutableStateOf(summary)
+        rule.setContent { PhoenixTheme(ThemeMode.DARK) { WorkoutTab(state.value, actions, FakeExerciseRepository()) } }
+        settle()
+        assertTrue(exists("Next Exercise"))
+        state.value = summary.copy(isTerminalRoutineSummary = true)
+        settle()
+        assertTrue(exists("Complete Routine"))
     }
 
     @Test
@@ -151,6 +179,7 @@ class UxWorkoutProgressTest {
             852,
             1f,
             active().copy(
+                completedSets = finished + (3 to 1),
                 workoutState = WorkoutState.Resting(
                     restSecondsRemaining = 75,
                     nextExerciseName = "Overhead Press",
@@ -163,7 +192,8 @@ class UxWorkoutProgressTest {
         )
         save("rest-progress-393x852")
         val failures = mutableListOf<String>()
-        checkWhole("Exercise 4 of 6 · 7 sets left", failures)
+        checkWhole("Exercise 4 of 6", failures)
+        checkWhole("7 sets left", failures)
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
@@ -177,6 +207,7 @@ class UxWorkoutProgressTest {
             1f,
             active().copy(
                 currentSetIndex = 2,
+                completedSets = finished + setOf(3 to 1, 3 to 2),
                 workoutState = WorkoutState.Resting(
                     restSecondsRemaining = 90,
                     nextExerciseName = "Lateral Raise",
@@ -188,7 +219,8 @@ class UxWorkoutProgressTest {
             ),
         )
         val failures = mutableListOf<String>()
-        checkWhole("Exercise 5 of 6 · 6 sets left", failures)
+        checkWhole("Exercise 5 of 6", failures)
+        checkWhole("6 sets left", failures)
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
@@ -308,6 +340,10 @@ class UxWorkoutProgressTest {
         }
     }
 
+    /** Exercises 1-3, and the first set of exercise 4. */
+    private val finished = (0..2).flatMap { exercise -> (0..2).map { exercise to it } }.toSet() + (3 to 0)
+    private var openedList = false
+
     private fun active(): WorkoutUiState {
         val names = listOf("Bench Press", "Incline Press", "Chest Fly", "Overhead Press", "Lateral Raise", "Triceps Pushdown")
         val routine = Routine(
@@ -333,12 +369,14 @@ class UxWorkoutProgressTest {
             enableVideoPlayback = false,
             loadedRoutine = routine,
             currentExerciseIndex = 3,
+            completedSets = finished,
             currentSetIndex = 1,
             completedExercises = setOf(0, 1, 2),
         )
     }
 
     private val actions = workoutActions(
+        onOpenWorkoutList = { openedList = true },
         onReconnectTrainer = {},
         onStopWorkout = {},
         onSkipRest = {},
@@ -347,7 +385,6 @@ class UxWorkoutProgressTest {
         onRpeLogged = {},
         onResetForNewWorkout = {},
         onStartNextExercise = {},
-        onJumpToExercise = {},
         onUpdateParameters = {},
         kgToDisplay = WeightDisplayFormatter::toDisplayWeight,
         displayToKg = { weight, _ -> weight },

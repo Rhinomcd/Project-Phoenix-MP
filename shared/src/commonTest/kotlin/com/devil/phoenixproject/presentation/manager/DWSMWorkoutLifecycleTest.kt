@@ -8547,6 +8547,47 @@ class DWSMWorkoutLifecycleTest {
     }
 
     @Test
+    fun `an accepted drop set waits for the user when rest ran out behind a dialog`() = runTest {
+        val harness = enabledDropSetHarness(this)
+        try {
+            harness.fakeBleRepo.simulateConnect("Vee_Test")
+            val routine = createTestRoutine(exerciseCount = 1, setsPerExercise = 2, weightKg = 25f)
+            routine.exercises.forEach { harness.fakeExerciseRepo.addExercise(it.exercise) }
+            harness.dwsm.loadRoutine(routine)
+            advanceUntilIdle()
+            harness.dwsm.enterSetReady(0, 0)
+            harness.dwsm.startWorkout(skipCountdown = true)
+            advanceUntilIdle()
+            val lease = harness.activeSessionEngine.currentExecutionLeaseForTest()
+            harness.coordinator._repCount.value = RepCount(workingReps = 3, totalReps = 3, isWarmupComplete = true)
+            harness.fakeCompletedSetRepo.setSessionRoutine(lease.sessionId, assertNotNull(harness.coordinator.currentRoutineSessionId))
+            harness.activeSessionEngine.handleSetCompletion(lease, SetEndReason.STALL_FAILURE)
+            advanceTimeBy(5_000)
+            val offer = assertIs<RestTransitionPlan.UnresolvedDropOffer>(harness.restTransitionPlan.value)
+            harness.dwsm.applyRestTransition(
+                RestTransitionCommand.Accept(offer.actionIdentity(), offer.candidates.first().percentage),
+            )
+            runCurrent()
+            val sent = harness.fakeBleRepo.commandsReceived.size
+            harness.dwsm.setRestHold(RestHold.DIALOG, true)
+            advanceTimeBy(90_000)
+            harness.dwsm.setRestHold(RestHold.DIALOG, false)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertIs<WorkoutState.Resting>(harness.coordinator.workoutState.value)
+            assertEquals(sent, harness.fakeBleRepo.commandsReceived.size, "closing the dialog never starts the trainer")
+
+            val accepted = assertIs<RestTransitionPlan.AcceptedRetry>(harness.restTransitionPlan.value)
+            harness.dwsm.applyRestTransition(RestTransitionCommand.SkipRest(accepted.actionIdentity()))
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertIs<WorkoutState.Active>(harness.coordinator.workoutState.value)
+        } finally {
+            harness.cleanup()
+        }
+    }
+
+    @Test
     fun `unresolved and accepted rest do not perform navigation lookups during timer ticks`() = runTest {
         val harness = enabledDropSetHarness(this)
         try {

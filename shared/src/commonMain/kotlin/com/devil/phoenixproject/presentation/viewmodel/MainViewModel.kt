@@ -88,6 +88,7 @@ import com.devil.phoenixproject.presentation.manager.MachineSafetyHazardIdentity
 import com.devil.phoenixproject.presentation.manager.MachineSafetyRecoveryRequestResult
 import com.devil.phoenixproject.presentation.manager.MachineSafetyUiState
 import com.devil.phoenixproject.presentation.manager.RestActionIdentity
+import com.devil.phoenixproject.presentation.manager.RestHold
 import com.devil.phoenixproject.presentation.manager.RestTransitionCommand
 import com.devil.phoenixproject.presentation.manager.RoutineResumeDiscardResult
 import com.devil.phoenixproject.presentation.manager.RoutineResumeDiscovery
@@ -858,6 +859,7 @@ class MainViewModel(
     val currentSetIndex: StateFlow<Int> get() = workoutSessionManager.coordinator.currentSetIndex
     val skippedExercises: StateFlow<Set<Int>> get() = workoutSessionManager.coordinator.skippedExercises
     val completedExercises: StateFlow<Set<Int>> get() = workoutSessionManager.coordinator.completedExercises
+    val completedRoutineSets: StateFlow<Set<Pair<Int, Int>>> get() = workoutSessionManager.coordinator.completedRoutineSets
     val isCurrentExerciseBodyweight: StateFlow<Boolean> get() = workoutSessionManager.coordinator.isCurrentExerciseBodyweight
     val selectedBodyweightVariants: StateFlow<Map<String, BodyweightVariantOption>> get() = workoutSessionManager.selectedBodyweightVariants
     val sessionBodyweightState: StateFlow<SessionBodyweightState> get() = workoutSessionManager.sessionBodyweightState
@@ -1124,8 +1126,11 @@ class MainViewModel(
     fun swapExercise(exerciseIndex: Int, replacement: com.devil.phoenixproject.domain.model.Exercise?): Boolean =
         workoutSessionManager.swapExercise(exerciseIndex, replacement)
 
-    /** The swap picker is open or closed: while open, rest autoplay waits at 0. */
-    fun setSwapPickerOpen(open: Boolean) = workoutSessionManager.setSwapPickerOpen(open)
+    /** Something covers the rest screen (true) or no longer does: while it does, no set starts by itself. */
+    fun setRestHold(hold: RestHold, open: Boolean) = workoutSessionManager.setRestHold(hold, open)
+    fun chooseNextSet(exerciseIndex: Int, setIndex: Int) = workoutSessionManager.chooseNextSet(exerciseIndex, setIndex)
+    fun followRoutine() = workoutSessionManager.followRoutine()
+    fun resumeSetIndex(exerciseIndex: Int): Int = workoutSessionManager.resumeSetIndex(exerciseIndex)
 
     /** Whether routine exercise [exerciseIndex] can be swapped right now. */
     fun canSwapExercise(exerciseIndex: Int): Boolean = workoutSessionManager.canSwapExercise(exerciseIndex)
@@ -1364,8 +1369,8 @@ class MainViewModel(
             publicationStillCurrent = publicationStillCurrent,
         )
     }
-    fun hasNextStep(exerciseIndex: Int, setIndex: Int): Boolean = workoutSessionManager.hasNextStep(exerciseIndex, setIndex)
-    fun hasPreviousStep(exerciseIndex: Int, setIndex: Int): Boolean = workoutSessionManager.hasPreviousStep(exerciseIndex, setIndex)
+    fun stepAfter(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = workoutSessionManager.stepAfter(exerciseIndex, setIndex)
+    fun stepBefore(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = workoutSessionManager.stepBefore(exerciseIndex, setIndex)
     fun setReadyPrev() = workoutSessionManager.setReadyPrev()
     fun setReadySkip() = workoutSessionManager.setReadySkip()
     fun canSkipFromReady(): Boolean = workoutSessionManager.canSkipFromReady()
@@ -1373,11 +1378,7 @@ class MainViewModel(
     // ===== Exercise Navigation Delegation =====
 
     fun advanceToNextExercise() = workoutSessionManager.advanceToNextExercise()
-    fun jumpToExercise(index: Int) = workoutSessionManager.jumpToExercise(index)
     fun skipCurrentExercise() = workoutSessionManager.skipCurrentExercise()
-    fun goToPreviousExercise() = workoutSessionManager.goToPreviousExercise()
-    fun canGoBack(): Boolean = workoutSessionManager.canGoBack()
-    fun canSkipForward(): Boolean = workoutSessionManager.canSkipForward()
 
     // ===== Weight Adjustment Delegation =====
 
@@ -1411,8 +1412,9 @@ class MainViewModel(
         _topBarBackAction.value = action
     }
 
-    fun clearTopBarBackAction() {
-        _topBarBackAction.value = null
+    /** Clears only [action], so a screen leaving during a transition keeps its successor's. */
+    fun clearTopBarBackAction(action: () -> Unit) {
+        _topBarBackAction.compareAndSet(action, null)
     }
 
     // ===== Disco Mode (Easter Egg - stays here) =====

@@ -161,6 +161,8 @@ sealed class WorkoutState {
         val restoredNextWeightPerCableKg: Float? = null,
         val canRepeatLastSet: Boolean = false,
         val repeatQueued: Boolean = false,
+        /** The user chose this next set; the rest ends on Set Ready instead of starting it. */
+        val nextSetChosen: Boolean = false,
     ) : WorkoutState()
 }
 

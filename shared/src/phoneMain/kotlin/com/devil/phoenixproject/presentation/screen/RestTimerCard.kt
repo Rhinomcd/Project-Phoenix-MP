@@ -1,7 +1,5 @@
 package com.devil.phoenixproject.presentation.screen
 
-import com.devil.phoenixproject.presentation.components.WorkoutProgressLine
-import com.devil.phoenixproject.presentation.components.WorkoutProgressState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -27,6 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
@@ -42,7 +43,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -97,6 +99,8 @@ import projectphoenix.shared.generated.resources.cd_drop_set_candidate
 import projectphoenix.shared.generated.resources.cd_drop_set_candidate_unavailable
 import projectphoenix.shared.generated.resources.cd_drop_set_retry_disabled
 import projectphoenix.shared.generated.resources.cd_end_workout
+import projectphoenix.shared.generated.resources.cd_next_set
+import projectphoenix.shared.generated.resources.cd_previous_set
 import projectphoenix.shared.generated.resources.cd_reset_timer
 import projectphoenix.shared.generated.resources.cd_skip_rest
 import projectphoenix.shared.generated.resources.drop_set_accepted_waiting
@@ -114,7 +118,6 @@ import projectphoenix.shared.generated.resources.drop_set_waiting_timer
 import projectphoenix.shared.generated.resources.rest_complete_announcement
 import projectphoenix.shared.generated.resources.rest_continue
 import projectphoenix.shared.generated.resources.rest_end_workout
-import projectphoenix.shared.generated.resources.rest_exercise_of
 import projectphoenix.shared.generated.resources.rest_mode
 import projectphoenix.shared.generated.resources.rest_next_set_config
 import projectphoenix.shared.generated.resources.rest_next_targets
@@ -125,9 +128,12 @@ import projectphoenix.shared.generated.resources.rest_reset
 import projectphoenix.shared.generated.resources.rest_resume
 import projectphoenix.shared.generated.resources.rest_seconds_remaining
 import projectphoenix.shared.generated.resources.rest_set_of
+import projectphoenix.shared.generated.resources.rest_chosen
+import projectphoenix.shared.generated.resources.rest_chosen_undo
 import projectphoenix.shared.generated.resources.rest_repeat_edits
 import projectphoenix.shared.generated.resources.rest_repeat_last_set
 import projectphoenix.shared.generated.resources.rest_repeat_queued
+import projectphoenix.shared.generated.resources.rest_repeat_undo
 import projectphoenix.shared.generated.resources.rest_skip
 import projectphoenix.shared.generated.resources.rest_target_reps
 import projectphoenix.shared.generated.resources.rest_target_reps_amrap
@@ -157,10 +163,6 @@ fun RestTimerCard(
     isNextSetAmrap: Boolean = false,
     nextExerciseProgressionKg: Float? = null,
     nextExerciseMode: String? = null,
-    currentExerciseIndex: Int? = null,
-    totalExercises: Int? = null,
-    /** Routine progress and the Up next list; null for a single exercise. */
-    workoutProgress: WorkoutProgressState? = null,
     weightUnit: WeightUnit = WeightUnit.KG,
     formatWeightWithUnit: (Float, WeightUnit) -> String,
     isSupersetTransition: Boolean = false,
@@ -171,10 +173,18 @@ fun RestTimerCard(
     onRepeatLastSet: (() -> Unit)? = null,
     repeatQueued: Boolean = false,
     nextSetEdited: Boolean = false,
+    /** The user picked this next set instead of the routine's own. */
+    nextSetChosen: Boolean = false,
+    /** Step what comes next through the routine; null hides or disables the arrow. */
+    onPreviousSet: (() -> Unit)? = null,
+    onNextSet: (() -> Unit)? = null,
+    /** Drop a chosen or repeated set and go back to the routine's own next set. */
+    onFollowRoutine: () -> Unit = {},
     onExtendRest: (Int) -> Unit = {},
     onToggleRestPause: () -> Unit = {},
     onResetRest: () -> Unit = {},
-    onEndWorkout: () -> Unit,
+    /** Null when the host offers End Workout elsewhere. */
+    onEndWorkout: (() -> Unit)?,
     onUpdateReps: ((Int) -> Unit)? = null,
     onUpdateWeight: ((Float) -> Unit)? = null,
     onUpdateProgressionKg: ((Float) -> Unit)? = null,
@@ -205,7 +215,6 @@ fun RestTimerCard(
     // Swap the upcoming exercise to an alternate; null hides the control.
     swapControl: (@Composable () -> Unit)? = null,
     notices: @Composable ColumnScope.() -> Unit = {},
-    scrollContent: @Composable ColumnScope.() -> Unit = {},
 ) {
     // Local state for editing parameters
     var editedReps by remember(nextExerciseReps) { mutableStateOf(nextExerciseReps ?: 10) }
@@ -253,7 +262,7 @@ fun RestTimerCard(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .padding(20.dp),
+            .padding(vertical = 12.dp),
     ) {
         // Subtle pulsing overlay to create an immersive feel
         val infinite = rememberInfiniteTransition(label = "rest-pulse")
@@ -319,13 +328,13 @@ fun RestTimerCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(180.dp),
+                    .height(144.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 // Circular background with pulse effect (static when paused)
                 Box(
                     modifier = Modifier
-                        .size(180.dp)
+                        .size(144.dp)
                         .scale(if (isRestPaused) 1f else pulse)
                         .background(
                             color = if (isRestPaused) {
@@ -341,7 +350,7 @@ fun RestTimerCard(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = formatRestTime(restSecondsRemaining),
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp),
+                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 52.sp),
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isRestPaused) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
@@ -486,7 +495,6 @@ fun RestTimerCard(
                     onAcceptDropSet = onAcceptDropSet,
                     onDeclineDropSet = onDeclineDropSet,
                 )
-                scrollContent()
                 return@details
             }
 
@@ -498,13 +506,44 @@ fun RestTimerCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = stringResource(Res.string.rest_up_next),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 1.2.sp,
-                )
+                val canStep = onPreviousSet != null || onNextSet != null
+                // The arrows step through the routine's sets; the clock is unaffected.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (canStep) {
+                        SetStepButton(
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            description = stringResource(Res.string.cd_previous_set),
+                            onClick = onPreviousSet,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = stringResource(Res.string.rest_up_next),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            letterSpacing = 1.2.sp,
+                        )
+                        if (canStep && !isLastExercise && nextSetTargets != null) {
+                            Text(
+                                text = stringResource(Res.string.rest_set_of, currentSet + 1, totalSets),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    if (canStep) {
+                        SetStepButton(
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            description = stringResource(Res.string.cd_next_set),
+                            onClick = onNextSet,
+                        )
+                    }
+                }
 
                 // Next exercise name or completion message
                 Text(
@@ -538,36 +577,35 @@ fun RestTimerCard(
                     )
                 }
 
-                if (workoutProgress != null && !isLastExercise) {
-                    WorkoutProgressLine(
-                        state = workoutProgress,
-                        compact = false,
-                        weightUnit = weightUnit,
-                        kgToDisplay = kgToDisplay ?: { kg, _ -> kg },
-                    )
-                }
-
-                if (repeatQueued) {
+                if (repeatQueued || nextSetChosen) {
                     Text(
-                        stringResource(Res.string.rest_repeat_queued),
+                        stringResource(if (repeatQueued) Res.string.rest_repeat_queued else Res.string.rest_chosen),
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge,
                         textAlign = TextAlign.Center,
                     )
-                } else if (!isRestored) {
+                }
+                if (!isRestored) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.small, Alignment.CenterHorizontally),
                     ) {
-                        if (onRepeatLastSet != null) {
+                        if (repeatQueued || nextSetChosen) {
+                            TextButton(onClick = onFollowRoutine, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(if (repeatQueued) Res.string.rest_repeat_undo else Res.string.rest_chosen_undo))
+                            }
+                        }
+                        if (onRepeatLastSet != null && !nextSetChosen) {
                             TextButton(onClick = onRepeatLastSet, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Icon(Icons.Default.Replay, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text(stringResource(Res.string.rest_repeat_last_set))
                             }
                         }
-                        if (!isLastExercise) swapControl?.invoke()
+                        if (!isLastExercise && !repeatQueued) swapControl?.invoke()
                     }
-                    if (onRepeatLastSet != null && nextSetEdited) {
+                    if (onRepeatLastSet != null && !nextSetChosen && nextSetEdited) {
                         Text(
                             stringResource(Res.string.rest_repeat_edits),
                             style = MaterialTheme.typography.bodySmall,
@@ -722,31 +760,6 @@ fun RestTimerCard(
                     }
                 }
             }
-
-            // Progress through routine (if multi-exercise)
-            if (currentExerciseIndex != null && totalExercises != null && totalExercises > 1) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        stringResource(Res.string.rest_exercise_of, currentExerciseIndex + 1, totalExercises),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { ((currentExerciseIndex + 1).toFloat() / totalExercises).coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    )
-                }
-            }
-
-            scrollContent()
         }
 
         val actions: @Composable ColumnScope.() -> Unit = {
@@ -793,7 +806,7 @@ fun RestTimerCard(
                 }
 
                 // End Workout button (secondary/destructive action)
-                TextButton(
+                if (onEndWorkout != null) TextButton(
                     onClick = onEndWorkout,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -841,6 +854,13 @@ fun RestTimerCard(
                 actions()
             }
         }
+    }
+}
+
+@Composable
+private fun SetStepButton(icon: ImageVector, description: String, onClick: (() -> Unit)?) {
+    IconButton(onClick = { onClick?.invoke() }, enabled = onClick != null, modifier = Modifier.size(56.dp)) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(36.dp))
     }
 }
 

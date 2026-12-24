@@ -458,8 +458,6 @@
     <string name="cd_workout_history">Workout history</string>
 
     <!-- Exercises -->
-    <string name="cd_previous_exercise">Previous exercise</string>
-    <string name="cd_next_exercise">Next exercise</string>
     <string name="cd_completed">Completed</string>
     <string name="cd_thumbnail_for">Thumbnail for %1$s</string>
     <string name="cd_clear_filters">Clear filters</string>
@@ -678,10 +676,7 @@
     <string name="progress_time_full">etwa %1$s</string>
     <string name="progress_minutes">%1$d Min.</string>
     <string name="progress_hours">%1$d Std. %2$s</string>
-    <string name="up_next_title">Was noch kommt</string>
-    <string name="up_next_now">Jetzt</string>
     <string name="up_next_superset">Supersatz %1$s</string>
-    <string name="up_next_open">Zeigen, was noch kommt</string>
 
     <string name="nav_profile">Profil</string>
     <string name="cd_profile">Profil</string>

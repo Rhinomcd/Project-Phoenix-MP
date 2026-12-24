@@ -132,8 +132,9 @@ fun WorkoutHud(
     rackLoadAdjustment: RackLoadAdjustment = RackLoadAdjustment(),
     currentWarmupSetIndex: Int = -1, // Issue #646: -1 = no warm-up phase
     autoStopState: AutoStopUiState = AutoStopUiState(),
-    /** Routine progress and the Up next list; null for a single exercise or Just Lift. */
+    /** Routine progress, which opens the workout list; null for a single exercise or Just Lift. */
     workoutProgress: WorkoutProgressState? = null,
+    onOpenWorkoutList: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     CapWorkoutFontScale {
@@ -152,7 +153,7 @@ fun WorkoutHud(
                     workoutMode = topBarModeLabel,
                     onStopWorkout = onStopWorkout,
                     progress = workoutProgress?.takeUnless { workoutParameters.isJustLift }?.let { state ->
-                        { WorkoutProgressLine(state = state, compact = true, weightUnit = weightUnit, kgToDisplay = kgToDisplay) }
+                        { WorkoutProgressLine(state = state, compact = true, onOpen = onOpenWorkoutList) }
                     },
                 )
             },

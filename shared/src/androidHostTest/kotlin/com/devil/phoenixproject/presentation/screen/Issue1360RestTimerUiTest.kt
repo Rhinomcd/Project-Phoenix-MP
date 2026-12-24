@@ -76,7 +76,6 @@ class Issue1360RestTimerUiTest {
             onRpeLogged = {},
             onResetForNewWorkout = {},
             onStartNextExercise = {},
-            onJumpToExercise = {},
             onUpdateParameters = {},
             kgToDisplay = { value, _ -> value },
             displayToKg = { value, _ -> value },

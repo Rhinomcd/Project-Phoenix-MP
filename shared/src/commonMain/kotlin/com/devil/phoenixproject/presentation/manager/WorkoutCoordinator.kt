@@ -311,8 +311,11 @@ class WorkoutCoordinator(
     /** Increments on every accepted swap; a stale rollback compares against it. */
     internal var exerciseSwapGeneration: Long = 0L
 
-    /** True while the swap picker is open: rest autoplay waits at 0 instead of starting the set. */
-    internal val swapPickerHoldsRest = MutableStateFlow(false)
+    /** What is open over the rest screen. Rest autoplay waits at 0 while this is not empty. */
+    internal val restHolds = MutableStateFlow<Set<RestHold>>(emptySet())
+
+    /** A hold outlasted the clock, so the next set waits for the user instead of starting itself. */
+    internal var restHeldPastZero: Boolean = false
 
     internal val _sessionBodyweightState = MutableStateFlow(SessionBodyweightState())
     val sessionBodyweightState: StateFlow<SessionBodyweightState> = _sessionBodyweightState.asStateFlow()
@@ -533,6 +536,9 @@ class WorkoutCoordinator(
 
     /** Completed routine working-set positions, keyed by exercise index to set index. */
     internal val _completedRoutineSetKeys = MutableStateFlow<Set<Pair<Int, Int>>>(emptySet())
+
+    /** Finished sets of this workout as (exercise index, set index). */
+    val completedRoutineSets: StateFlow<Set<Pair<Int, Int>>> = _completedRoutineSetKeys.asStateFlow()
 
     // RPE tracking for current set (Phase 2: Training Cycles)
     internal val _currentSetRpe = MutableStateFlow<Int?>(null)

@@ -424,15 +424,12 @@ fun EnhancedMainScreen(
                                     IconButton(
                                         onClick = {
                                             when (currentRoute) {
-                                                NavigationRoutes.RoutineOverview.route -> {
+                                                NavigationRoutes.RoutineOverview.route,
+                                                NavigationRoutes.SetReady.route,
+                                                -> {
                                                     // Action is null during registration race windows (first
                                                     // frame / nav-out); fall back so the tap is never swallowed.
                                                     topBarBackAction?.invoke() ?: navController.navigateUp()
-                                                }
-
-                                                NavigationRoutes.SetReady.route -> {
-                                                    viewModel.returnToOverview()
-                                                    navController.navigateUp()
                                                 }
 
                                                 else -> {

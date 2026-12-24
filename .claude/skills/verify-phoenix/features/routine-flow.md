@@ -1,6 +1,6 @@
 # Routine flow and back
 
-Starting a routine opens its overview (an exercise carousel with `START EXERCISE`), then Set Ready for the chosen exercise. Back from Set Ready keeps your progress and returns to the overview. Back on the overview asks `Exit Routine?` before leaving. On iOS the same back arrives as the edge swipe.
+Starting a routine opens its overview (an exercise carousel with `START EXERCISE`), then Set Ready for the chosen exercise. Back from Set Ready keeps your progress and returns to the overview, or opens the workout list when a resumed workout has no overview behind it. Back on the overview asks `Exit Routine?` before leaving. On iOS the same back arrives as the edge swipe.
 
 ## Sub-features
 
@@ -30,6 +30,17 @@ Set Ready needs a connected trainer, which the emulator lacks, so Set Ready and 
 - **Set Ready.** Click `START EXERCISE` to reach `set_ready`. Repeat with `Auto-start routine` on. Set Ready opens automatically on launch and stays closed after Back.
 - **Back as iOS sends it.** Add a `DirectNavigationEventInput` to `LocalNavigationEventDispatcherOwner.current.navigationEventDispatcher` and call `backCompleted()`. The route is `routine_overview`, the flow state is `Overview`, and the first exercise's name and `START EXERCISE` show.
 - **Run.** `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*RoutineSwipeBackNavigationTest*'`. PNGs: `shared/build/reports/ux-fix/swipe-back-*.png`.
+
+## Move between sets
+
+Run `./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest --tests '*UxWorkoutNavigationTest*' --tests '*RestoredRuntimeTimerTest*'`.
+
+- During rest, go back. The workout list opens with finished sets ticked. Tap an exercise or a set. Up next changes, the clock keeps running and no trainer command goes out. Skip Rest opens Set Ready on it.
+- `Next set` and `Previous set` beside Up next move one set at a time. `Back to plan` and `Undo repeat` restore the routine's own next set.
+- `End Workout` is at the bottom of the list and asks once.
+- Resume a workout and go back from Set Ready. The list opens and the route stays `set_ready`.
+- From set 3, go back to the overview and tap `START EXERCISE`. Set 3 opens again.
+- Screenshots land in `shared/build/reports/ux-fix/nav-*.png`. A sheet or dialog is its own window, saved as `*-over1.png`.
 
 ## Add a set
 

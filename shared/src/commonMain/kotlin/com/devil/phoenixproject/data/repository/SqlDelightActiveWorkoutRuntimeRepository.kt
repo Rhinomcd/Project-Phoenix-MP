@@ -17,12 +17,20 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-// Version 2 readers delete rejected records they can attribute to a routine. Nest repeat
-// checkpoints so those readers leave the row alone during a downgrade.
-private const val REPEAT_CHECKPOINT_VERSION = 3
+// Version 2 readers delete rejected records they can attribute to a routine. Nest checkpoints
+// with a queued step so those readers leave the row alone during a downgrade.
+private const val QUEUED_STEP_CHECKPOINT_VERSION = 3
 
-private val ActiveWorkoutRuntimeDocument.hasRepeatData: Boolean
-    get() = (restTransitionPlan as? RestTransitionPlan.NormalAdvance)?.repeatLast == true ||
+private val RestTransitionPlan?.hasQueuedStep: Boolean
+    get() = when (this) {
+        is RestTransitionPlan.NormalAdvance -> repeatLast || destination != null
+        is RestTransitionPlan.UnresolvedDropOffer -> normalAdvance.hasQueuedStep
+        is RestTransitionPlan.Declined -> normalAdvance.hasQueuedStep
+        is RestTransitionPlan.AcceptedRetry, null -> false
+    }
+
+private val ActiveWorkoutRuntimeDocument.hasQueuedStepData: Boolean
+    get() = restTransitionPlan.hasQueuedStep ||
         sourceRackBehaviorOverrides != null || addedSets.values.any { sets -> sets.any { it.isRepeat } }
 
 class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
@@ -83,8 +91,8 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
         require(profileId == document.profileId)
         require(routineSessionId == document.routineSessionId)
         val encoded = codec.encode(document)
-        val version = if (document.hasRepeatData) REPEAT_CHECKPOINT_VERSION else document.version
-        val payload = if (version == REPEAT_CHECKPOINT_VERSION) {
+        val version = if (document.hasQueuedStepData) QUEUED_STEP_CHECKPOINT_VERSION else document.version
+        val payload = if (version == QUEUED_STEP_CHECKPOINT_VERSION) {
             buildJsonObject {
                 put("version", version)
                 put("document", requireNotNull(codec.parseObject(encoded)))
@@ -154,7 +162,7 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
         }
         val nested = parsed["document"] as? JsonObject
         val attribution = parsed.attributionEnvelopeOrNull()
-            ?: nested?.takeIf { storedVersion == REPEAT_CHECKPOINT_VERSION.toLong() }?.attributionEnvelopeOrNull()
+            ?: nested?.takeIf { storedVersion == QUEUED_STEP_CHECKPOINT_VERSION.toLong() }?.attributionEnvelopeOrNull()
 
         val payloadVersion = try {
             codec.version(parsed)
@@ -173,10 +181,10 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
             )
         }
 
-        val isRepeatCheckpoint = payloadVersion == REPEAT_CHECKPOINT_VERSION &&
+        val isQueuedStepCheckpoint = payloadVersion == QUEUED_STEP_CHECKPOINT_VERSION &&
             nested != null && parsed.size == 2
         if (storedVersion != payloadVersion.toLong() ||
-            (payloadVersion != ActiveWorkoutRuntimeDocument.CURRENT_VERSION && !isRepeatCheckpoint)
+            (payloadVersion != ActiveWorkoutRuntimeDocument.CURRENT_VERSION && !isQueuedStepCheckpoint)
         ) {
             return ActiveWorkoutRuntimeLoadResult.Rejected(
                 ActiveWorkoutRuntimeRejection.UNSUPPORTED_VERSION,
@@ -186,7 +194,7 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
         }
 
         return try {
-            val document = if (isRepeatCheckpoint) {
+            val document = if (isQueuedStepCheckpoint) {
                 require(codec.version(requireNotNull(nested)) == ActiveWorkoutRuntimeDocument.CURRENT_VERSION)
                 codec.decode(nested.toString())
             } else codec.decode(payload)

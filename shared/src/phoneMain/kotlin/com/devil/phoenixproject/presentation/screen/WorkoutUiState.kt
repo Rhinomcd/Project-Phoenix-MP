@@ -138,6 +138,7 @@ interface WorkoutActions {
     fun onSkipRest()
 
     fun onSkipRest(identity: RestActionIdentity) = onSkipRest()
+    fun onRepeatLastSet(identity: RestActionIdentity) {}
 
     fun onAcceptDropSet(identity: RestActionIdentity, percentage: DropPercentage) {}
 
@@ -241,6 +242,7 @@ fun workoutActions(
     onStopWorkout: () -> Unit,
     onAddSet: (RoutineExercise, Int) -> Unit = { _, _ -> },
     onSkipRest: () -> Unit,
+    onRepeatLastSet: (RestActionIdentity) -> Unit = {},
     onSkipRestWithIdentity: (RestActionIdentity) -> Unit = { onSkipRest() },
     onAcceptDropSetAction: (RestActionIdentity, DropPercentage) -> Unit = { _, _ -> },
     onDeclineDropSetAction: (RestActionIdentity) -> Unit = {},
@@ -279,6 +281,7 @@ fun workoutActions(
     override fun onStopWorkout() = onStopWorkout()
     override fun onAddSet(exercise: RoutineExercise, setIndex: Int) = onAddSet(exercise, setIndex)
     override fun onSkipRest() = onSkipRest()
+    override fun onRepeatLastSet(identity: RestActionIdentity) = onRepeatLastSet(identity)
     override fun onSkipRest(identity: RestActionIdentity) = onSkipRestWithIdentity(identity)
     override fun onAcceptDropSet(identity: RestActionIdentity, percentage: DropPercentage) = onAcceptDropSetAction(identity, percentage)
     override fun onDeclineDropSet(identity: RestActionIdentity) = onDeclineDropSetAction(identity)

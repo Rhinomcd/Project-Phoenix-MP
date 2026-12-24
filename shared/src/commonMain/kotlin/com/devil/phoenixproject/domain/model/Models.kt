@@ -159,6 +159,8 @@ sealed class WorkoutState {
         val isRestored: Boolean = false,
         /** The next set's load includes any drop already accepted for this exercise. */
         val restoredNextWeightPerCableKg: Float? = null,
+        val canRepeatLastSet: Boolean = false,
+        val repeatQueued: Boolean = false,
     ) : WorkoutState()
 }
 

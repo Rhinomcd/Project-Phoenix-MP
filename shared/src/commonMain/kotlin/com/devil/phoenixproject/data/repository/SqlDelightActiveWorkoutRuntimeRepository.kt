@@ -2,6 +2,7 @@ package com.devil.phoenixproject.data.repository
 
 import com.devil.phoenixproject.database.PhoenixDatabase
 import com.devil.phoenixproject.domain.model.currentTimeMillis
+import com.devil.phoenixproject.presentation.manager.RestTransitionPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -11,8 +12,18 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+// Version 2 readers delete rejected records they can attribute to a routine. Nest repeat
+// checkpoints so those readers leave the row alone during a downgrade.
+private const val REPEAT_CHECKPOINT_VERSION = 3
+
+private val ActiveWorkoutRuntimeDocument.hasRepeatData: Boolean
+    get() = (restTransitionPlan as? RestTransitionPlan.NormalAdvance)?.repeatLast == true ||
+        sourceRackBehaviorOverrides != null || addedSets.values.any { sets -> sets.any { it.isRepeat } }
 
 class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
     database: PhoenixDatabase,
@@ -71,11 +82,19 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
     ) = withContext(Dispatchers.IO) {
         require(profileId == document.profileId)
         require(routineSessionId == document.routineSessionId)
+        val encoded = codec.encode(document)
+        val version = if (document.hasRepeatData) REPEAT_CHECKPOINT_VERSION else document.version
+        val payload = if (version == REPEAT_CHECKPOINT_VERSION) {
+            buildJsonObject {
+                put("version", version)
+                put("document", requireNotNull(codec.parseObject(encoded)))
+            }.toString()
+        } else encoded
         queries.replaceActiveWorkoutRuntime(
             profile_id = profileId,
             routine_session_id = routineSessionId,
-            document_version = document.version.toLong(),
-            runtime_json = codec.encode(document),
+            document_version = version.toLong(),
+            runtime_json = payload,
             updated_at_epoch_ms = nowEpochMs(),
         )
         Unit
@@ -133,7 +152,9 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
                 rowRevision,
             )
         }
+        val nested = parsed["document"] as? JsonObject
         val attribution = parsed.attributionEnvelopeOrNull()
+            ?: nested?.takeIf { storedVersion == REPEAT_CHECKPOINT_VERSION.toLong() }?.attributionEnvelopeOrNull()
 
         val payloadVersion = try {
             codec.version(parsed)
@@ -152,9 +173,10 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
             )
         }
 
-        if (
-            storedVersion != ActiveWorkoutRuntimeDocument.CURRENT_VERSION.toLong() ||
-            payloadVersion != ActiveWorkoutRuntimeDocument.CURRENT_VERSION
+        val isRepeatCheckpoint = payloadVersion == REPEAT_CHECKPOINT_VERSION &&
+            nested != null && parsed.size == 2
+        if (storedVersion != payloadVersion.toLong() ||
+            (payloadVersion != ActiveWorkoutRuntimeDocument.CURRENT_VERSION && !isRepeatCheckpoint)
         ) {
             return ActiveWorkoutRuntimeLoadResult.Rejected(
                 ActiveWorkoutRuntimeRejection.UNSUPPORTED_VERSION,
@@ -164,7 +186,11 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
         }
 
         return try {
-            ActiveWorkoutRuntimeLoadResult.Loaded(codec.decode(payload), rowRevision)
+            val document = if (isRepeatCheckpoint) {
+                require(codec.version(requireNotNull(nested)) == ActiveWorkoutRuntimeDocument.CURRENT_VERSION)
+                codec.decode(nested.toString())
+            } else codec.decode(payload)
+            ActiveWorkoutRuntimeLoadResult.Loaded(document, rowRevision)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {

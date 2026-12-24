@@ -1134,6 +1134,7 @@ class MainViewModel(
 
     fun isTerminalRoutineSummary(): Boolean = workoutSessionManager.isTerminalRoutineSummary()
     fun skipRest() = workoutSessionManager.skipRest()
+    fun repeatLastSet(identity: RestActionIdentity) = workoutSessionManager.applyRestTransition(RestTransitionCommand.RepeatLast(identity))
     fun skipRest(identity: RestActionIdentity) = workoutSessionManager.applyRestTransition(RestTransitionCommand.SkipRest(identity))
     fun acceptDropSet(identity: RestActionIdentity, percentage: DropPercentage) = workoutSessionManager.applyRestTransition(RestTransitionCommand.Accept(identity, percentage))
     fun declineDropSet(identity: RestActionIdentity) = workoutSessionManager.applyRestTransition(RestTransitionCommand.Decline(identity))
@@ -1367,6 +1368,7 @@ class MainViewModel(
     fun hasPreviousStep(exerciseIndex: Int, setIndex: Int): Boolean = workoutSessionManager.hasPreviousStep(exerciseIndex, setIndex)
     fun setReadyPrev() = workoutSessionManager.setReadyPrev()
     fun setReadySkip() = workoutSessionManager.setReadySkip()
+    fun canSkipFromReady(): Boolean = workoutSessionManager.canSkipFromReady()
 
     // ===== Exercise Navigation Delegation =====
 

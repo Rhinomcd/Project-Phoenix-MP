@@ -125,6 +125,7 @@ import projectphoenix.shared.generated.resources.exit_routine_title
 import projectphoenix.shared.generated.resources.rest_set_of
 import projectphoenix.shared.generated.resources.set_ready_set_picker_description
 import projectphoenix.shared.generated.resources.set_ready_set_picker_hint
+import projectphoenix.shared.generated.resources.set_type_repeat
 import projectphoenix.shared.generated.resources.set_type_warmup
 import projectphoenix.shared.generated.resources.set_type_working
 import projectphoenix.shared.generated.resources.target_reps
@@ -154,6 +155,15 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     // Get current state
     val setReadyState = routineFlowState as? RoutineFlowState.SetReady
     val routine = loadedRoutine
+
+    LaunchedEffect(routineFlowState) {
+        if (routineFlowState is RoutineFlowState.Complete) {
+            navController.navigate(NavigationRoutes.RoutineComplete.route) {
+                popUpTo(NavigationRoutes.SetReady.route) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     // If no state/routine, just return early
     // Don't auto-navigate - the caller handles navigation to avoid double-back issues
@@ -228,7 +238,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
 
     // Navigation state - uses superset-aware helpers from ViewModel
     val canGoPrev = viewModel.hasPreviousStep(setReadyState.exerciseIndex, setReadyState.setIndex)
-    val canSkip = viewModel.hasNextStep(setReadyState.exerciseIndex, setReadyState.setIndex)
+    val canSkip = viewModel.canSkipFromReady()
 
     // Stop confirmation dialog
     var showStopConfirmation by remember { mutableStateOf(false) }
@@ -451,7 +461,9 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                             )
                             SetTypeLabel.Working -> Text(
-                                text = stringResource(Res.string.set_type_working),
+                                text = currentExercise.repeatedSetIndex(setReadyState.setIndex)?.let {
+                                    stringResource(Res.string.set_type_repeat, it + 1)
+                                } ?: stringResource(Res.string.set_type_working),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                             )

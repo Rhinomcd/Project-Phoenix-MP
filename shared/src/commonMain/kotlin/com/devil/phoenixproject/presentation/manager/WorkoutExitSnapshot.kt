@@ -12,6 +12,7 @@ import com.devil.phoenixproject.domain.model.EchoLevel
 import com.devil.phoenixproject.domain.model.ForceCurveResult
 import com.devil.phoenixproject.domain.model.JustLiftDefaultsDocument
 import com.devil.phoenixproject.domain.model.ProgramMode
+import com.devil.phoenixproject.domain.model.RackItemBehavior
 import com.devil.phoenixproject.domain.model.RepMetricData
 import com.devil.phoenixproject.domain.model.RoutineExecutionIdentity
 import com.devil.phoenixproject.domain.model.SetEndReason
@@ -426,6 +427,7 @@ internal data class WorkoutExecutionContext(
     val cycleId: String?,
     val cycleDayNumber: Int?,
     val completionFacts: SetExecutionActivationFacts,
+    val rackBehaviorOverrides: Map<String, RackItemBehavior> = emptyMap(),
 )
 
 internal data class PostSaveWorkoutInput(

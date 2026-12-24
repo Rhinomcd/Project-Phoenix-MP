@@ -6,6 +6,8 @@ import com.devil.phoenixproject.domain.model.DropSetEligibilityResult
 import com.devil.phoenixproject.domain.model.LogicalSetKey
 import com.devil.phoenixproject.domain.model.PlannedSetAttemptState
 import com.devil.phoenixproject.domain.model.consumeRepeat
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -33,6 +35,9 @@ sealed interface RestTransitionPlan {
         val sourceCoordinates: Coordinates,
         val plannedSetId: String?,
         val restDurationSeconds: Int,
+        @OptIn(ExperimentalSerializationApi::class)
+        @EncodeDefault(EncodeDefault.Mode.NEVER)
+        val repeatLast: Boolean = false,
     ) : RestTransitionPlan {
         init {
             validateIdentity(transitionId, sourceExecutionId, logicalSetKey, plannedSetId)
@@ -152,6 +157,8 @@ sealed interface RestTransitionCommand {
     data class Decline(
         override val identity: RestActionIdentity,
     ) : RestTransitionCommand
+
+    data class RepeatLast(override val identity: RestActionIdentity) : RestTransitionCommand
 
     data class SkipRest(
         override val identity: RestActionIdentity,
@@ -378,6 +385,12 @@ fun reduceRestTransition(
             is RestTransitionPlan.NormalAdvance,
             is RestTransitionPlan.AcceptedRetry,
             -> RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
+        }
+
+        is RestTransitionCommand.RepeatLast -> when {
+            plan !is RestTransitionPlan.NormalAdvance -> RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
+            plan.repeatLast -> RestTransitionReduction.NoOp(RestTransitionNoOpReason.DUPLICATE_COMMAND)
+            else -> RestTransitionReduction.Changed(plan.copy(repeatLast = true))
         }
 
         is RestTransitionCommand.SkipRest -> when (plan) {

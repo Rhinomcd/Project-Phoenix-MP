@@ -365,6 +365,7 @@ class RestoredRuntimeTimerTest {
             live.dwsm.setReadySkip()
             val ready = assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
             assertEquals(1 to 0, ready.exerciseIndex to ready.setIndex)
+            live.coordinator._completedRoutineSetKeys.value += 0 to 1
             live.dwsm.enterSetReady(0, 2)
             live.dwsm.startSetFromReady()
             runCurrent()
@@ -506,6 +507,55 @@ class RestoredRuntimeTimerTest {
         } finally {
             live.cleanup()
             fresh.cleanup()
+        }
+    }
+
+    @Test
+    fun `skipping a repeat of the last set finishes the routine`() = runTest {
+        val live = setReadyDWSM(WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 1))
+        try {
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val id = assertNotNull(finishToRest(live).restTransitionPlan).actionIdentity()
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+            assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
+            assertTrue(live.dwsm.canSkipFromReady())
+            live.dwsm.setReadySkip()
+            runCurrent()
+            assertIs<RoutineFlowState.Complete>(live.coordinator.routineFlowState.value)
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
+    fun `repeating clears the rack edit for the upcoming set`() = runTest {
+        val base = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
+        val live = setReadyDWSM(base)
+        try {
+            live.fakeEquipmentRackRepo.saveItems(listOf(RackItem(id = "assist", name = "Band", weightKg = 10f)))
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val id = assertNotNull(finishToRest(live).restTransitionPlan).actionIdentity()
+            live.dwsm.updateActiveRackSelection(listOf("assist"))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            finishToRest(live)
+            advanceTimeBy(61_000)
+            runCurrent()
+            assertEquals(1, live.coordinator.currentSetIndex.value)
+            assertEquals(emptyList(), live.coordinator.activeRackItemIds.value)
+        } finally {
+            live.cleanup()
         }
     }
 
@@ -805,6 +855,59 @@ class RestoredRuntimeTimerTest {
             val ready = assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
             assertEquals(0 to 1, ready.exerciseIndex to ready.setIndex)
             assertEquals(sent, live.fakeBleRepo.commandsReceived.size)
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
+    fun `a single exercise rest that ran out behind a dialog waits for Skip Rest`() = runTest {
+        val source = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
+        val live = setReadyDWSM(source.copy(id = DefaultWorkoutSessionManager.TEMP_SINGLE_EXERCISE_PREFIX + "x"))
+        try {
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            live.coordinator._repCount.value = RepCount(workingReps = 8, isWarmupComplete = true)
+            val engine = live.activeSessionEngine
+            engine.handleSetCompletion(engine.currentExecutionLeaseForTest(), SetEndReason.TARGET_REPS_REACHED)
+            advanceTimeBy(1_000)
+            live.dwsm.proceedFromSummary()
+            advanceTimeBy(1_000)
+            live.dwsm.setRestHold(RestHold.DIALOG, true)
+            advanceTimeBy(90_000)
+            live.dwsm.setRestHold(RestHold.DIALOG, false)
+            advanceTimeBy(5_000)
+            assertIs<WorkoutState.Resting>(live.coordinator.workoutState.value)
+            live.dwsm.skipRest()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertIs<WorkoutState.Active>(live.coordinator.workoutState.value)
+            assertEquals(1, live.coordinator.currentSetIndex.value)
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
+    fun `an exercise is completed by its last open set, not its last numbered one`() = runTest {
+        val live = setReadyDWSM(WorkoutStateFixtures.createTestRoutine(exerciseCount = 3, setsPerExercise = 2))
+        try {
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.enterSetReady(0, 1)
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            finishToRest(live)
+            assertEquals(emptySet(), live.coordinator.completedExercises.value, "set 1 is still open")
+            live.dwsm.chooseNextSet(0, 0)
+            advanceTimeBy(61_000)
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            finishToRest(live)
+            assertEquals(setOf(0), live.coordinator.completedExercises.value)
         } finally {
             live.cleanup()
         }

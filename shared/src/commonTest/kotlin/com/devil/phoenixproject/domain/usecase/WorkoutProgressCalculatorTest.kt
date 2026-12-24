@@ -175,4 +175,13 @@ class WorkoutProgressCalculatorTest {
         assertEquals(1, inWarmup.remainingRoutine.exercises.first { it.id == "re3" }.warmupSets.size)
         assertEquals(9, inWarmup.setsLeft)
     }
+
+    @Test
+    fun setsDoneOutOfOrderLeaveTheEarlierOnesToDo() {
+        val done = setOf(0 to 0, 3 to 2)
+        val p = WorkoutProgressCalculator.compute(sixExercises, 2, 2, setOf(0), emptySet(), completedSets = done)
+        assertEquals(16, p.setsLeft)
+        assertEquals(listOf(2, 3, 3, 2, 3, 3), p.remainingRoutine.exercises.map { it.sets })
+        assertEquals(62, p.upcoming.first().remaining.setRestSeconds.first())
+    }
 }

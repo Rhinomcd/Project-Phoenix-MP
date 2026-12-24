@@ -56,9 +56,10 @@ import com.devil.phoenixproject.domain.usecase.WorkoutProgressCalculator
 import org.jetbrains.compose.resources.stringResource
 import projectphoenix.shared.generated.resources.Res
 import projectphoenix.shared.generated.resources.cd_back
+import projectphoenix.shared.generated.resources.cd_workout_list_done
+import projectphoenix.shared.generated.resources.cd_workout_list_next
+import projectphoenix.shared.generated.resources.cd_workout_list_repeat
 import projectphoenix.shared.generated.resources.cd_workout_list_set
-import projectphoenix.shared.generated.resources.cd_workout_list_set_done
-import projectphoenix.shared.generated.resources.cd_workout_list_set_next
 import projectphoenix.shared.generated.resources.progress_compact
 import projectphoenix.shared.generated.resources.progress_full
 import projectphoenix.shared.generated.resources.progress_hours
@@ -92,7 +93,7 @@ fun rememberWorkoutProgress(
     completedExercises: Set<Int>,
     skippedExercises: Set<Int>,
     warmupSetIndex: Int = -1,
-    completedSets: Set<Pair<Int, Int>> = emptySet(),
+    completedSets: Set<Pair<Int, Int>>? = null,
     /** Seconds for the remaining work, or null for no estimate. Supplied by the app wiring. */
     estimateSeconds: suspend (Routine) -> Int? = { null },
 ): WorkoutProgressState? {
@@ -232,8 +233,9 @@ internal fun WorkoutList(
     onChooseSet: ((exerciseIndex: Int, setIndex: Int) -> Unit)?,
     onEndWorkout: (() -> Unit)?,
 ) {
-    // Open on the exercise that is up, with the one before it in view.
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (plan.indexOfFirst { it.isNext } - 1).coerceAtLeast(0))
+    // Open on the exercise that is up, or the last one worked on, with the one before it in view.
+    val focus = plan.indexOfFirst { it.isNext }.takeIf { it >= 0 } ?: plan.indexOfLast { exercise -> exercise.sets.any { it.isDone } }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (focus - 1).coerceAtLeast(0))
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
         Text(
             stringResource(Res.string.workout_list_title),
@@ -311,14 +313,12 @@ private fun WorkoutListExercise(item: WorkoutPlanExercise, onChooseSet: ((Int) -
 @Composable
 private fun WorkoutListSet(set: WorkoutPlanSet, onChooseSet: ((Int) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
-    val label = stringResource(
-        when {
-            set.isNext -> Res.string.cd_workout_list_set_next
-            set.isDone -> Res.string.cd_workout_list_set_done
-            else -> Res.string.cd_workout_list_set
-        },
-        set.number,
-    )
+    val label = listOfNotNull(
+        stringResource(Res.string.cd_workout_list_set, set.number),
+        if (set.isRepeat) stringResource(Res.string.cd_workout_list_repeat) else null,
+        if (set.isDone) stringResource(Res.string.cd_workout_list_done) else null,
+        if (set.isNext) stringResource(Res.string.cd_workout_list_next) else null,
+    ).joinToString(", ")
     Surface(
         onClick = { onChooseSet?.invoke(set.setIndex) },
         enabled = onChooseSet != null,

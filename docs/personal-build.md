@@ -35,11 +35,11 @@ The donate card, Phoenix Portal link and the Hevy/Liftosaur cards are removed fr
 The workout list (`WorkoutListSheet`, built by `WorkoutPlan`) is the one place to move between sets of a routine. Back, the header on rest and set summary, and the progress line on Set Ready and the live HUD all open it. It is read-only while a set runs, during a restored rest and while a drop set offer is open. Single Exercise and Just Lift have no list.
 
 - **During rest**, `chooseNextSet` sends `RestTransitionCommand.ChooseNext`, which stores `NormalAdvance.destination` in the saved rest. The clock, the source set and every completion mark stay as they are. `null` follows the routine again and also undoes a queued repeat. Choosing the set just finished queues a repeat.
-- **From the summary**, the choice is applied to the saved rest when its clock starts.
-- **A set the user chose never starts itself.** It opens Set Ready even with autoplay on, because its setup can differ. The same happens when rest runs out behind a sheet or dialog: hold it with `setRestHold` for anything that covers the rest screen.
+- **From the summary**, the choice is passed to the rest and applied to its saved plan before the clock starts.
+- **A set the user chose never starts itself.** It opens Set Ready even with autoplay on, because its setup can differ. The same happens when rest runs out behind a sheet or dialog: hold it with `setRestHold` for anything that covers the rest screen. An accepted drop set and Single Exercise have no Set Ready to open, so they stay at 0:00 until Skip Rest.
 - **A finished set** gets a repeat with its own set number (`prepareChosenSet`), because history collapses attempts that share one.
 - **Afterwards** the routine continues forward and passes over finished sets. It never wraps back. The last summary offers the sets not done.
-- Only finished sets complete an exercise, and only **Skip Exercise** skips one.
+- An exercise is complete when every planned set is done, in any order. Only **Skip Exercise** skips one.
 - Back from Set Ready goes to the overview when it is on the back stack. A resumed workout has none, so back opens the list. Starting from the overview resumes the exercise at its first unfinished set.
 
 ## Apple Watch workout (iOS)

@@ -424,15 +424,13 @@ fun EnhancedMainScreen(
                                     IconButton(
                                         onClick = {
                                             when (currentRoute) {
-                                                NavigationRoutes.RoutineOverview.route -> {
+                                                NavigationRoutes.RoutineOverview.route,
+                                                NavigationRoutes.SetReady.route,
+                                                -> {
                                                     // Action is null during registration race windows (first
                                                     // frame / nav-out); fall back so the tap is never swallowed.
                                                     topBarBackAction?.invoke() ?: navController.navigateUp()
                                                 }
-
-                                                // Set Ready may have no overview behind it, so only the screen
-                                                // knows where back goes. Popping blindly would leave the workout.
-                                                NavigationRoutes.SetReady.route -> topBarBackAction?.invoke()
 
                                                 else -> {
                                                     if (topBarBackAction != null) {

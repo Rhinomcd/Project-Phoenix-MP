@@ -314,11 +314,8 @@ class WorkoutCoordinator(
     /** What is open over the rest screen. Rest autoplay waits at 0 while this is not empty. */
     internal val restHolds = MutableStateFlow<Set<RestHold>>(emptySet())
 
-    /** A hold outlasted the clock: closing it opens Set Ready instead of starting the machine. */
+    /** A hold outlasted the clock, so the next set waits for the user instead of starting itself. */
     internal var restHeldPastZero: Boolean = false
-
-    /** The set chosen on the summary, carried into the rest that follows it. */
-    internal var chosenAfterSummary: RestTransitionPlan.Coordinates? = null
 
     internal val _sessionBodyweightState = MutableStateFlow(SessionBodyweightState())
     val sessionBodyweightState: StateFlow<SessionBodyweightState> = _sessionBodyweightState.asStateFlow()

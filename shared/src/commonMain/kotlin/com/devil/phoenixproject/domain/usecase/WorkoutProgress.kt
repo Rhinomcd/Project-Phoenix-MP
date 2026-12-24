@@ -48,8 +48,11 @@ object WorkoutProgressCalculator {
         skippedExercises: Set<Int>,
         /** -1 once warm-ups are done or when the exercise has none. */
         currentWarmupSetIndex: Int = -1,
-        /** Finished sets as (exercise index, set index): sets can be done in any order. */
-        completedSets: Set<Pair<Int, Int>> = emptySet(),
+        /**
+         * Finished sets as (exercise index, set index). With them, what is left is every other set of
+         * an exercise not skipped, in whatever order they were done. Null counts on from the current set.
+         */
+        completedSets: Set<Pair<Int, Int>>? = null,
     ): WorkoutProgress {
         val exercises = routine.exercises
         val current = exercises.getOrNull(currentExerciseIndex)
@@ -60,15 +63,17 @@ object WorkoutProgressCalculator {
 
         val upcoming = exercises.mapIndexedNotNull { index, exercise ->
             val isCurrent = index == currentExerciseIndex
-            if (!isCurrent && (index in skippedExercises || index in completedExercises)) return@mapIndexedNotNull null
-            val first = firstRemainingIndex(exercise, isCurrent, current, round)
+            val finished = completedSets == null && index in completedExercises
+            if (!isCurrent && (index in skippedExercises || finished)) return@mapIndexedNotNull null
+            val done = completedSets?.filter { it.first == index }?.map { it.second }?.toSet()
+            val first = if (done == null) firstRemainingIndex(exercise, isCurrent, current, round) else 0
             val remaining = exercise.remainingWork(
                 first = first,
                 activeIndex = currentSetIndex.takeIf { isCurrent },
-                completed = completedSets.filter { it.first == index }.map { it.second }.toSet(),
+                completed = done,
                 keepWarmupsFrom = when {
                     isCurrent -> if (currentWarmupSetIndex >= 0) currentWarmupSetIndex else Int.MAX_VALUE
-                    first > 0 -> Int.MAX_VALUE
+                    first > 0 || !done.isNullOrEmpty() -> Int.MAX_VALUE
                     else -> 0
                 },
             )
@@ -120,14 +125,18 @@ object WorkoutProgressCalculator {
         return first.coerceIn(0, exercise.sets)
     }
 
-    private fun RoutineExercise.remainingWork(first: Int, activeIndex: Int?, completed: Set<Int>, keepWarmupsFrom: Int): RoutineExercise {
-        val remainingIndices = (first until sets).mapNotNull { index ->
-            when {
-                repeatedSetIndex(index) != null -> null
-                index == first && activeIndex != null && activeIndex in setReps.indices -> activeIndex
-                index in completed -> null
-                else -> index
+    private fun RoutineExercise.remainingWork(first: Int, activeIndex: Int?, completed: Set<Int>?, keepWarmupsFrom: Int): RoutineExercise {
+        val remainingIndices = if (completed == null) {
+            (first until sets).mapNotNull { index ->
+                when {
+                    repeatedSetIndex(index) != null -> null
+                    index == first && activeIndex != null && activeIndex in setReps.indices -> activeIndex
+                    else -> index
+                }
             }
+        } else {
+            val open = setReps.indices.filter { repeatedSetIndex(it) == null && it !in completed && it != activeIndex }
+            listOfNotNull(activeIndex?.takeIf { it in setReps.indices }) + open
         }
         val next = remainingIndices.firstOrNull() ?: first
         fun <T> List<T>.remaining() = remainingIndices.filter { it in indices }.map { this[it] }

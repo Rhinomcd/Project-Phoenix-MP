@@ -105,6 +105,7 @@ import projectphoenix.shared.generated.resources.voice_stop_reason_start_failed
 import projectphoenix.shared.generated.resources.voice_stop_unavailable_chip
 import projectphoenix.shared.generated.resources.voice_stop_unavailable_snackbar
 import projectphoenix.shared.generated.resources.workout_list_choose
+import projectphoenix.shared.generated.resources.workout_list_choose_after_rest
 import projectphoenix.shared.generated.resources.workout_list_choose_now
 import projectphoenix.shared.generated.resources.workout_list_drop_set
 import projectphoenix.shared.generated.resources.workout_list_during_set
@@ -185,7 +186,18 @@ fun ActiveWorkoutScreen(
     val isCovered = showExitConfirmation || showWorkoutList
     DisposableEffect(isCovered) {
         viewModel.setRestHold(RestHold.DIALOG, isCovered)
-        onDispose { if (isCovered) viewModel.setRestHold(RestHold.DIALOG, false) }
+        onDispose {}
+    }
+    // Leaving the screen always releases the hold, even one taken in the frame it left.
+    DisposableEffect(Unit) {
+        onDispose { viewModel.setRestHold(RestHold.DIALOG, false) }
+    }
+    // Taken on the tap itself: by the next frame the clock may have run out.
+    val holdAutoAdvance: () -> Unit = remember(viewModel) {
+        {
+            viewModel.setRestHold(RestHold.DIALOG, true)
+            if (viewModel.workoutState.value is WorkoutState.SetSummary) viewModel.cancelSummaryAutoAdvance()
+        }
     }
     val isOnSummary = workoutState is WorkoutState.SetSummary
     LaunchedEffect(isCovered, isOnSummary) {
@@ -301,7 +313,7 @@ fun ActiveWorkoutScreen(
             val workoutStateValue = viewModel.workoutState.value
             val betweenSets = workoutStateValue is WorkoutState.Resting || workoutStateValue is WorkoutState.SetSummary
             if (betweenSets && viewModel.loadedRoutine.value.hasWorkoutList) {
-                viewModel.setRestHold(RestHold.DIALOG, true)
+                holdAutoAdvance()
                 showWorkoutList = true
                 return
             }
@@ -312,6 +324,7 @@ fun ActiveWorkoutScreen(
                 workoutStateValue is WorkoutState.SetSummary ||
                 workoutStateValue is WorkoutState.BodyweightRepEntry
             if (isWorkoutActive) {
+                holdAutoAdvance()
                 showExitConfirmation = true
             } else {
                 navController.navigateUp()
@@ -552,7 +565,7 @@ fun ActiveWorkoutScreen(
             onRetryWorkoutTeardown = { viewModel.retryWorkoutTeardown() },
             onReconnectWorkoutTeardown = { viewModel.reconnectWorkoutTeardown() },
             onStopWorkout = {
-                viewModel.setRestHold(RestHold.DIALOG, true)
+                holdAutoAdvance()
                 showExitConfirmation = true
             },
             onAddSet = viewModel::addSetDuringWorkout,
@@ -563,7 +576,7 @@ fun ActiveWorkoutScreen(
             stepBefore = viewModel::stepBefore,
             stepAfter = viewModel::stepAfter,
             onOpenWorkoutList = {
-                viewModel.setRestHold(RestHold.DIALOG, true)
+                holdAutoAdvance()
                 showWorkoutList = true
             },
             onSkipRestWithIdentity = { identity -> viewModel.skipRest(identity) },
@@ -651,6 +664,7 @@ fun ActiveWorkoutScreen(
             else -> (resting.nextExerciseIndex ?: currentExerciseIndex) to resting.currentSet
         }
         val note = when {
+            isOnSummary && autoplayEnabled -> Res.string.workout_list_choose_after_rest
             isOnSummary -> Res.string.workout_list_choose_now
             resting == null -> Res.string.workout_list_during_set
             resting.isRestored -> Res.string.workout_list_restored
@@ -663,7 +677,7 @@ fun ActiveWorkoutScreen(
                 WorkoutPlan.of(listedRoutine, completedSets, next, skippedExercises)
             },
             note = stringResource(note),
-            onChooseSet = if (note != Res.string.workout_list_choose && note != Res.string.workout_list_choose_now) null else {
+            onChooseSet = if (!isOnSummary && note != Res.string.workout_list_choose) null else {
                 { exercise, set ->
                     viewModel.chooseNextSet(exercise, set)
                     showWorkoutList = false

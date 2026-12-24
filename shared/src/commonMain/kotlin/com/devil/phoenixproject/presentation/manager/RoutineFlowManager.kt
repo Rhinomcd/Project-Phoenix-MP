@@ -590,12 +590,21 @@ class RoutineFlowManager(
         return exerciseIndex to exercise.sets
     }
 
+    /** Whether every planned set of the exercise is done, in whatever order. [justDone] counts as done. */
+    fun isExerciseFinished(exerciseIndex: Int, justDone: Int? = null): Boolean {
+        val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(exerciseIndex) ?: return false
+        val planned = exercise.setReps.indices.filter { exercise.repeatedSetIndex(it) == null }
+        return planned.isNotEmpty() &&
+            planned.all { it == justDone || (exerciseIndex to it) in coordinator._completedRoutineSetKeys.value }
+    }
+
     /** Open Set Ready on a chosen set. Warm-ups run only before an exercise's first finished set. */
-    fun openChosenSet(exerciseIndex: Int, setIndex: Int) {
-        val (index, set) = prepareChosenSet(exerciseIndex, setIndex) ?: return
+    fun openChosenSet(exerciseIndex: Int, setIndex: Int): Boolean {
+        val (index, set) = prepareChosenSet(exerciseIndex, setIndex) ?: return false
         val started = coordinator._completedRoutineSetKeys.value.any { it.first == index }
         enterSetReady(index, set, reinitializeWarmups = !started)
         if (started || set != 0) coordinator._currentWarmupSetIndex.value = -1
+        return true
     }
 
     /** Where to pick an exercise up again: the set already on screen, else its first unfinished set. */
@@ -1952,12 +1961,7 @@ class RoutineFlowManager(
 
         // Leaving an exercise says nothing about its other sets: only finished sets complete it.
         val leaving = coordinator._currentExerciseIndex.value
-        val planned = routine.exercises.getOrNull(leaving)?.let { exercise ->
-            exercise.setReps.indices.filter { exercise.repeatedSetIndex(it) == null }
-        }.orEmpty()
-        if (planned.isNotEmpty() && planned.all { (leaving to it) in coordinator._completedRoutineSetKeys.value }) {
-            markExerciseCompleted(leaving)
-        }
+        if (isExerciseFinished(leaving)) markExerciseCompleted(leaving)
 
         // Cancel any active timers
         coordinator.restTimerJob?.cancel()

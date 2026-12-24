@@ -1126,7 +1126,7 @@ class MainViewModel(
     fun swapExercise(exerciseIndex: Int, replacement: com.devil.phoenixproject.domain.model.Exercise?): Boolean =
         workoutSessionManager.swapExercise(exerciseIndex, replacement)
 
-    /** The swap picker is open or closed: while open, rest autoplay waits at 0. */
+    /** Something covers the rest screen (true) or no longer does: while it does, no set starts by itself. */
     fun setRestHold(hold: RestHold, open: Boolean) = workoutSessionManager.setRestHold(hold, open)
     fun chooseNextSet(exerciseIndex: Int, setIndex: Int) = workoutSessionManager.chooseNextSet(exerciseIndex, setIndex)
     fun followRoutine() = workoutSessionManager.followRoutine()
@@ -1373,11 +1373,11 @@ class MainViewModel(
     fun stepBefore(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>? = workoutSessionManager.stepBefore(exerciseIndex, setIndex)
     fun setReadyPrev() = workoutSessionManager.setReadyPrev()
     fun setReadySkip() = workoutSessionManager.setReadySkip()
+    fun canSkipFromReady(): Boolean = workoutSessionManager.canSkipFromReady()
 
     // ===== Exercise Navigation Delegation =====
 
     fun advanceToNextExercise() = workoutSessionManager.advanceToNextExercise()
-    fun jumpToExercise(index: Int) = workoutSessionManager.jumpToExercise(index)
     fun skipCurrentExercise() = workoutSessionManager.skipCurrentExercise()
 
     // ===== Weight Adjustment Delegation =====

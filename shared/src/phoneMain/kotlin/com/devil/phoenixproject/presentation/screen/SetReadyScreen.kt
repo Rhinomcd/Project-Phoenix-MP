@@ -161,6 +161,15 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
     val setReadyState = routineFlowState as? RoutineFlowState.SetReady
     val routine = loadedRoutine
 
+    LaunchedEffect(routineFlowState) {
+        if (routineFlowState is RoutineFlowState.Complete) {
+            navController.navigate(NavigationRoutes.RoutineComplete.route) {
+                popUpTo(NavigationRoutes.SetReady.route) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     // If no state/routine, just return early
     // Don't auto-navigate - the caller handles navigation to avoid double-back issues
     if (setReadyState == null || routine == null) {
@@ -234,7 +243,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
 
     // Navigation state - uses superset-aware helpers from ViewModel
     val canGoPrev = viewModel.stepBefore(setReadyState.exerciseIndex, setReadyState.setIndex) != null
-    val canSkip = viewModel.stepAfter(setReadyState.exerciseIndex, setReadyState.setIndex) != null
+    val canSkip = viewModel.canSkipFromReady()
 
     // Stop confirmation dialog
     var showStopConfirmation by remember { mutableStateOf(false) }

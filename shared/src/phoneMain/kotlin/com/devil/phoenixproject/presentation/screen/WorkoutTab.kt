@@ -256,16 +256,13 @@ fun WorkoutTab(
     val restingState = workoutState as? WorkoutState.Resting
     val progressExerciseIndex = restingState?.nextExerciseIndex ?: currentExerciseIndex
     val movingToAnotherExercise = restingState != null && progressExerciseIndex != currentExerciseIndex
-    // Moving within a superset (A1 -> B1) is not finishing A; the calculator counts rounds.
-    val currentSupersetId = loadedRoutine?.exercises?.getOrNull(currentExerciseIndex)?.supersetId
-    val nextSupersetId = loadedRoutine?.exercises?.getOrNull(progressExerciseIndex)?.supersetId
-    val leavingExercise = movingToAnotherExercise && (currentSupersetId == null || currentSupersetId != nextSupersetId)
     val workoutProgress = rememberWorkoutProgress(
         routine = loadedRoutine,
         exerciseIndex = progressExerciseIndex,
         setIndex = restingState?.currentSet ?: currentSetIndex,
-        completedExercises = if (leavingExercise) completedExercises + currentExerciseIndex else completedExercises,
-        skippedExercises = skippedExercises,
+        completedExercises = completedExercises,
+        // Choosing a set of a skipped exercise brings the exercise back.
+        skippedExercises = skippedExercises - progressExerciseIndex,
         // Resting before an exercise's first set: its warm-ups (if any) still come first.
         warmupSetIndex = when {
             restingState == null -> currentWarmupSetIndex
@@ -386,12 +383,12 @@ fun WorkoutTab(
                 .then(if (hostsPinnedFooterCard) Modifier else Modifier.verticalScroll(scrollState)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            val isResting = workoutState is WorkoutState.Resting
-            if (hasWorkoutList && workoutProgress != null && (isResting || workoutState is WorkoutState.SetSummary)) {
+            val hasUpcomingSet = restingState?.isLastExercise == false
+            if (hasWorkoutList && workoutProgress != null && (restingState != null || workoutState is WorkoutState.SetSummary)) {
                 WorkoutHeader(
                     progress = workoutProgress.progress,
-                    setsLeft = setsNotDone,
-                    minutesLeft = workoutProgress.minutesLeft.takeIf { isResting && setsNotDone > 0 },
+                    setsLeft = if (hasUpcomingSet) workoutProgress.progress.setsLeft else setsNotDone,
+                    minutesLeft = workoutProgress.minutesLeft.takeIf { hasUpcomingSet },
                     onOpen = actions::onOpenWorkoutList,
                 )
             }
@@ -497,7 +494,7 @@ fun WorkoutTab(
                         } else {
                             val currentExercise = routine.exercises.getOrNull(currentExerciseIndex)
                             val isLastSetOfExercise = currentExercise != null &&
-                                currentSetIndex >= currentExercise.setReps.size - 1
+                                currentExercise.isLastPlannedSet(currentSetIndex)
 
                             when {
                                 // Issue #1018: terminal is the session query
@@ -749,6 +746,8 @@ fun WorkoutTab(
                             onDispose { actions.onSwapPickerOpenChanged(false) }
                         }
                     }
+                    // The tap takes the hold before the sheet composes, so release it here too.
+                    DisposableEffect(swapIndex) { onDispose { actions.onSwapPickerOpenChanged(false) } }
                     if (showSwapSheet && nextExercise != null && swapIndex != null) {
                         ExerciseSwapSheet(
                             routineExercise = nextExercise,

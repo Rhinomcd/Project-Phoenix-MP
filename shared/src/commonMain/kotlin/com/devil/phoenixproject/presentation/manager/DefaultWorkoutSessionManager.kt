@@ -46,6 +46,7 @@ import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.model.WorkoutState
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.devil.phoenixproject.domain.model.elapsedRealtimeMillis
+import com.devil.phoenixproject.domain.usecase.WorkoutPlan
 import com.devil.phoenixproject.domain.usecase.ApplyEquipmentRackLoadUseCase
 import com.devil.phoenixproject.domain.usecase.ApplyRoutineModifierUseCase
 import com.devil.phoenixproject.domain.usecase.DropSetEligibilityPolicy
@@ -527,6 +528,7 @@ class DefaultWorkoutSessionManager(
             )
             override fun prepareChosenSet(exerciseIndex: Int, setIndex: Int) =
                 routineFlowManager.prepareChosenSet(exerciseIndex, setIndex)
+            override fun openChosenSet(exerciseIndex: Int, setIndex: Int) = routineFlowManager.openChosenSet(exerciseIndex, setIndex)
             override fun skipCurrentExerciseAndEnterNextStep(): Boolean = routineFlowManager.skipCurrentExerciseAndEnterNextStep()
             override fun showRoutineComplete() = routineFlowManager.showRoutineComplete()
             override fun getCurrentExercise(): RoutineExercise? = routineFlowManager.getCurrentExercise()
@@ -1087,7 +1089,24 @@ class DefaultWorkoutSessionManager(
     fun skipCurrentExercise() = routineFlowManager.skipCurrentExercise()
     fun logRpeForCurrentSet(rpe: Int) = routineFlowManager.logRpeForCurrentSet(rpe)
     fun setReadyPrev() = leavingSetReady(routineFlowManager::setReadyPrev)
-    fun setReadySkip() = leavingSetReady(routineFlowManager::setReadySkip)
+    fun setReadySkip() {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return
+        if (isRepeatAfterTheLastSet(ready)) activeSessionEngine.completeRoutineFromReady() else leavingSetReady(routineFlowManager::setReadySkip)
+    }
+
+    /** Whether Set Ready's next arrow has somewhere to go. Skipping a repeat of the last set finishes the routine. */
+    fun canSkipFromReady(): Boolean {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return false
+        return stepAfter(ready.exerciseIndex, ready.setIndex) != null || isRepeatAfterTheLastSet(ready)
+    }
+
+    private fun isRepeatAfterTheLastSet(ready: RoutineFlowState.SetReady): Boolean {
+        val routine = coordinator._loadedRoutine.value ?: return false
+        if (routine.exercises.getOrNull(ready.exerciseIndex)?.repeatedSetIndex(ready.setIndex) == null) return false
+        // With sets still open the workout list is the way on; finishing here would drop them silently.
+        val plan = WorkoutPlan.of(routine, coordinator._completedRoutineSetKeys.value, next = null, skipped = coordinator._skippedExercises.value)
+        return stepAfter(ready.exerciseIndex, ready.setIndex) == null && WorkoutPlan.setsNotDone(plan) == 0
+    }
 
     // ===== Step Navigation — delegated to RoutineFlowManager =====
 
@@ -1353,9 +1372,7 @@ class DefaultWorkoutSessionManager(
                     coordinator._currentExerciseIndex.value,
                     coordinator._currentSetIndex.value,
                 )
-                coordinator.chosenAfterSummary =
-                    RestTransitionPlan.Coordinates(exerciseIndex, setIndex).takeUnless { step == planned }
-                proceedFromSummary()
+                proceedFromSummary(chosen = step.takeUnless { it == planned })
             }
 
             is WorkoutState.Idle -> leavingSetReady { routineFlowManager.openChosenSet(exerciseIndex, setIndex) }
@@ -1419,10 +1436,12 @@ class DefaultWorkoutSessionManager(
      * This is orchestration: reads both routine state AND workout state to decide the next action.
      * Stays in DWSM because it coordinates between RoutineFlowManager and ActiveSessionEngine.
      */
-    fun proceedFromSummary() {
+    fun proceedFromSummary() = proceedFromSummary(chosen = null)
+
+    private fun proceedFromSummary(chosen: Pair<Int, Int>?) {
         val lease = activeSessionEngine.currentExecutionLeaseOrNull()
         val completion = lease?.let(activeSessionEngine::claimedCompletion)
-        proceedFromSummaryFor(lease, completion)
+        proceedFromSummaryFor(lease, completion, chosen)
     }
 
     internal fun proceedFromSummary(completion: SetExecutionCompletion) {
@@ -1439,6 +1458,8 @@ class DefaultWorkoutSessionManager(
     private fun proceedFromSummaryFor(
         expectedLease: ExecutionLease?,
         completion: SetExecutionCompletion? = null,
+        /** Do this set after the rest instead of the routine's next one. */
+        chosen: Pair<Int, Int>? = null,
     ) {
         if (expectedLease != null && !activeSessionEngine.isCurrentExecution(expectedLease)) return
         // Issue #355: Atomic guard to prevent duplicate calls on iOS.
@@ -1481,9 +1502,10 @@ class DefaultWorkoutSessionManager(
 
                 if (routine != null && !isJustLift) {
                     val index = coordinator._currentExerciseIndex.value
-                    val exercise = routine.exercises.getOrNull(index)
                     val summary = coordinator._workoutState.value as? WorkoutState.SetSummary
-                    if (exercise?.isLastPlannedSet(coordinator._currentSetIndex.value) == true && (summary?.workingReps ?: 0) > 0) {
+                    if (routineFlowManager.isExerciseFinished(index, justDone = coordinator._currentSetIndex.value) &&
+                        (summary?.workingReps ?: 0) > 0
+                    ) {
                         coordinator._completedExercises.value = coordinator._completedExercises.value + index
                         coordinator._skippedExercises.value = coordinator._skippedExercises.value - index
                     }
@@ -1491,10 +1513,9 @@ class DefaultWorkoutSessionManager(
                     // Persist the transition before looking up a successor, even with autoplay off.
                     if (completion?.routineIdentity != null) {
                         coordinator._currentSetRpe.value = null
-                        activeSessionEngine.startRestTimer(completion)
+                        activeSessionEngine.startRestTimer(completion, chosen)
                         return@launch
                     }
-                    coordinator.chosenAfterSummary = null
 
                     // Check if there are ANY more steps using superset-aware navigation
                     restTransitionNavigationLookupsForTest++

@@ -1732,7 +1732,11 @@ class ActiveSessionEngine(
         )
         restoredTeardownRetryOwner = guardOwner
         val routine = preparation.postRestoreRoutine ?: preparation.resolvedRoutine
-        val next = plan.normalAdvanceOrNull?.queuedStep
+        // The routine may have been edited since: a chosen set that is gone falls back to the plan.
+        val queued = plan.normalAdvanceOrNull?.queuedStep?.takeIf { (exercise, set) ->
+            routine.exercises.getOrNull(exercise)?.setReps?.indices?.contains(set) == true
+        }
+        val next = queued
             ?: flowDelegate?.getNextStepForRecovery(routine, document.sourceExerciseIndex, document.sourceSetIndex)
         val upcoming = next?.let { routine.exercises.getOrNull(it.first) }
         val upcomingSet = next?.second ?: 0
@@ -1745,7 +1749,7 @@ class ActiveSessionEngine(
             nextExerciseIndex = next?.first,
             isRestored = true,
             repeatQueued = plan is RestTransitionPlan.NormalAdvance && plan.repeatLast,
-            nextSetChosen = plan.normalAdvanceOrNull?.destination != null,
+            nextSetChosen = queued != null && plan.normalAdvanceOrNull?.destination != null,
             restoredNextWeightPerCableKg = upcoming?.let { resolveOccurrenceSetWeight(it, upcomingSet) },
         )
         beforeRestoredRoutineFlowPublicationForTest?.invoke()
@@ -1915,7 +1919,7 @@ class ActiveSessionEngine(
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.LIVE_IDENTITY_MISMATCH)
             }
             if (command is RestTransitionCommand.RepeatLast &&
-                (coordinator._workoutState.value !is WorkoutState.Resting || !canRepeatLastSet(document)) ||
+                (!isBetweenSets() || !canRepeatLastSet(document)) ||
                 command is RestTransitionCommand.ChooseNext && !canChooseNextSet(command.destination)
             ) {
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.COMMAND_STATE_MISMATCH)
@@ -1980,6 +1984,10 @@ class ActiveSessionEngine(
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.AUTHORITY_CHANGED)
             }
             setActiveRuntimeDocument(updatedDocument)
+            // Changing what is next clears every edit to the set that was up, its rack selection included.
+            if (command is RestTransitionCommand.RepeatLast || command is RestTransitionCommand.ChooseNext) {
+                currentRestRackTarget()?.let(pendingRestRackSelections::remove)
+            }
             coordinator._restTransitionPlan.value = changed.plan
             if (command is RestTransitionCommand.RepeatLast) {
                 // Rest parameters normally belong to the next lift. Preview the completed command instead.
@@ -2612,10 +2620,9 @@ class ActiveSessionEngine(
         coordinator.restTimerJob?.cancel()
         coordinator.restTimerJob = null
         coordinator._workoutState.value = WorkoutState.Idle
-        val chosen = dispatch.plan.destination?.let { flowDelegate?.prepareChosenSet(it.exerciseIndex, it.setIndex) }
-        if (chosen != null) {
-            flowDelegate?.enterSetReady(chosen.first, chosen.second)
-        } else if (nextStep == null) {
+        val chosen = dispatch.plan.destination
+        if (chosen != null && flowDelegate?.openChosenSet(chosen.exerciseIndex, chosen.setIndex) == true) return true
+        if (nextStep == null) {
             // Issue #1384: durably admit the routine FINALIZE request BEFORE the
             // completion UI / runtime cleanup. Durable local acceptance only.
             if (admitRoutineCompletion(IntervalsFinishReason.NORMAL_FINISH)) {
@@ -2780,6 +2787,11 @@ class ActiveSessionEngine(
             advanceToNextSetInSingleExercise(lease)
         } else {
             val chosen = plan.destination?.let { flowDelegate?.prepareChosenSet(it.exerciseIndex, it.setIndex) }
+            if (chosen != null) {
+                // A finished set runs as a repeat with its own number. Its rest edits go with it.
+                val queued = plan.destination.exerciseIndex to plan.destination.setIndex
+                pendingRestRackSelections.remove(queued)?.let { pendingRestRackSelections[chosen] = it }
+            }
             startNextSetOrExerciseFor(
                 lease,
                 cachedNavigation = if (chosen == null) cachedNavigation else cachedNavigation.copy(nextStep = chosen),
@@ -2794,34 +2806,36 @@ class ActiveSessionEngine(
      */
     fun chooseNextSet(step: Pair<Int, Int>?) {
         val plan = coordinator._restTransitionPlan.value ?: return
-        val normal = plan.normalAdvanceOrNull ?: return
-        val identity = plan.actionIdentity()
-        val chosen = step?.let { RestTransitionPlan.Coordinates(it.first, it.second) }
+        if (plan.normalAdvanceOrNull == null) return
         val planned = cachedTransitionNavigation?.takeIf {
             it.transitionId == plan.transitionId && it.sourceExecutionId == plan.sourceExecutionId
         }?.nextStep
-        applyRestTransition(
-            if (plan is RestTransitionPlan.NormalAdvance && chosen == normal.sourceCoordinates &&
-                activeRuntimeDocument?.let(::canRepeatLastSet) == true
-            ) {
-                RestTransitionCommand.RepeatLast(identity)
-            } else {
-                RestTransitionCommand.ChooseNext(identity, chosen.takeUnless { step == planned })
-            },
-        )
+        applyRestTransition(chooseNextCommand(plan, step.takeUnless { it == planned }))
+    }
+
+    private fun chooseNextCommand(plan: RestTransitionPlan, step: Pair<Int, Int>?): RestTransitionCommand {
+        val chosen = step?.let { RestTransitionPlan.Coordinates(it.first, it.second) }
+        val repeatsLastSet = plan is RestTransitionPlan.NormalAdvance && chosen == plan.sourceCoordinates &&
+            activeRuntimeDocument?.let(::canRepeatLastSet) == true
+        return if (repeatsLastSet) {
+            RestTransitionCommand.RepeatLast(plan.actionIdentity())
+        } else {
+            RestTransitionCommand.ChooseNext(plan.actionIdentity(), chosen)
+        }
     }
 
     /** The plan is saved while the summary shows. Queue the set chosen there before the clock starts. */
-    private suspend fun withSummaryChoice(plan: RestTransitionPlan): RestTransitionPlan {
-        val chosen = coordinator.chosenAfterSummary ?: return plan
-        coordinator.chosenAfterSummary = null
-        val applied = applyRestTransitionAwait(RestTransitionCommand.ChooseNext(plan.actionIdentity(), chosen))
-        return (applied as? RestTransitionReduction.Changed)?.plan ?: plan
+    private suspend fun RestTransitionPlan.withSummaryChoice(step: Pair<Int, Int>?): RestTransitionPlan {
+        if (step == null) return this
+        val applied = applyRestTransitionAwait(chooseNextCommand(this, step))
+        return (applied as? RestTransitionReduction.Changed)?.plan ?: this
     }
 
+    private fun isBetweenSets(): Boolean =
+        coordinator._workoutState.value.let { it is WorkoutState.Resting || it is WorkoutState.SetSummary }
+
     private fun canChooseNextSet(destination: RestTransitionPlan.Coordinates?): Boolean {
-        val betweenSets = coordinator._workoutState.value.let { it is WorkoutState.Resting || it is WorkoutState.SetSummary }
-        if (!betweenSets || isSingleExerciseMode(coordinator)) return false
+        if (!isBetweenSets() || isSingleExerciseMode(coordinator)) return false
         if (destination == null) return true
         val exercise = coordinator._loadedRoutine.value?.exercises?.getOrNull(destination.exerciseIndex) ?: return false
         return destination.setIndex in exercise.setReps.indices
@@ -5386,6 +5400,9 @@ class ActiveSessionEngine(
 
         /** Make a chosen set ready to run and return its coordinates; a finished set gets a repeat of its own. */
         fun prepareChosenSet(exerciseIndex: Int, setIndex: Int): Pair<Int, Int>?
+
+        /** Open Set Ready on a chosen set; false when the routine no longer has it. */
+        fun openChosenSet(exerciseIndex: Int, setIndex: Int): Boolean
 
         /** Skip the current exercise and move to the next available routine step in SetReady */
         fun skipCurrentExerciseAndEnterNextStep(): Boolean
@@ -12771,13 +12788,14 @@ class ActiveSessionEngine(
         startRestTimerFor(lease)
     }
 
-    internal fun startRestTimer(completion: SetExecutionCompletion) {
-        startRestTimerFor(completion.lease, completion)
+    internal fun startRestTimer(completion: SetExecutionCompletion, chosen: Pair<Int, Int>? = null) {
+        startRestTimerFor(completion.lease, completion, chosen)
     }
 
     private fun startRestTimerFor(
         lease: ExecutionLease?,
         completion: SetExecutionCompletion? = null,
+        chosen: Pair<Int, Int>? = null,
     ) {
         if (!hasExpectedAuthority(lease, "rest_timer_start")) return
         coordinator.restHeldPastZero = false
@@ -12796,7 +12814,7 @@ class ActiveSessionEngine(
             val installResult = completion?.routineIdentity?.let {
                 installInitialRestPlan(completion, restDuration)
             }
-            val installedPlan = (installResult as? InitialRestPlanInstallResult.Installed)?.plan?.let { withSummaryChoice(it) }
+            val installedPlan = (installResult as? InitialRestPlanInstallResult.Installed)?.plan?.withSummaryChoice(chosen)
             if (completion?.routineIdentity != null && installResult !is InitialRestPlanInstallResult.Installed) {
                 return@launch
             }
@@ -12848,7 +12866,9 @@ class ActiveSessionEngine(
 
             Logger.d("startRestTimer: restDuration=$restDuration, autoplay=$autoplay, isSingleExercise=$isSingleExercise, summaryCountdownSeconds=${settingsManager.userPreferences.value.summaryCountdownSeconds}")
 
-            if (restDuration == 0 && !deferredTransition) {
+            // Even a zero-second rest waits for whatever covers the screen.
+            val heldAtStart = coordinator.restHolds.value.isNotEmpty()
+            if (restDuration == 0 && !deferredTransition && !heldAtStart) {
                 val canAutomaticallyDispatchPersistedPlan =
                     installedPlan is RestTransitionPlan.NormalAdvance || autoplay
                 if (installedPlan != null && canAutomaticallyDispatchPersistedPlan) {
@@ -12877,7 +12897,7 @@ class ActiveSessionEngine(
             // A manual routine progression still installs the immutable transition,
             // but a resolved normal plan must be durably consumed before publishing a
             // rest screen. Declined and deferred offers deliberately remain in rest.
-            if (restDuration != 0 && !autoplay && installedPlan is RestTransitionPlan.NormalAdvance) {
+            if ((restDuration != 0 || heldAtStart) && !autoplay && installedPlan is RestTransitionPlan.NormalAdvance) {
                 beforePersistedRestTimerActionForTest?.invoke()
                 if (dispatchPersistedRestTimerAction(
                         timerJob = timerJob,
@@ -13087,7 +13107,10 @@ class ActiveSessionEngine(
                     val held = coordinator.restHolds.value.isNotEmpty()
                     if (remainingSeconds > 0) coordinator.restHeldPastZero = false
                     if (expired && held) coordinator.restHeldPastZero = true
-                    if (expired && !held) {
+                    // These two have no Set Ready to open, so after a hold the user ends the rest.
+                    val waitsForUser = coordinator.restHeldPastZero &&
+                        (isSingleExercise || currentPlan is RestTransitionPlan.AcceptedRetry)
+                    if (expired && !held && !waitsForUser) {
                         if (installedPlan != null) {
                             beforePersistedRestTimerActionForTest?.invoke()
                             if (dispatchPersistedRestTimerAction(
@@ -13884,12 +13907,7 @@ class ActiveSessionEngine(
             repCounter.resetCountsOnly()
             resetAutoStopState()
             if (hasExpectedAuthority(lease, "single_exercise_start")) {
-                if (coordinator.restHeldPastZero) {
-                    startWorkoutOrSetReady(lease, autoplay = false, keepRestEdits = true)
-                    coordinator._workoutState.value = WorkoutState.Idle
-                } else {
-                    startWorkout(skipCountdown = true)
-                }
+                startWorkout(skipCountdown = true)
             }
         } else {
             coordinator._workoutState.value = WorkoutState.Completed
@@ -14109,7 +14127,8 @@ class ActiveSessionEngine(
                 }
                 repCounter.reset()
                 // Phase 35C: Initialize warm-up phase for new exercise with warmupSets
-                if (nextSetIdx == 0 && nextExercise.warmupSets.isNotEmpty() && !nextIsBodyweight) {
+                val started = coordinator._completedRoutineSetKeys.value.any { it.first == nextExIdx }
+                if (nextSetIdx == 0 && nextExercise.warmupSets.isNotEmpty() && !nextIsBodyweight && !started) {
                     coordinator._currentWarmupSetIndex.value = 0
                     Logger.d { "Phase 35C: Entering warm-up phase for ${nextExercise.exercise.displayName}: ${nextExercise.warmupSets.size} warm-up sets" }
                 } else {
@@ -14157,37 +14176,45 @@ class ActiveSessionEngine(
             }
             coordinator._userAdjustedWeightDuringRest = false
         } else {
-            pendingRestRackSelections.clear()
-            coordinator._userAdjustedWeightDuringRest = false
-            Logger.d { "startNextSetOrExercise: No more steps - showing routine complete" }
-            val completedCycleId = cachedNavigation?.cycleId ?: coordinator.activeCycleId
-            val completedCycleDayNumber = cachedNavigation?.cycleDayNumber ?: coordinator.activeCycleDayNumber
-            scope.launch { updateCycleProgressIfNeeded(completedCycleId, completedCycleDayNumber) }
-            // Issue #395: Write aggregate health workout BEFORE clearing routine state
-            writeRoutineHealthData()
-            autoBackupRoutineIfEnabled("routine-complete-autoplay")
-            // Issue #1384: the no-next-step autoplay finish durably admits its FINALIZE
-            // request BEFORE the ID reset / runtime cleanup / completion UI. On a local
-            // persistence failure the owning routine state is preserved (no ID reset, no
-            // completion UI) and the admission is retried from the foreground recovery.
-            if (admitRoutineCompletion(IntervalsFinishReason.NORMAL_FINISH)) {
-                supersedeConfigurationInputIntent()
-                // Issue #393: Set Idle BEFORE showRoutineComplete() to prevent race where
-                // routineFlowState=Complete + workoutState=SetSummary causes navigation ping-pong
-                // between EnhancedMainScreen and ActiveWorkoutScreen.
-                coordinator._workoutState.value = WorkoutState.Idle
-                flowDelegate?.showRoutineComplete()
-                executionGuard.mutateConfigurationInputs {
-                    coordinator._currentSetIndex.value = 0
-                    coordinator._currentExerciseIndex.value = 0
-                    coordinator.currentRoutineSessionId = null
-                    coordinator.currentRoutineName = null
-                    coordinator.currentRoutineId = null
-                    coordinator._completedRoutineSetKeys.value = emptySet()
-                }
-                repCounter.reset()
-                resetAutoStopState()
+            completeRoutine(
+                cycleId = cachedNavigation?.cycleId ?: coordinator.activeCycleId,
+                cycleDayNumber = cachedNavigation?.cycleDayNumber ?: coordinator.activeCycleDayNumber,
+            )
+        }
+    }
+
+    /** Finish the routine from Set Ready, leaving a queued repeat of its last set undone. */
+    fun completeRoutineFromReady() = completeRoutine(coordinator.activeCycleId, coordinator.activeCycleDayNumber)
+
+    private fun completeRoutine(cycleId: String?, cycleDayNumber: Int?) {
+        pendingRestRackSelections.clear()
+        coordinator._userAdjustedWeightDuringRest = false
+        Logger.d { "No more steps - showing routine complete" }
+        scope.launch { updateCycleProgressIfNeeded(cycleId, cycleDayNumber) }
+        // Issue #395: Write aggregate health workout BEFORE clearing routine state
+        writeRoutineHealthData()
+        autoBackupRoutineIfEnabled("routine-complete-autoplay")
+        // Issue #1384: the no-next-step autoplay finish durably admits its FINALIZE
+        // request BEFORE the ID reset / runtime cleanup / completion UI. On a local
+        // persistence failure the owning routine state is preserved (no ID reset, no
+        // completion UI) and the admission is retried from the foreground recovery.
+        if (admitRoutineCompletion(IntervalsFinishReason.NORMAL_FINISH)) {
+            supersedeConfigurationInputIntent()
+            // Issue #393: Set Idle BEFORE showRoutineComplete() to prevent race where
+            // routineFlowState=Complete + workoutState=SetSummary causes navigation ping-pong
+            // between EnhancedMainScreen and ActiveWorkoutScreen.
+            coordinator._workoutState.value = WorkoutState.Idle
+            flowDelegate?.showRoutineComplete()
+            executionGuard.mutateConfigurationInputs {
+                coordinator._currentSetIndex.value = 0
+                coordinator._currentExerciseIndex.value = 0
+                coordinator.currentRoutineSessionId = null
+                coordinator.currentRoutineName = null
+                coordinator.currentRoutineId = null
+                coordinator._completedRoutineSetKeys.value = emptySet()
             }
+            repCounter.reset()
+            resetAutoStopState()
         }
     }
 

@@ -492,17 +492,21 @@ fun WorkoutTab(
                         if (routine == null) {
                             "Done" // Just Lift / Single Exercise
                         } else {
-                            val currentExercise = routine.exercises.getOrNull(currentExerciseIndex)
-                            val isLastSetOfExercise = currentExercise != null &&
-                                currentExercise.isLastPlannedSet(currentSetIndex)
+                            // Sets can be done in any order: the exercise goes on only if a later one is open.
+                            val exercise = routine.exercises.getOrNull(currentExerciseIndex)
+                            val doneSet = exercise?.repeatedSetIndex(currentSetIndex) ?: currentSetIndex
+                            val hasLaterOpenSet = exercise != null && exercise.setReps.indices.any {
+                                it > doneSet && exercise.repeatedSetIndex(it) == null &&
+                                    (currentExerciseIndex to it) !in state.completedSets
+                            }
 
                             when {
                                 // Issue #1018: terminal is the session query
                                 // (state.isTerminalRoutineSummary = getNextStep == null / cached
                                 // successor == null), not list position — a routine ending in a
                                 // superset is terminal before its last flat-list entry.
-                                isLastSetOfExercise && state.isTerminalRoutineSummary -> "Complete Routine"
-                                isLastSetOfExercise -> "Next Exercise"
+                                state.isTerminalRoutineSummary -> "Complete Routine"
+                                !hasLaterOpenSet -> "Next Exercise"
                                 else -> "Next Set"
                             }
                         }

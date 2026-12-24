@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.screen
 
+import androidx.compose.runtime.mutableStateOf
 import com.devil.phoenixproject.presentation.components.WorkoutList
 import com.devil.phoenixproject.domain.usecase.WorkoutPlan
 import androidx.compose.material3.Surface
@@ -147,6 +148,26 @@ class UxWorkoutProgressTest {
         for (name in listOf("Chest Fly", "Overhead Press", "Lateral Raise")) assertTrue(name, exists(name))
         assertTrue(rule.onAllNodes(hasContentDescription("Set 2, up next")).fetchSemanticsNodes().size == 1)
         assertTrue(rule.onAllNodes(hasContentDescription("Set 1, done")).fetchSemanticsNodes().size >= 2)
+    }
+
+    @Test
+    @Config(qualifiers = "w393dp-h852dp-port")
+    fun theSummaryButtonNamesWhatComesNextWhenSetsWereDoneOutOfOrder() {
+        // Set 1 of exercise 4 was done last, so its sets 2 and 3 are already behind it.
+        val summary = active().copy(
+            workoutState = WorkoutState.SetSummary(
+                metrics = emptyList(), peakLoadKgPerCable = 20f, avgLoadKgPerCable = 20f, repCount = 10,
+            ),
+            currentSetIndex = 0,
+            completedSets = finished + setOf(3 to 1, 3 to 2),
+        )
+        val state = mutableStateOf(summary)
+        rule.setContent { PhoenixTheme(ThemeMode.DARK) { WorkoutTab(state.value, actions, FakeExerciseRepository()) } }
+        settle()
+        assertTrue(exists("Next Exercise"))
+        state.value = summary.copy(isTerminalRoutineSummary = true)
+        settle()
+        assertTrue(exists("Complete Routine"))
     }
 
     @Test

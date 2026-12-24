@@ -12868,6 +12868,7 @@ class ActiveSessionEngine(
 
             // Even a zero-second rest waits for whatever covers the screen.
             val heldAtStart = coordinator.restHolds.value.isNotEmpty()
+            if (heldAtStart && restDuration == 0) coordinator.restHeldPastZero = true
             if (restDuration == 0 && !deferredTransition && !heldAtStart) {
                 val canAutomaticallyDispatchPersistedPlan =
                     installedPlan is RestTransitionPlan.NormalAdvance || autoplay

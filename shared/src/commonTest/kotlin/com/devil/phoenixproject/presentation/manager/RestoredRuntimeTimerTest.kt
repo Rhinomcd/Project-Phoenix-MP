@@ -510,6 +510,55 @@ class RestoredRuntimeTimerTest {
     }
 
     @Test
+    fun `skipping a repeat of the last set finishes the routine`() = runTest {
+        val live = setReadyDWSM(WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 1))
+        try {
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val id = assertNotNull(finishToRest(live).restTransitionPlan).actionIdentity()
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+            assertIs<RoutineFlowState.SetReady>(live.coordinator.routineFlowState.value)
+            assertTrue(live.dwsm.canSkipFromReady())
+            live.dwsm.setReadySkip()
+            runCurrent()
+            assertIs<RoutineFlowState.Complete>(live.coordinator.routineFlowState.value)
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
+    fun `repeating clears the rack edit for the upcoming set`() = runTest {
+        val base = WorkoutStateFixtures.createTestRoutine(exerciseCount = 1, setsPerExercise = 2)
+        val live = setReadyDWSM(base)
+        try {
+            live.fakeEquipmentRackRepo.saveItems(listOf(RackItem(id = "assist", name = "Band", weightKg = 10f)))
+            live.fakeBleRepo.simulateConnect("Vee_Test")
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            val id = assertNotNull(finishToRest(live).restTransitionPlan).actionIdentity()
+            live.dwsm.updateActiveRackSelection(listOf("assist"))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.RepeatLast(id))
+            live.dwsm.applyRestTransitionAwait(RestTransitionCommand.SkipRest(id))
+            runCurrent()
+            live.dwsm.startSetFromReady()
+            runCurrent()
+            finishToRest(live)
+            advanceTimeBy(61_000)
+            runCurrent()
+            assertEquals(1, live.coordinator.currentSetIndex.value)
+            assertEquals(emptyList(), live.coordinator.activeRackItemIds.value)
+        } finally {
+            live.cleanup()
+        }
+    }
+
+    @Test
     fun `restart during rest keeps sets added on set ready`() = checkAddedSetsAfterRestart(addWhileActive = false)
 
     @Test

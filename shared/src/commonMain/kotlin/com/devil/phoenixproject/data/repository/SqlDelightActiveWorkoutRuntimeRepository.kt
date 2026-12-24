@@ -152,7 +152,9 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
                 rowRevision,
             )
         }
+        val nested = parsed["document"] as? JsonObject
         val attribution = parsed.attributionEnvelopeOrNull()
+            ?: nested?.takeIf { storedVersion == REPEAT_CHECKPOINT_VERSION.toLong() }?.attributionEnvelopeOrNull()
 
         val payloadVersion = try {
             codec.version(parsed)
@@ -171,7 +173,6 @@ class SqlDelightActiveWorkoutRuntimeRepository internal constructor(
             )
         }
 
-        val nested = parsed["document"] as? JsonObject
         val isRepeatCheckpoint = payloadVersion == REPEAT_CHECKPOINT_VERSION &&
             nested != null && parsed.size == 2
         if (storedVersion != payloadVersion.toLong() ||

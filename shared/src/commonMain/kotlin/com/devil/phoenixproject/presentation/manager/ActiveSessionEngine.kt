@@ -1981,6 +1981,8 @@ class ActiveSessionEngine(
                 return@withLock RestTransitionReduction.NoOp(RestTransitionNoOpReason.AUTHORITY_CHANGED)
             }
             setActiveRuntimeDocument(updatedDocument)
+            // Repeating clears every edit to the set that was up next, its rack selection included.
+            if (command is RestTransitionCommand.RepeatLast) currentRestRackTarget()?.let(pendingRestRackSelections::remove)
             coordinator._restTransitionPlan.value = changed.plan
             if (command is RestTransitionCommand.RepeatLast) {
                 // Rest parameters normally belong to the next lift. Preview the completed command instead.
@@ -14087,37 +14089,45 @@ class ActiveSessionEngine(
             }
             coordinator._userAdjustedWeightDuringRest = false
         } else {
-            pendingRestRackSelections.clear()
-            coordinator._userAdjustedWeightDuringRest = false
-            Logger.d { "startNextSetOrExercise: No more steps - showing routine complete" }
-            val completedCycleId = cachedNavigation?.cycleId ?: coordinator.activeCycleId
-            val completedCycleDayNumber = cachedNavigation?.cycleDayNumber ?: coordinator.activeCycleDayNumber
-            scope.launch { updateCycleProgressIfNeeded(completedCycleId, completedCycleDayNumber) }
-            // Issue #395: Write aggregate health workout BEFORE clearing routine state
-            writeRoutineHealthData()
-            autoBackupRoutineIfEnabled("routine-complete-autoplay")
-            // Issue #1384: the no-next-step autoplay finish durably admits its FINALIZE
-            // request BEFORE the ID reset / runtime cleanup / completion UI. On a local
-            // persistence failure the owning routine state is preserved (no ID reset, no
-            // completion UI) and the admission is retried from the foreground recovery.
-            if (admitRoutineCompletion(IntervalsFinishReason.NORMAL_FINISH)) {
-                supersedeConfigurationInputIntent()
-                // Issue #393: Set Idle BEFORE showRoutineComplete() to prevent race where
-                // routineFlowState=Complete + workoutState=SetSummary causes navigation ping-pong
-                // between EnhancedMainScreen and ActiveWorkoutScreen.
-                coordinator._workoutState.value = WorkoutState.Idle
-                flowDelegate?.showRoutineComplete()
-                executionGuard.mutateConfigurationInputs {
-                    coordinator._currentSetIndex.value = 0
-                    coordinator._currentExerciseIndex.value = 0
-                    coordinator.currentRoutineSessionId = null
-                    coordinator.currentRoutineName = null
-                    coordinator.currentRoutineId = null
-                    coordinator._completedRoutineSetKeys.value = emptySet()
-                }
-                repCounter.reset()
-                resetAutoStopState()
+            completeRoutine(
+                cycleId = cachedNavigation?.cycleId ?: coordinator.activeCycleId,
+                cycleDayNumber = cachedNavigation?.cycleDayNumber ?: coordinator.activeCycleDayNumber,
+            )
+        }
+    }
+
+    /** Finish the routine from Set Ready, leaving a queued repeat of its last set undone. */
+    fun completeRoutineFromReady() = completeRoutine(coordinator.activeCycleId, coordinator.activeCycleDayNumber)
+
+    private fun completeRoutine(cycleId: String?, cycleDayNumber: Int?) {
+        pendingRestRackSelections.clear()
+        coordinator._userAdjustedWeightDuringRest = false
+        Logger.d { "No more steps - showing routine complete" }
+        scope.launch { updateCycleProgressIfNeeded(cycleId, cycleDayNumber) }
+        // Issue #395: Write aggregate health workout BEFORE clearing routine state
+        writeRoutineHealthData()
+        autoBackupRoutineIfEnabled("routine-complete-autoplay")
+        // Issue #1384: the no-next-step autoplay finish durably admits its FINALIZE
+        // request BEFORE the ID reset / runtime cleanup / completion UI. On a local
+        // persistence failure the owning routine state is preserved (no ID reset, no
+        // completion UI) and the admission is retried from the foreground recovery.
+        if (admitRoutineCompletion(IntervalsFinishReason.NORMAL_FINISH)) {
+            supersedeConfigurationInputIntent()
+            // Issue #393: Set Idle BEFORE showRoutineComplete() to prevent race where
+            // routineFlowState=Complete + workoutState=SetSummary causes navigation ping-pong
+            // between EnhancedMainScreen and ActiveWorkoutScreen.
+            coordinator._workoutState.value = WorkoutState.Idle
+            flowDelegate?.showRoutineComplete()
+            executionGuard.mutateConfigurationInputs {
+                coordinator._currentSetIndex.value = 0
+                coordinator._currentExerciseIndex.value = 0
+                coordinator.currentRoutineSessionId = null
+                coordinator.currentRoutineName = null
+                coordinator.currentRoutineId = null
+                coordinator._completedRoutineSetKeys.value = emptySet()
             }
+            repCounter.reset()
+            resetAutoStopState()
         }
     }
 

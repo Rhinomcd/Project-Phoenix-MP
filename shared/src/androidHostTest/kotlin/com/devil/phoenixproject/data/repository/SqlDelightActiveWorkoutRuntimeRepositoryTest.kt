@@ -97,6 +97,19 @@ class SqlDelightActiveWorkoutRuntimeRepositoryTest {
         }
     }
 
+    @Test
+    fun aCorruptRepeatCheckpointIsStillAttributedToItsRoutine() = runTest {
+        val nested = JsonObject(objectJson() + ("sourceAuthority" to JsonPrimitive("corrupt")))
+        insertRaw(
+            documentVersion = 3,
+            payload = JsonObject(mapOf("version" to JsonPrimitive(3), "document" to nested)).toString(),
+            profileId = "profile-a",
+            routineSessionId = "routine-session-corrupt-repeat",
+        )
+        val found = assertIs<ActiveWorkoutRuntimeDiscoveryResult.Found>(repository.discover("profile-a", "routine-a"))
+        assertEquals("routine-a", assertIs<ActiveWorkoutRuntimeLoadResult.Rejected>(found.loadResult).attribution?.routineId)
+    }
+
     private fun normalRest(): ActiveWorkoutRuntimeDocument {
         val base = runtime()
         val added = AddedRoutineSet(2, 0, 6, 20f, 60, null, EccentricLoad.LOAD_100, 0f)

@@ -1368,6 +1368,7 @@ class MainViewModel(
     fun hasPreviousStep(exerciseIndex: Int, setIndex: Int): Boolean = workoutSessionManager.hasPreviousStep(exerciseIndex, setIndex)
     fun setReadyPrev() = workoutSessionManager.setReadyPrev()
     fun setReadySkip() = workoutSessionManager.setReadySkip()
+    fun canSkipFromReady(): Boolean = workoutSessionManager.canSkipFromReady()
 
     // ===== Exercise Navigation Delegation =====
 

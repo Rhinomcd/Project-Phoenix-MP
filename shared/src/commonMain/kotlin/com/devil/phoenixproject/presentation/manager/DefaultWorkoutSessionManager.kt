@@ -1089,9 +1089,23 @@ class DefaultWorkoutSessionManager(
     fun setReadyPrev() = routineFlowManager.setReadyPrev()
     fun setReadySkip() {
         val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return
+        if (isRepeatAfterTheLastSet(ready)) {
+            activeSessionEngine.completeRoutineFromReady()
+            return
+        }
         routineFlowManager.setReadySkip()
         if (coordinator._routineFlowState.value != ready) activeSessionEngine.onSetReadySkipped(ready)
     }
+
+    /** Whether Set Ready's next arrow has somewhere to go. Skipping a repeat of the last set finishes the routine. */
+    fun canSkipFromReady(): Boolean {
+        val ready = coordinator._routineFlowState.value as? RoutineFlowState.SetReady ?: return false
+        return hasNextStep(ready.exerciseIndex, ready.setIndex) || isRepeatAfterTheLastSet(ready)
+    }
+
+    private fun isRepeatAfterTheLastSet(ready: RoutineFlowState.SetReady): Boolean =
+        coordinator._loadedRoutine.value?.exercises?.getOrNull(ready.exerciseIndex)?.repeatedSetIndex(ready.setIndex) != null &&
+            !hasNextStep(ready.exerciseIndex, ready.setIndex)
 
     // ===== Step Navigation — delegated to RoutineFlowManager =====
 

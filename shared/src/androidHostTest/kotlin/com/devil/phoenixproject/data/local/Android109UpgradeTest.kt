@@ -23,7 +23,7 @@ import org.robolectric.annotation.SQLiteMode
 
 /**
  * Android-driver reproduction of a canonical 1.0.8 (v59) database opening in the
- * current build (v64). The old DDL is pinned to the released tag, not reconstructed from today's
+ * current build (v68). The old DDL is pinned to the released tag, not reconstructed from today's
  * schema. Native SQLite exercises Android's open-helper callbacks without JDBC.
  *
  * SDK 35 is a representative Pixel 9 platform, not evidence of the reporting
@@ -45,7 +45,7 @@ class Android109UpgradeTest {
 
     @Test
     fun v108Database_upgradesThroughProductionDriver_andReopensWithOldAndNewData() {
-        assertEquals(67L, PhoenixDatabase.Schema.version, "Revisit this release-specific fixture when the schema advances")
+        assertEquals(68L, PhoenixDatabase.Schema.version, "Revisit this release-specific fixture when the schema advances")
         seedReleased108Database()
 
         val upgraded = DriverFactory(context).createDriver()
@@ -55,9 +55,10 @@ class Android109UpgradeTest {
             assertEquals(0L, upgraded.longValue("SELECT COUNT(*) FROM PolarBeatSample"))
             assertEquals(0L, upgraded.longValue("SELECT COUNT(*) FROM PolarEcgSegment"))
 
-            // Exercise generated v64 queries as well as DDL inspection. Old rows
+            // Exercise generated queries as well as DDL inspection. Old rows
             // must deserialize with null telemetry, and new telemetry must persist.
             val queries = PhoenixDatabase(upgraded).phoenixDatabaseQueries
+            assertNull(queries.selectSessionById(SESSION_ID).executeAsOne().bodyweightAtStart)
             queries.insertPolarBeatSample(SESSION_ID, 1_730_000_001_000, "WORKING", 120, 500.0, 35.0, 3.0, 1.0, 42)
             queries.insertPolarEcgSegment(SESSION_ID, 123_000_000, 1_730_000_001_000, "WORKING", "12,15,-3")
             queries.insertMetricWithPolar(
@@ -88,6 +89,47 @@ class Android109UpgradeTest {
             assertFailsWith<android.database.sqlite.SQLiteException> {
                 reopened.execute(null, "INSERT INTO MetricSample(sessionId, timestamp) VALUES ('missing-session', 1)", 0)
             }
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun canonicalSchema67ReopensWithBothTheOldSessionAndANewHold() {
+        seedReleased108Database()
+        context.openOrCreateDatabase(DatabaseFileNames.TARGET, Context.MODE_PRIVATE, null).use { database ->
+            for (version in 59 until 67) getMigrationStatements(version).forEach(database::execSQL)
+            database.version = 67
+        }
+
+        val upgraded = DriverFactory(context).createDriver()
+        try {
+            assertHealthyUpgrade(upgraded)
+            assertReleasedDataPreserved(upgraded)
+            upgraded.execute(
+                null,
+                """
+                INSERT INTO WorkoutSession (
+                    id, timestamp, mode, targetReps, weightPerCableKg, workingReps, totalReps,
+                    exerciseName, duration, bodyweightAtStart
+                ) VALUES ('new-hold', 1730000100000, 'OldSchool', 1, 0, 1, 1, 'Dead Hang', 32000, 1)
+                """.trimIndent(),
+                0,
+            )
+        } finally {
+            upgraded.close()
+        }
+
+        val reopened = DriverFactory(context).createDriver()
+        try {
+            assertHealthyUpgrade(reopened)
+            val queries = PhoenixDatabase(reopened).phoenixDatabaseQueries
+            assertEquals(2L, reopened.longValue("SELECT COUNT(*) FROM WorkoutSession"))
+            assertNull(queries.selectSessionById(SESSION_ID).executeAsOne().bodyweightAtStart)
+            assertEquals(SESSION_ID, queries.selectMetricById(41).executeAsOne().sessionId)
+            val hold = queries.selectSessionById("new-hold").executeAsOne()
+            assertEquals(1L, hold.bodyweightAtStart)
+            assertEquals(32_000L, hold.duration)
         } finally {
             reopened.close()
         }

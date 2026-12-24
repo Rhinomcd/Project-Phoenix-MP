@@ -6,6 +6,7 @@ import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutMetric
 import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.domain.model.WorkoutState
+import com.devil.phoenixproject.domain.model.toSetSummary
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -102,6 +103,59 @@ class AchievedLoadPresentationTest {
     }
 
     // ===== Recent Sessions / quick-history row =====
+
+    @Test
+    fun mixedHistoryUsesTheSavedSetTypeAndExcludesTaggedCableWork() {
+        val tagged = fixedLoadSession().copy(isJustLift = true, heaviestLiftKg = 90f)
+        val cable = fixedLoadSession().copy(bodyweightAtStart = false)
+        val hold = fixedLoadSession().copy(bodyweightAtStart = true, heaviestLiftKg = 80f)
+        assertFalse(tagged.wasBodyweight(true))
+        assertFalse(achievedEchoSession().wasBodyweight(true))
+        assertFalse(cable.wasBodyweight(true))
+        assertTrue(hold.wasBodyweight(false))
+        assertTrue(fixedLoadSession().wasBodyweight(true))
+        fun text(session: WorkoutSession) = AchievedLoadPresentation.sessionLoadText(
+            session, WeightUnit.KG, hostFormatWeight, session.wasBodyweight(true), mixedLoads = true,
+        )
+        assertEquals("40/cable", text(tagged))
+        assertEquals("80/cable", text(achievedEchoSession()))
+        assertEquals("Est. 80", text(hold))
+    }
+
+    @Test
+    fun counterweightedZeroIsAnEstimateButMissingWeightIsUnavailable() {
+        val zero = fixedLoadSession().copy(
+            bodyweightAtStart = true, heaviestLiftKg = 0f, counterweightKg = 80f, peakForceConcentricA = 0f,
+        )
+        val missing = zero.copy(heaviestLiftKg = null)
+        fun label(session: WorkoutSession) = AchievedLoadPresentation.sessionLoadText(
+            session, WeightUnit.KG, hostFormatWeight, isBodyweight = true, mixedLoads = true,
+        )
+        fun summary(session: WorkoutSession) =
+            AchievedLoadPresentation.setSummaryPrimary(session.toSetSummary(isBodyweight = true)!!, WeightUnit.KG)
+        assertEquals("Est. 0", label(zero))
+        assertEquals("0 kg", AchievedLoadPresentation.estimatedLoadText(listOf(missing, zero), WeightUnit.KG))
+        assertEquals("0", summary(zero).valueText)
+        assertEquals("Bodyweight", label(missing))
+        assertEquals("Load unavailable", summary(missing).valueText)
+    }
+
+    @Test
+    fun bodyweightSummaryUsesAnEstimateWithoutCableUnits() {
+        val summary = fixedLoadSummary().copy(
+            isBodyweight = true, hasBodyweightEstimate = true, heaviestLiftKgPerCable = 80f, configuredWeightKgPerCable = 0f,
+        )
+        val primary = AchievedLoadPresentation.setSummaryPrimary(summary, WeightUnit.KG)
+        assertEquals("Estimated load", primary.label)
+        assertEquals("80", primary.valueText)
+        assertEquals("(kg)", primary.unitText)
+        val noWeight = summary.copy(heaviestLiftKgPerCable = 0f, hasBodyweightEstimate = false)
+        assertEquals("Load unavailable", AchievedLoadPresentation.setSummaryPrimary(noWeight, WeightUnit.KG).valueText)
+        val missing = fixedLoadSession().copy(heaviestLiftKg = 0f)
+        assertEquals("Bodyweight", AchievedLoadPresentation.estimatedLoadText(listOf(missing), WeightUnit.LB))
+        assertEquals("Bodyweight", AchievedLoadPresentation.sessionLoadText(missing, WeightUnit.KG, hostFormatWeight, true))
+        assertEquals("10 reps • Bodyweight", AchievedLoadPresentation.homeRecentActivityLine(fixedLoadSession(), WeightUnit.KG, true))
+    }
 
     @Test
     fun `recent sessions renders the achieved peak and never the configured seed`() {

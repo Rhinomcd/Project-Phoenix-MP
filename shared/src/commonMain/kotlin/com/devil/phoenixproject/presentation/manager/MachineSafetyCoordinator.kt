@@ -13,6 +13,7 @@ import com.devil.phoenixproject.data.repository.MachineSafetyPhysicalRelease
 import com.devil.phoenixproject.data.repository.MachineSafetyRejection
 import com.devil.phoenixproject.data.repository.MachineSafetyWorkoutKind
 import com.devil.phoenixproject.data.repository.MachineSafetyWriteResult
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -81,12 +82,27 @@ class MachineSafetyCoordinator(
     private val mutex = Mutex()
     private val _uiState = MutableStateFlow<MachineSafetyUiState>(MachineSafetyUiState.Hidden)
     val uiState: StateFlow<MachineSafetyUiState> = _uiState.asStateFlow()
+    // Hiding the dialog must not revoke a release the user already requested.
+    private val _deferredWarning = MutableStateFlow<MachineSafetyUiState.Visible?>(null)
+    val deferredWarning = _deferredWarning.asStateFlow()
+    private val pendingWarning: MachineSafetyUiState.Visible?
+        get() = _uiState.value as? MachineSafetyUiState.Visible ?: _deferredWarning.value
+
     private var recoveryJob: Job? = null
     private var acknowledgementInProgress: MachineSafetyHazardIdentity? = null
     private var nextGeneration = 0L
 
     /** The hidden arm row this coordinator last persisted; only it may be resolved by a clean teardown. */
     private var armedDocument: MachineSafetyHazardDocument? = null
+
+    // Keep the set's trainer through acknowledgement and teardown, even if Bluetooth
+    // drops before the screen first observes the active set.
+    private val lastArm = atomic<MachineSafetyHazardDocument?>(null)
+    internal fun trainerForExecution(executionId: Long): String? =
+        lastArm.value?.takeIf { it.executionId == executionId }?.trainerAddress
+
+    internal val releaseInProgress: Boolean
+        get() = pendingWarning?.document?.phase == MachineSafetyPhase.CONNECTING
 
     suspend fun restoreOnStartup() = surfaceStoredHazard()
 
@@ -98,6 +114,19 @@ class MachineSafetyCoordinator(
      */
     suspend fun surfaceStoredHazard(liveExecutionId: Long? = null): Unit = mutex.withLock {
         if (_uiState.value is MachineSafetyUiState.Visible) return
+        fun surface(document: MachineSafetyHazardDocument, rejected: Boolean) {
+            show(document, rejected)
+            logSafety(
+                LogLevel.WARNING,
+                "Stored machine-safety hazard shown; new sets stay blocked until the user confirms the trainer is at rest",
+                document,
+                liveExecutionId?.let { "refusedExecutionId=$it" },
+            )
+        }
+        _deferredWarning.value?.let { warning ->
+            surface(warning.document, warning.restoreWasRejected)
+            return
+        }
         val results = try {
             repository.loadAll()
         } catch (cancelled: CancellationException) {
@@ -117,13 +146,13 @@ class MachineSafetyCoordinator(
             results.all { (it as? MachineSafetyLoadResult.Loaded)?.document?.generation == armed.generation }
         if (onlyLiveArm) return
         records.maxByOrNull { it.updatedAtEpochMs }?.let { newest ->
-            show(newest, records.any { doc -> doc.sessionId.startsWith("rejected-") })
-            logSafety(
-                LogLevel.WARNING,
-                "Stored machine-safety hazard shown; new sets stay blocked until the user confirms the trainer is at rest",
-                newest,
-                liveExecutionId?.let { "refusedExecutionId=$it" },
-            )
+            // A cold launch cannot resume a Bluetooth operation from the previous process.
+            val restored = if (newest.phase == MachineSafetyPhase.CONNECTING) {
+                newest.copy(phase = MachineSafetyPhase.UNRESOLVED)
+            } else {
+                newest
+            }
+            surface(restored, records.any { doc -> doc.sessionId.startsWith("rejected-") })
         }
     }
 
@@ -140,6 +169,7 @@ class MachineSafetyCoordinator(
             // A visible loss replaces that trainer's arm row and is never cleared by a clean teardown.
             if (!showRecoveryUi) {
                 armedDocument = persisted
+                lastArm.value = persisted
             } else if (armedDocument?.trainerAddress == persisted.trainerAddress) {
                 armedDocument = null
             }
@@ -222,7 +252,7 @@ class MachineSafetyCoordinator(
         val results = repository.loadAll()
         val storedRows = results.count { it !is MachineSafetyLoadResult.Missing }
         val visible = _uiState.value as? MachineSafetyUiState.Visible
-        val allowed = storedRows == 0 && visible == null
+        val allowed = storedRows == 0 && pendingWarning == null
         if (!allowed) {
             val newestStored = results
                 .filterIsInstance<MachineSafetyLoadResult.Loaded>()
@@ -281,7 +311,8 @@ class MachineSafetyCoordinator(
             phase = MachineSafetyPhase.UNRESOLVED,
             lastConnectResult = MachineSafetyConnectResult.NONE,
             lastWriteResult = MachineSafetyWriteResult.NONE,
-            recoveryAttemptToken = 0L,
+            // A second loss invalidates even a release result waiting to acquire the mutex.
+            recoveryAttemptToken = durable.recoveryAttemptToken + 1L,
         )
         armedDocument = null
         try {
@@ -314,7 +345,7 @@ class MachineSafetyCoordinator(
 
     private suspend fun recoverVisibleHazard(identity: MachineSafetyHazardIdentity) {
         val connecting = mutex.withLock {
-            val current = _uiState.value as? MachineSafetyUiState.Visible ?: return
+            val current = pendingWarning ?: return
             if (current.document.identity != identity) return
             val document = current.document.copy(
                 updatedAtEpochMs = nowEpochMs(),
@@ -389,6 +420,7 @@ class MachineSafetyCoordinator(
 
     suspend fun hideTemporarily(): Unit = mutex.withLock {
         (_uiState.value as? MachineSafetyUiState.Visible)?.let { visible ->
+            _deferredWarning.value = visible
             _uiState.value = MachineSafetyUiState.Hidden
             logSafety(LogLevel.DEBUG, "Machine-safety warning hidden until the next machine start; barrier stays in place", visible.document)
         }
@@ -447,12 +479,16 @@ class MachineSafetyCoordinator(
         identity: MachineSafetyHazardIdentity,
         document: MachineSafetyHazardDocument,
     ): Boolean {
-        val current = _uiState.value as? MachineSafetyUiState.Visible ?: return false
+        val current = pendingWarning ?: return false
         return !(current.document.identity != identity ||
                 document.identity != identity ||
                 current.document.recoveryAttemptToken > document.recoveryAttemptToken) && try {
             repository.replace(document)
-            show(document, current.restoreWasRejected)
+            if (_uiState.value is MachineSafetyUiState.Hidden) {
+                _deferredWarning.value = current.copy(document = document)
+            } else {
+                show(document, current.restoreWasRejected)
+            }
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -462,13 +498,14 @@ class MachineSafetyCoordinator(
     }
 
     private suspend fun isCurrent(identity: MachineSafetyHazardIdentity, token: Long): Boolean = mutex.withLock {
-        val current = _uiState.value as? MachineSafetyUiState.Visible ?: return false
+        val current = pendingWarning ?: return false
         current.document.identity == identity && current.document.recoveryAttemptToken == token
     }
 
     private fun show(document: MachineSafetyHazardDocument, restoreWasRejected: Boolean = false) {
         nextGeneration = maxOf(nextGeneration, document.generation)
         _uiState.value = MachineSafetyUiState.Visible(document, restoreWasRejected)
+        _deferredWarning.value = null
     }
 
     private fun rejectedDocument(result: MachineSafetyLoadResult.Rejected): MachineSafetyHazardDocument {

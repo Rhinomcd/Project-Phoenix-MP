@@ -1165,9 +1165,11 @@ class DefaultWorkoutSessionManager(
         get() = activeSessionEngine.machineTeardownState
     fun retryMachineTeardown() = activeSessionEngine.retryMachineTeardown()
     fun reconnectWorkoutTeardown(bleConnectionManager: BleConnectionManager) {
-        if (machineTeardownState.value !is MachineTeardownState.RecoveryRequired) return
+        val recovery = machineTeardownState.value as? MachineTeardownState.RecoveryRequired ?: return
+        if (machineSafetyCoordinator?.releaseInProgress == true) return
         bleConnectionManager.reconnectForWorkoutRecovery(
-            onConnected = ::retryMachineTeardown,
+            trainerAddress = machineSafetyCoordinator?.trainerForExecution(recovery.executionId),
+            onConnected = { if (machineTeardownState.value == recovery) retryMachineTeardown() },
             onFailed = {},
         )
     }

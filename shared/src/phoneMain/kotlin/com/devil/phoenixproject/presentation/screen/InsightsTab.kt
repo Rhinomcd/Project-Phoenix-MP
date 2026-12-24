@@ -37,6 +37,7 @@ import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.domain.model.PersonalRecord
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutSession
+import com.devil.phoenixproject.domain.model.bodyweightEstimateKg
 import com.devil.phoenixproject.domain.model.currentTimeMillis
 import com.devil.phoenixproject.presentation.components.ConsistencyGaugeCard
 import com.devil.phoenixproject.presentation.components.InsightContextBlock
@@ -81,9 +82,11 @@ private fun ResponsiveCardWrapper(modifier: Modifier = Modifier, content: @Compo
 }
 
 
-/**
- * Improved Insights Tab - Clear, actionable analytics with proper formatting
- */
+internal fun sessionsWithKnownLoads(
+    sessions: List<WorkoutSession>,
+    bodyweightIds: Set<String>,
+): List<WorkoutSession> = sessions.filter { !it.isBodyweightIn(bodyweightIds) || it.bodyweightEstimateKg() != null }
+
 @Composable
 fun InsightsTab(
     prs: List<PersonalRecord>,
@@ -115,6 +118,11 @@ fun InsightsTab(
             ).toEpochMilliseconds()
             workoutSessions.filter { it.timestamp >= cutoffEpoch }
         }
+    }
+
+    val bodyweightIds = rememberBodyweightIds(exerciseRepository)
+    val loadSessions = remember(filteredSessions, bodyweightIds) {
+        sessionsWithKnownLoads(filteredSessions, bodyweightIds)
     }
 
     LazyColumn(
@@ -253,14 +261,14 @@ fun InsightsTab(
         }
 
         // 3. Volume vs Intensity Combo Chart (New Metric)
-        if (filteredSessions.isNotEmpty()) {
+        if (loadSessions.isNotEmpty()) {
             item {
                 InsightContextBlock("How training load (volume) and effort (intensity) move together.", selectedPeriod.label, "If intensity rises while volume crashes, schedule a lighter recovery microcycle.")
             }
             item {
                 ResponsiveCardWrapper {
                     VolumeVsIntensityCard(
-                        workoutSessions = filteredSessions,
+                        workoutSessions = loadSessions,
                         weightUnit = weightUnit,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -269,14 +277,14 @@ fun InsightsTab(
         }
 
         // 4. Total Volume Trend (User Request)
-        if (filteredSessions.isNotEmpty()) {
+        if (loadSessions.isNotEmpty()) {
             item {
                 InsightContextBlock("Total lifted workload trend.", selectedPeriod.label, "Increase volume gradually (5–10%) to avoid spikes and fatigue.")
             }
             item {
                 ResponsiveCardWrapper {
                     TotalVolumeCard(
-                        workoutSessions = filteredSessions,
+                        workoutSessions = loadSessions,
                         weightUnit = weightUnit,
                         modifier = Modifier.fillMaxWidth(),
                     )

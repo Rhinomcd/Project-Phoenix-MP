@@ -662,7 +662,7 @@ private val previewConnection = ConnectionState.Connected(
 private val previewIdleAutoStop = AutoStopUiState(isActive = false, secondsRemaining = 5, progress = 0f)
 
 private fun previewWorkoutActions(): WorkoutActions = workoutActions(
-    onScan = {},
+    onReconnectTrainer = {},
     onStopWorkout = {},
     onSkipRest = {},
     onSkipCountdown = {},

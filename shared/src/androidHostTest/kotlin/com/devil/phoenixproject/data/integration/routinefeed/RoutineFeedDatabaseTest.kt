@@ -1,6 +1,8 @@
 package com.devil.phoenixproject.data.integration.routinefeed
 
+import android.content.SharedPreferences
 import com.devil.phoenixproject.data.repository.SqlDelightWorkoutRepository
+import com.devil.phoenixproject.di.androidPlaintextSettings
 import com.devil.phoenixproject.domain.csv.RoutineCsvFormat
 import com.devil.phoenixproject.domain.model.Exercise
 import com.devil.phoenixproject.testutil.FakeExerciseRepository
@@ -12,9 +14,13 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.headersOf
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlinx.datetime.LocalDate
 
@@ -103,7 +109,7 @@ class RoutineFeedDatabaseTest {
                 )
             } else {
                 fetches++
-                val name = if (request.url.encodedPath.contains("full-body")) "Full Body (Dec 9)" else "Mine"
+                val name = if (request.url.encodedPath.endsWith("/git/blobs/a")) "Full Body (Dec 9)" else "Mine"
                 respond(
                     listOf(
                         RoutineCsvFormat.VERSION_LINE,
@@ -231,6 +237,22 @@ class RoutineFeedDatabaseTest {
         } finally {
             client.close()
         }
+    }
+
+    @Test
+    fun onlyRetryIdsRequireAConfirmedAndroidWrite() {
+        val preferences = mockk<SharedPreferences>()
+        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
+        every { preferences.edit() } returns editor
+        every { editor.putString(any(), any()) } returns editor
+        every { editor.commit() } returnsMany listOf(false, true)
+        val settings = androidPlaintextSettings(preferences)
+        val key = RoutineFeedSync.PENDING_RETRY_PREFIX + "profile"
+        assertFailsWith<IllegalStateException> { settings.putString(key, "first") }
+        settings.putString(key, "second")
+        settings.putString("units", "lb")
+        verify(exactly = 2) { editor.commit() }
+        verify(exactly = 1) { editor.apply() }
     }
 
     @Test

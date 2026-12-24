@@ -27,7 +27,7 @@ class TvCoreCompositionTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val target = FakeSyncTriggerTarget()
         val fixture = TvCoreFixture(backgroundScope, SyncTriggerManager(target, { true }))
-        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope)
+        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope) { testScheduler.currentTime }
         try {
             fixture.workouts.beforeSaveSession = { error("storage unavailable") }
             val tv = TvSessionController(main.workoutSessionManager, main.bleConnectionManager, backgroundScope) {
@@ -58,7 +58,7 @@ class TvCoreCompositionTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val target = FakeSyncTriggerTarget()
         val fixture = TvCoreFixture(backgroundScope, SyncTriggerManager(target, { true }))
-        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope)
+        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope) { testScheduler.currentTime }
         try {
             val before = fixture.profiles.activeProfileContext.value
             val tv = TvSessionController(main.workoutSessionManager, main.bleConnectionManager, backgroundScope) {

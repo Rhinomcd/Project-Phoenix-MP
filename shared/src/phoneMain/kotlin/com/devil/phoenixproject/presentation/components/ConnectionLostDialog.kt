@@ -26,6 +26,7 @@ import com.devil.phoenixproject.data.repository.MachineSafetyHazardDocument
 import org.jetbrains.compose.resources.stringResource
 import projectphoenix.shared.generated.resources.Res
 import projectphoenix.shared.generated.resources.cd_bluetooth_lost
+import projectphoenix.shared.generated.resources.reconnect_to_request_release
 
 /**
  * Critical alert dialog shown when BLE connection is lost during an active workout, or when a
@@ -104,7 +105,7 @@ fun ConnectionLostDialog(
             ) {
                 Button(onClick = onReconnect, enabled = !copy.recoveryInProgress) {
                     Text(
-                        "Reconnect to request release",
+                        stringResource(Res.string.reconnect_to_request_release),
                         fontWeight = FontWeight.Bold,
                     )
                 }

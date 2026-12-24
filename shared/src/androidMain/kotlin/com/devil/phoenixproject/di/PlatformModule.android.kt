@@ -9,6 +9,7 @@ import com.devil.phoenixproject.data.auth.OAuthLauncher
 import com.devil.phoenixproject.data.integration.HealthIntegration
 import com.devil.phoenixproject.data.integration.HealthWorkoutWriter
 import com.devil.phoenixproject.data.integration.intervals.IntegrationStorageGate
+import com.devil.phoenixproject.data.integration.routinefeed.RoutineFeedSync
 import com.devil.phoenixproject.data.local.DriverFactory
 import com.devil.phoenixproject.data.preferences.AndroidPreferenceFileMigrator
 import com.devil.phoenixproject.data.preferences.AndroidPreferenceFileOperations
@@ -28,6 +29,7 @@ import com.devil.phoenixproject.util.ConnectivityChecker
 import com.devil.phoenixproject.util.CsvExporter
 import com.devil.phoenixproject.util.CsvImporter
 import com.devil.phoenixproject.util.DataBackupManager
+import com.russhwolf.settings.ObservableSettings
 import com.russhwolf.settings.Settings
 import com.russhwolf.settings.SharedPreferencesSettings
 import org.koin.android.ext.koin.androidContext
@@ -41,6 +43,18 @@ private data class AndroidPreferenceStores(
     val plaintext: SharedPreferences,
     val encrypted: SharedPreferences,
 )
+
+internal fun androidPlaintextSettings(preferences: SharedPreferences): ObservableSettings {
+    val settings = SharedPreferencesSettings(preferences)
+    return object : ObservableSettings by settings {
+        override fun putString(key: String, value: String) {
+            if (!key.startsWith(RoutineFeedSync.PENDING_RETRY_PREFIX)) return settings.putString(key, value)
+
+            // SQLite may commit before apply() reaches disk. These IDs are the only proof a retry created the rows.
+            check(preferences.edit().putString(key, value).commit()) { "Could not save routine retry IDs" }
+        }
+    }
+}
 
 actual val platformModule: Module = module {
     single { DriverFactory(androidContext()) }
@@ -69,7 +83,7 @@ actual val platformModule: Module = module {
 
     // General-purpose preferences (non-sensitive settings like units, UI prefs)
     single<Settings> {
-        SharedPreferencesSettings(get<AndroidPreferenceStores>().plaintext)
+        androidPlaintextSettings(get<AndroidPreferenceStores>().plaintext)
     }
 
     // Encrypted preferences for auth tokens (JWT, refresh token, email)

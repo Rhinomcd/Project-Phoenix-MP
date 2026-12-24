@@ -34,6 +34,15 @@ class SqlDelightWorkoutRepositoryTest {
         repository = SqlDelightWorkoutRepository(database, exerciseRepository)
     }
 
+    @Test
+    fun savedSessionPreservesBothRoutineOverridesAndUnknownLegacyClassification() = runTest {
+        for (flag in listOf(true, false, null)) {
+            val session = createTestSession(id = "classification-$flag").copy(bodyweightAtStart = flag)
+            repository.saveSession(session)
+            assertEquals(flag, assertNotNull(repository.getSession(session.id)).bodyweightAtStart)
+        }
+    }
+
     // ========== Session CRUD Tests ==========
 
     @Test

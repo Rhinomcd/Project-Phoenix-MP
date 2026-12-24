@@ -22,6 +22,7 @@ Run these host tests against the production workout screens with a simulated tra
 - `UxSetReadySetPickerTest.repeatLastSetDuringRestQueuesSquatBeforeBench` taps Repeat last set while bench is up next. Compare `rest-repeat-before.png`, `rest-repeat-queued.png` and `rest-repeat-ready.png`. Skip Rest opens squat set 3 of 3, labeled “Repeat of set 2”, with no trainer command. After a restart on Set Ready, the queued repeat resumes at zero seconds. Tap Skip Rest to review it again. Tap the right arrow on Set Ready to skip the repeat.
 - `RestoredRuntimeTimerTest` covers timer expiry, paused rest, two restarts on Set Ready, skipping a repeat, a session-only counterweight and both attempts in history. `WorkoutProgressCalculatorTest` checks the repeated target and uneven supersets. `SqlDelightActiveWorkoutRuntimeRepositoryTest` checks compatibility with older saves.
 - `UxSetReadySetPickerTest.addSetDuringCalibrationKeepsTheCurrentSetRunning` taps Add set during Echo calibration. Compare `live-set-before.png` and `live-set-after.png`. The counter changes from Set 1 / 1 to Set 1 / 2 and the remaining count increases by one. The warmup stays at 0 / 3 with 10 working reps to follow. The button disables as soon as completion claims the set. `RestoredRuntimeTimerTest` edits 25 kg to 20 kg on Set Ready, queues a set during a custom warmup and checks both working loads across a restart during rest.
+- `UxBodyweightOfflineWorkoutTabTest.trainerRestart*` drives the workout screen and connection alert. Disconnect during calibration and tap **Reconnect to request release**, then **Remind me later** during the scan. **STOP** must still offer **End Workout** offline. A release must reach only the original trainer, even if a different trainer appears first. Review the warning, confirm the handles are at rest and use **STOP** → **Stop Set** to return to Set Ready. During rest, **Reconnect** preserves the timer without starting a set.
 - `UxWorkoutHudTest` checks that `1 / 3` warmup reps appear with `Then 12 working reps`. It covers a five-rep custom warmup, AMRAP and a 45-second timed set. The layout tests check text at multiple sizes in portrait and landscape.
 - `WarmupProgressionTest` changes 8 to 10 on Set Ready and checks both warmups and the working set. `DWSMRoutineFlowTest` edits the reps during rest before the same lift changes mode. Skip Rest must open Set Ready with the edit.
 - On iOS, run `./gradlew -Pskip.supabase.check=true :shared:iosSimulatorArm64Test --tests '*RestRetryPreviewTest*'`. After restoring a failed final set, check that the retry offer appears without “Workout Complete”.
@@ -34,7 +35,7 @@ Run these host tests against the production workout screens with a simulated tra
 ```sh
 ./gradlew -Pskip.supabase.check=true :shared:testAndroidHostTest \
   --tests '*UxSetReadySetPickerTest*' --tests '*UxWorkoutHudTest*' --tests '*UxWorkoutProgressTest.rest*' \
-  --tests '*UxBetweenSetsLayoutTest*' --tests '*RestoredRuntimeTimerTest*' \
+  --tests '*UxBetweenSetsLayoutTest*' --tests '*RestoredRuntimeTimerTest*' --tests '*UxBodyweightOfflineWorkoutTabTest*' \
   --tests '*WorkoutProgressCalculatorTest*' --tests '*SqlDelightActiveWorkoutRuntimeRepositoryTest*'
 ```
 

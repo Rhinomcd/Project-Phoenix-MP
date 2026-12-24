@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.devil.phoenixproject.data.repository.ExerciseImageEntity
+import com.devil.phoenixproject.data.local.SupplementalCatalogSeed.DEAD_HANG_ID
 import com.devil.phoenixproject.data.repository.ExerciseRepository
 import com.devil.phoenixproject.domain.model.ConnectionState
 import com.devil.phoenixproject.domain.model.EchoLevel
@@ -432,7 +433,9 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                     ) {
                         Text(
                             text = if (isBodyweight) {
-                                val durationText = currentExercise.duration?.let { "${it}s" } ?: "Timed"
+                                val durationText = currentExercise.duration?.let {
+                                    if (currentExercise.exercise.id == DEAD_HANG_ID) "${it}s minimum" else "${it}s"
+                                } ?: "Timed"
                                 "Bodyweight • $durationText"
                             } else {
                                 currentExercise.programMode.displayName
@@ -597,7 +600,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Effective load: $displayWeight",
+                                    "Estimated load · $displayWeight",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -770,6 +773,7 @@ fun SetReadyScreen(navController: NavController, viewModel: MainViewModel, exerc
             // Issue #671: Exercise history quick view
             ExerciseQuickHistoryCard(
                 sessions = recentSessions,
+                bodyweightIds = rememberBodyweightIds(exerciseRepository),
                 weightUnit = weightUnit,
                 formatWeight = viewModel::formatWeight,
             )

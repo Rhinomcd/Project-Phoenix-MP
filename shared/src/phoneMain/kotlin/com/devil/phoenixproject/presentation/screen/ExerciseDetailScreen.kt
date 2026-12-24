@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.devil.phoenixproject.data.local.SupplementalCatalogSeed.DEAD_HANG_ID
 import com.devil.phoenixproject.domain.model.ConnectionState
 import com.devil.phoenixproject.domain.model.WeightUnit
 import com.devil.phoenixproject.domain.model.WorkoutSession
@@ -186,21 +187,17 @@ fun ExerciseDetailScreen(
     val previousSessionOneRepMax =
         validSessionEstimatesNewestFirst.getOrNull(1)?.second
 
-    // Weight-over-time trend data using saved per-cable load.
+    // An assisted bodyweight set can have a known load of zero.
     val weightTrendData = remember(exerciseSessions, exerciseIsBodyweight) {
         exerciseSessions.mapNotNull { session ->
-            val load = session.displayHeaviestKgPerCable(exerciseIsBodyweight)
-            if (load > 0) {
-                session.timestamp to load
-            } else {
-                null
-            }
+            val load = session.displayHeaviestKgPerCable(exerciseIsBodyweight) ?: return@mapNotNull null
+            if (load > 0f || session.wasBodyweight(exerciseIsBodyweight)) session.timestamp to load else null
         }.reversed()
     }
 
     // Chronological sessions for volume chart
-    val chronologicalSessions = remember(exerciseSessions) {
-        exerciseSessions.reversed()
+    val chronologicalSessions = remember(exerciseSessions, exerciseIsBodyweight) {
+        exerciseSessions.filter { it.displayHeaviestKgPerCable(exerciseIsBodyweight) != null }.reversed()
     }
 
     // View mode toggle: "charts" or "table"
@@ -715,6 +712,7 @@ private fun ExerciseHistoryTable(
 
                 // Data rows
                 sessions.forEachIndexed { index, session ->
+                    val load = session.displayHeaviestKgPerCable(isBodyweight)
                     val bgColor = if (index % 2 == 0) {
                         MaterialTheme.colorScheme.surface
                     } else {
@@ -738,10 +736,7 @@ private fun ExerciseHistoryTable(
                             Modifier.weight(1.5f),
                         )
                         TableCell(
-                            WeightDisplayFormatter.formatDisplayWeight(
-                                session.displayHeaviestKgPerCable(isBodyweight),
-                                weightUnit,
-                            ),
+                            load?.let { WeightDisplayFormatter.formatDisplayWeight(it, weightUnit) } ?: "-",
                             Modifier.weight(1f),
                         )
                         TableCell(
@@ -749,7 +744,7 @@ private fun ExerciseHistoryTable(
                             Modifier.weight(0.7f),
                         )
                         TableCell(
-                            formatWeight(session.effectiveTotalVolumeKg(), weightUnit),
+                            if (load == null) "-" else formatWeight(session.effectiveTotalVolumeKg(), weightUnit),
                             Modifier.weight(1f),
                         )
                         TableCell(
@@ -827,8 +822,17 @@ private fun SessionHistoryRow(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val load = session.displayHeaviestKgPerCable(isBodyweight)
+                        ?.let { WeightDisplayFormatter.formatDisplayWeight(it, weightUnit) }
+                        ?: "Bodyweight"
                     Text(
-                        "${WeightDisplayFormatter.formatDisplayWeight(session.displayHeaviestKgPerCable(isBodyweight), weightUnit)} × ${session.workingReps} reps",
+                        if (session.exerciseId == DEAD_HANG_ID && session.wasBodyweight(isBodyweight)) {
+                            "$load · ${DurationFormatter.formatDuration(session.duration)}"
+                        } else if (session.workingReps == 1) {
+                            "$load × 1 rep"
+                        } else {
+                            "$load × ${session.workingReps} reps"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

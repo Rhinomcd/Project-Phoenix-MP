@@ -1,5 +1,6 @@
 package com.devil.phoenixproject.presentation.viewmodel
 
+import com.devil.phoenixproject.domain.model.elapsedRealtimeMillis
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
@@ -16,6 +17,7 @@ import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeRepository
 import com.devil.phoenixproject.data.repository.ActiveWorkoutRuntimeResumeResult
 import com.devil.phoenixproject.data.repository.AutoStopUiState
 import com.devil.phoenixproject.data.repository.BleRepository
+import com.devil.phoenixproject.data.repository.BleRepositoryMachineSafetyTransport
 import com.devil.phoenixproject.data.repository.CompletedSetRepository
 import com.devil.phoenixproject.data.repository.EquipmentRackRepository
 import com.devil.phoenixproject.data.repository.ExerciseRepository
@@ -555,6 +557,7 @@ class MainViewModel(
      * for construction sites not yet wired.
      */
     private val completionFinalizer: RoutineCompletionFinalizer = RoutineCompletionFinalizer.NoOp,
+    elapsedRealtimeProvider: () -> Long = ::elapsedRealtimeMillis,
 ) : ViewModel() {
 
     // Shared haptic events flow - created here, passed to both GamificationManager and WorkoutSessionManager
@@ -714,6 +717,7 @@ class MainViewModel(
 
     // === Phase 3: WorkoutSessionManager (extracted from this class) ===
     val workoutSessionManager = DefaultWorkoutSessionManager(
+        elapsedRealtimeProvider = elapsedRealtimeProvider,
         bleRepository = bleRepository,
         workoutRepository = workoutRepository,
         exerciseRepository = exerciseRepository,
@@ -876,6 +880,39 @@ class MainViewModel(
     val connectionError: StateFlow<String?> get() = bleConnectionManager.connectionError
     val connectionLostDuringWorkout: StateFlow<Boolean> get() = bleConnectionManager.connectionLostDuringWorkout
     val machineSafetyUiState: StateFlow<MachineSafetyUiState> = machineSafetyCoordinator.uiState
+
+    val deferredTrainerWarning = machineSafetyCoordinator.deferredWarning
+    private var interruptedReconnect: Job? = null
+    private val _interruptedTrainer = MutableStateFlow<String?>(null)
+    val interruptedTrainer = _interruptedTrainer.asStateFlow()
+
+    fun reconnectWorkoutTrainer() {
+        if (deferredTrainerWarning.value != null) {
+            viewModelScope.launch { machineSafetyCoordinator.surfaceStoredHazard() }
+            return
+        }
+        when (workoutState.value) {
+            is WorkoutState.Countdown, is WorkoutState.Resting -> ensureConnection(onConnected = {})
+            is WorkoutState.Active -> {
+                val address = interruptedTrainer.value ?: return
+                if (interruptedReconnect?.isActive == true) return
+                interruptedReconnect = viewModelScope.launch {
+                    if (!machineSafetyCoordinator.canStartMachine()) {
+                        machineSafetyCoordinator.surfaceStoredHazard()
+                        return@launch
+                    }
+                    // The user already checked the handles. Reconnect only to the interrupted
+                    // trainer so Stop Set can finish teardown, never resume a load.
+                    if (interruptedTrainer.value == address && workoutState.value is WorkoutState.Active &&
+                        connectionState.value !is ConnectionState.Connected
+                    ) {
+                        BleRepositoryMachineSafetyTransport(bleRepository).connectMatchingTrainer(address)
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
 
     fun startScanning() = bleConnectionManager.startScanning()
     fun stopScanning() = bleConnectionManager.stopScanning()
@@ -1420,6 +1457,18 @@ class MainViewModel(
 
     init {
         viewModelScope.launch { machineSafetyCoordinator.restoreOnStartup() }
+        viewModelScope.launch {
+            combine(workoutState, connectionState) { _, _ -> Unit }.collect {
+                // Both flows can have queued updates while a set starts. Read the live pair.
+                if (workoutState.value !is WorkoutState.Active) {
+                    interruptedReconnect?.cancel()
+                    _interruptedTrainer.value = null
+                } else if (connectionState.value !is ConnectionState.Connected && _interruptedTrainer.value == null) {
+                    val lease = workoutSessionManager.activeSessionEngine.currentExecutionLeaseOrNull() ?: return@collect
+                    _interruptedTrainer.value = machineSafetyCoordinator.trainerForExecution(lease.executionId)
+                }
+            }
+        }
         // KD-9: remember the model we connect to, so the offline planning/editor sliders
         // can use that trainer's per-cable ceiling. Unknown is never stored: it would
         // narrow a known Trainer+ owner's planning range on a bad name read.

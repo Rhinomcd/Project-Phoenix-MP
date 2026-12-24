@@ -123,6 +123,8 @@ sealed class WorkoutState {
         val taggedExerciseId: String? = null,
         val taggedExerciseName: String? = null,
         val isAmrap: Boolean = false,
+        val isBodyweight: Boolean = false,
+        val hasBodyweightEstimate: Boolean = false,
     ) : WorkoutState()
     data class BodyweightRepEntry(
         val exerciseKey: String,
@@ -133,7 +135,13 @@ sealed class WorkoutState {
         val bodyWeightKg: Float,
         val variants: List<BodyweightVariantOption>,
         val selectedVariant: BodyweightVariantOption,
-    ) : WorkoutState()
+        val routineEndReason: SetEndReason? = null,
+        val isTimedHang: Boolean = false,
+    ) : WorkoutState() {
+        val canRestartTimer: Boolean
+            get() = routineEndReason == SetEndReason.TIMER_EXPIRED ||
+                (isTimedHang && routineEndReason == SetEndReason.USER_STOPPED)
+    }
     object Paused : WorkoutState()
     object Completed : WorkoutState()
     object RoutineComplete : WorkoutState()
@@ -565,7 +573,7 @@ sealed class HapticEvent {
     /** Issue #100: Distinct transition sound from warmup to working sets */
     data object WARMUP_TO_WORKING : HapticEvent()
 
-    /** Issue #100: Countdown tick during last 10 seconds of rest timer */
+    /** Start, work or rest cue. The last five seconds use spoken numbers. */
     data class COUNTDOWN_TICK(val secondsRemaining: Int) : HapticEvent()
 
     /**
@@ -669,7 +677,12 @@ data class WorkoutSession(
     val maxTorsoPitchDeg: Float? = null,
     val maxTorsoRollDeg: Float? = null,
     val baselineHeartRateBpm: Int? = null,
+    /** Older sessions and portal imports have no record of the routine's override. */
+    val bodyweightAtStart: Boolean? = null,
 ) {
+    fun wasBodyweight(catalogBodyweight: Boolean): Boolean =
+        bodyweightAtStart ?: (!isJustLift && !EchoAchievedLoadResolver.isEcho(this) && catalogBodyweight)
+
     /** True if this session has detailed summary metrics (v0.2.1+) */
     val hasSummaryMetrics: Boolean
         get() = peakForceConcentricA != null || peakForceConcentricB != null
@@ -687,29 +700,15 @@ data class WorkoutSession(
  */
 fun WorkoutSession.effectiveHeaviestKgPerCable(): Float = heaviestLiftKg ?: weightPerCableKg
 
-/**
- * Resolves the safe per-cable load for history, progression, and 1RM display.
- *
- * A finite positive recorded summary value is authoritative. Zero, negative, and non-finite
- * summary values fall back to the finite positive configured value. A deliberate zero is
- * preserved only when the caller supplies the canonical bodyweight classification and the
- * persisted rack context contains a positive counterweight. A WorkoutSession alone does not
- * persist that classification, so counterweight must never be treated as proof. Legacy sessions
- * have no summary value and therefore use their configured weight unchanged.
- */
-fun WorkoutSession.displayHeaviestKgPerCable(isBodyweight: Boolean = false): Float {
-    val measured = heaviestLiftKg
-    if (measured != null && measured.isFinite()) {
-        if (measured > 0f) return measured
-        if (
-            measured == 0f &&
-            isBodyweight &&
-            counterweightKg.isFinite() &&
-            counterweightKg > 0f
-        ) {
-            return 0f
-        }
-    }
+/** Legacy rows used zero for a missing estimate. A counterweight can also bring a known load to zero. */
+fun WorkoutSession.bodyweightEstimateKg(): Float? = heaviestLiftKg?.takeIf { kg ->
+    kg.isFinite() && (kg > 0f || (kg == 0f && counterweightKg.isFinite() && counterweightKg > 0f))
+}
+
+/** Only cable sessions may substitute a configured weight for a missing measurement. */
+fun WorkoutSession.displayHeaviestKgPerCable(isBodyweight: Boolean = false): Float? {
+    if (wasBodyweight(isBodyweight)) return bodyweightEstimateKg()
+    heaviestLiftKg?.takeIf { it.isFinite() && it > 0f }?.let { return it }
     return weightPerCableKg.takeIf { it.isFinite() && it > 0f } ?: 0f
 }
 
@@ -736,7 +735,7 @@ fun WorkoutSession.effectiveTotalVolumeKg(): Float = totalVolumeKg ?: (weightPer
  * Convert WorkoutSession to SetSummary for display in history.
  * Returns null if session doesn't have summary metrics (pre-v0.2.1).
  */
-fun WorkoutSession.toSetSummary(): WorkoutState.SetSummary? {
+fun WorkoutSession.toSetSummary(isBodyweight: Boolean = false): WorkoutState.SetSummary? {
     if (!hasSummaryMetrics) return null
 
     return WorkoutState.SetSummary(
@@ -744,11 +743,13 @@ fun WorkoutSession.toSetSummary(): WorkoutState.SetSummary? {
         peakLoadKgPerCable = 0f,
         avgLoadKgPerCable = 0f,
         repCount = totalReps,
+        isBodyweight = isBodyweight,
+        hasBodyweightEstimate = isBodyweight && bodyweightEstimateKg() != null,
         durationMs = duration,
         totalVolumeKg = effectiveTotalVolumeKg(),
         cableCount = cableCount ?: 1,
         displayMultiplier = displayMultiplier ?: cableCount ?: 1,
-        heaviestLiftKgPerCable = effectiveHeaviestKgPerCable(),
+        heaviestLiftKgPerCable = if (isBodyweight) heaviestLiftKg ?: 0f else effectiveHeaviestKgPerCable(),
         configuredWeightKgPerCable = weightPerCableKg,
         // Issue #1182: historical Echo summaries carry the same achieved-load provenance
         // as live ones, resolved at read time (no rewrite/backfill).

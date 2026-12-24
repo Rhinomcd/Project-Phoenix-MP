@@ -165,6 +165,47 @@ class MachineSafetyHazardCoordinatorTest {
     }
 
     @Test
+    fun `a relaunch during a release attempt allows retry without clearing the warning`() = runTest {
+        val store = InMemoryMachineSafetyHazardRepository()
+        assertTrue(coordinator(store).recordTestConnectionLost("trainer-1"))
+        val interrupted = store.rows.getValue("trainer-1").copy(phase = MachineSafetyPhase.CONNECTING)
+        store.rows["trainer-1"] = interrupted
+        val transport = FakeMachineSafetyTransport("trainer-1")
+        val restored = coordinator(store, transport)
+        restored.restoreOnStartup()
+
+        val warning = assertIs<MachineSafetyUiState.Visible>(restored.uiState.value)
+        assertEquals(MachineSafetyPhase.UNRESOLVED, warning.document.phase)
+        assertFalse(restored.canStartMachine())
+        restored.requestReleaseRecovery(warning.identity)
+        advanceUntilIdle()
+        assertEquals(1, transport.stopCalls)
+        assertFalse(restored.canStartMachine())
+    }
+
+    @Test
+    fun `a second disconnect supersedes a deferred release attempt`() = runTest {
+        val store = InMemoryMachineSafetyHazardRepository()
+        val transport = FakeMachineSafetyTransport("trainer-1")
+        val finish = CompletableDeferred<Result<Unit>>()
+        transport.stopBlock = { finish.await() }
+        val coordinator = coordinator(store, transport)
+        assertTrue(coordinator.recordTestConnectionLost("trainer-1"))
+        val warning = assertIs<MachineSafetyUiState.Visible>(coordinator.uiState.value)
+        coordinator.requestReleaseRecovery(warning.identity)
+        runCurrent()
+        coordinator.hideTemporarily()
+        val attempt = store.rows.getValue("trainer-1").recoveryAttemptToken
+        assertTrue(coordinator.recordUnexpectedDisconnect("trainer-1"))
+        finish.complete(Result.success(Unit))
+        advanceUntilIdle()
+        val latest = store.rows.getValue("trainer-1")
+        assertTrue(latest.recoveryAttemptToken > attempt)
+        assertEquals(MachineSafetyPhase.UNRESOLVED, latest.phase)
+        assertFalse(coordinator.canStartMachine())
+    }
+
+    @Test
     fun `matching recovery sends stop only and ack does not claim physical unload`() = runTest {
         val store = InMemoryMachineSafetyHazardRepository()
         val transport = FakeMachineSafetyTransport(connectedTrainerAddress = "trainer-1")

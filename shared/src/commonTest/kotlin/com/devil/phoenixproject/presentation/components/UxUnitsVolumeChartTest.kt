@@ -5,6 +5,7 @@ import com.devil.phoenixproject.domain.model.WorkoutSession
 import com.devil.phoenixproject.presentation.components.charts.ComboChartPoint
 import com.devil.phoenixproject.presentation.components.charts.formatAxisTick
 import com.devil.phoenixproject.presentation.components.charts.niceAxisTicks
+import com.devil.phoenixproject.presentation.screen.sessionsWithKnownLoads
 import com.devil.phoenixproject.util.KmpUtils
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,6 +51,18 @@ class UxUnitsVolumeChartTest {
         assertEquals("140", formatAxisTick(140f))
         assertEquals("7.5k", formatAxisTick(7_500f))
         assertEquals("10k", formatAxisTick(10_000f))
+    }
+
+    @Test
+    fun dashboardUsesTheCatalogOnlyForOlderSessionsWithoutAClassification() {
+        val unknown = WorkoutSession(exerciseId = "Dead_Hang", weightPerCableKg = 50f)
+        val assisted = unknown.copy(id = "assisted", heaviestLiftKg = 0f, counterweightKg = 80f)
+        val cable = unknown.copy(id = "cable", bodyweightAtStart = false)
+        val tagged = unknown.copy(id = "tagged", isJustLift = true)
+        val swapped = unknown.copy(id = "override", exerciseId = "other", bodyweightAtStart = true)
+        val rows = sessionsWithKnownLoads(listOf(unknown, assisted, cable, tagged, swapped), setOf("Dead_Hang"))
+        assertEquals(listOf(assisted, cable, tagged), rows)
+        assertEquals(listOf(0f, 50f, 50f), volumeVsIntensityPoints(rows, WeightUnit.KG).map { it.line })
     }
 
     @Test

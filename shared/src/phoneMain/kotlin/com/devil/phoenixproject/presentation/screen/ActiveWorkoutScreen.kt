@@ -79,6 +79,7 @@ import projectphoenix.shared.generated.resources.action_exit
 import projectphoenix.shared.generated.resources.end_workout
 import projectphoenix.shared.generated.resources.exit_workout_message
 import projectphoenix.shared.generated.resources.exit_workout_title
+import projectphoenix.shared.generated.resources.interrupted_set_exit
 import projectphoenix.shared.generated.resources.rest_control_authority_failed
 import projectphoenix.shared.generated.resources.rest_control_not_resting
 import projectphoenix.shared.generated.resources.rest_control_persistence_failed
@@ -133,6 +134,8 @@ fun ActiveWorkoutScreen(
     val skippedExercises by viewModel.skippedExercises.collectAsState()
     val completedExercises by viewModel.completedExercises.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
+    val interruptedTrainer by viewModel.interruptedTrainer.collectAsState()
+    val deferredWarning by viewModel.deferredTrainerWarning.collectAsState()
     // Load baseline for base tension subtraction (~4kg per cable)
     val loadBaselineA by viewModel.loadBaselineA.collectAsState()
     val loadBaselineB by viewModel.loadBaselineB.collectAsState()
@@ -450,7 +453,7 @@ fun ActiveWorkoutScreen(
             currentExerciseIndex < (loadedRoutine?.exercises?.size ?: 0) - 1
 
     val workoutUiState = remember(
-        connectionState, workoutState, currentMetric, currentHeuristicKgMax, workoutParameters,
+        connectionState, interruptedTrainer, deferredWarning, workoutState, currentMetric, currentHeuristicKgMax, workoutParameters,
         repCount, repRanges, autoStopState, weightUnit, enableVideoPlayback,
         loadedRoutine, currentExerciseIndex, currentSetIndex, skippedExercises, completedExercises,
         autoplayEnabled, userPreferences.summaryCountdownSeconds, loadBaselineA, loadBaselineB,
@@ -472,6 +475,8 @@ fun ActiveWorkoutScreen(
     ) {
         WorkoutUiState(
             connectionState = connectionState,
+            interruptedTrainer = interruptedTrainer,
+            hasDeferredTrainerWarning = deferredWarning != null,
             workoutState = workoutState,
             currentMetric = currentMetric,
             currentHeuristicKgMax = currentHeuristicKgMax,
@@ -527,7 +532,7 @@ fun ActiveWorkoutScreen(
                 val profileId = userProfileRepository.activeProfile.value?.id ?: remaining.profileId
                 routineTimeEstimator.estimateRoutineDuration(remaining, profileId).totalSeconds
             },
-            onScan = { viewModel.startScanning() },
+            onReconnectTrainer = viewModel::reconnectWorkoutTrainer,
             onRetryWorkoutTeardown = { viewModel.retryWorkoutTeardown() },
             onReconnectWorkoutTeardown = { viewModel.reconnectWorkoutTeardown() },
             onStopWorkout = { showExitConfirmation = true },
@@ -614,22 +619,16 @@ fun ActiveWorkoutScreen(
     // Exit confirmation dialog
     if (showExitConfirmation) {
         if (isRoutineFlow) {
+            val connected = connectionState as? ConnectionState.Connected
+            val endOnly = workoutState is WorkoutState.Active && !isCurrentExerciseBodyweight &&
+                (connected == null || deferredWarning != null ||
+                    (interruptedTrainer != null && interruptedTrainer != connected.deviceAddress))
             RoutineStopSetDialog(
-                // Issue #320: stopAndReturnToSetReady routes through handleSetCompletion
-                // when reps > 0 (saves reps, auto-advances). Only nav to SetReady when
-                // no reps were completed (true "retry from scratch" scenario).
+                endOnly = endOnly,
                 onStopSet = {
-                    val hasCompletedReps = viewModel.repCount.value.workingReps > 0
+                    // The SetReady observer navigates only after a discard reaches Idle.
                     viewModel.stopAndReturnToSetReady()
                     showExitConfirmation = false
-                    if (!hasCompletedReps) {
-                        navController.navigate(NavigationRoutes.SetReady.route) {
-                            // Issue #541: see comment at the first SetReady nav site.
-                            popUpTo(NavigationRoutes.ActiveWorkout.route) {
-                                inclusive = true
-                            }
-                        }
-                    }
                 },
                 onSkipExercise = {
                     viewModel.stopAndSkipCurrentExercise()
@@ -645,6 +644,7 @@ fun ActiveWorkoutScreen(
                     val dest = viewModel.routineExitDestination()
                     viewModel.stopWorkout(exitingWorkout = true)
                     showExitConfirmation = false
+                    hasNavigatedAway = true
                     navController.safePopOrNavigate(dest)
                 },
                 onContinueSet = { showExitConfirmation = false },
@@ -784,31 +784,37 @@ internal fun RoutineStopSetDialog(
     onSkipExercise: () -> Unit,
     onEndWorkout: () -> Unit,
     onContinueSet: () -> Unit,
+    endOnly: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onContinueSet,
-        title = { Text(stringResource(Res.string.stop_current_set_title)) },
+        title = { Text(stringResource(if (endOnly) Res.string.exit_workout_title else Res.string.stop_current_set_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(stringResource(Res.string.stop_current_set_message))
-                Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = onStopSet,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text(stringResource(Res.string.stop_set), style = MaterialTheme.typography.titleMedium)
+                if (endOnly) {
+                    Text(stringResource(Res.string.interrupted_set_exit))
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    Text(stringResource(Res.string.stop_current_set_message))
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = onStopSet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(stringResource(Res.string.stop_set), style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onSkipExercise,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(Res.string.skip_exercise))
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onSkipExercise,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(Res.string.skip_exercise))
-                }
-                Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onEndWorkout,
                     modifier = Modifier.fillMaxWidth(),
@@ -825,7 +831,7 @@ internal fun RoutineStopSetDialog(
         shape = MaterialTheme.shapes.medium,
         confirmButton = {
             TextButton(onClick = onContinueSet) {
-                Text(stringResource(Res.string.action_continue_set))
+                Text(stringResource(if (endOnly) Res.string.action_cancel else Res.string.action_continue_set))
             }
         },
     )

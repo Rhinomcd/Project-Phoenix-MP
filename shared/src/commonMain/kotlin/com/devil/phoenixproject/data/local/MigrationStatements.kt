@@ -1540,6 +1540,10 @@ WHERE gs.rowid = (
         "ALTER TABLE WorkoutSession ADD COLUMN echoSettingsRecorded INTEGER NOT NULL DEFAULT 0 CHECK(echoSettingsRecorded IN (0, 1))",
     )
 
+    67 -> listOf(
+        "ALTER TABLE WorkoutSession ADD COLUMN bodyweightAtStart INTEGER CHECK(bodyweightAtStart IN (0, 1))",
+    )
+
     else -> emptyList()
 }
 

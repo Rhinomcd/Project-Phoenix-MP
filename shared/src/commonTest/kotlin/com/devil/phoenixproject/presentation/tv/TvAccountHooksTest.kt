@@ -305,7 +305,7 @@ class TvAccountHooksTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val h = AccountFixture()
         val fixture = TvCoreFixture(backgroundScope, h.tv.syncTrigger, h.profiles)
-        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope, h.tv.syncTrigger)
+        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope, h.tv.syncTrigger) { testScheduler.currentTime }
         try {
             assertTrue(h.tv.login("b@example.com", "test-password"))
             advanceUntilIdle()
@@ -418,7 +418,7 @@ class TvAccountHooksTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val h = AccountFixture(owner = "owner-b")
         val fixture = TvCoreFixture(backgroundScope, h.tv.syncTrigger, h.profiles)
-        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope, h.tv.syncTrigger)
+        val main = createTvMainViewModel(fixture.koin.koin, backgroundScope, h.tv.syncTrigger) { testScheduler.currentTime }
         try {
             assertTrue(h.tv.login("b@example.com", "test-password"))
             advanceUntilIdle()

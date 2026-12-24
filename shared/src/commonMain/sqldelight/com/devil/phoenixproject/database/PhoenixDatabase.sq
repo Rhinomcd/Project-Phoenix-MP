@@ -140,7 +140,8 @@ CREATE TABLE WorkoutSession (
     baselineHeartRateBpm INTEGER,
     -- 1 when echoLevel/eccentricLoad hold the set's actual Echo settings (migration 66).
     -- Older rows (0) stored defaults, so their Echo level is unknown.
-    echoSettingsRecorded INTEGER NOT NULL DEFAULT 0 CHECK(echoSettingsRecorded IN (0, 1))
+    echoSettingsRecorded INTEGER NOT NULL DEFAULT 0 CHECK(echoSettingsRecorded IN (0, 1)),
+    bodyweightAtStart INTEGER CHECK(bodyweightAtStart IN (0, 1))
 );
 
 CREATE INDEX idx_workout_session_timestamp ON WorkoutSession(timestamp);
@@ -1110,6 +1111,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 
 
 updateSessionRoutineModifierApplied:
 UPDATE WorkoutSession SET routineModifierApplied = :routineModifierApplied WHERE id = :id;
+
+updateSessionBodyweightAtStart:
+UPDATE WorkoutSession SET bodyweightAtStart = :bodyweightAtStart WHERE id = :id;
 
 updateSessionEchoSettingsRecorded:
 UPDATE WorkoutSession SET echoSettingsRecorded = :echoSettingsRecorded WHERE id = :id;

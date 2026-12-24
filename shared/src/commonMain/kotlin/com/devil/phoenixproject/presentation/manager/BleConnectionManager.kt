@@ -2,6 +2,7 @@ package com.devil.phoenixproject.presentation.manager
 
 import co.touchlab.kermit.Logger
 import com.devil.phoenixproject.data.repository.BleRepository
+import com.devil.phoenixproject.data.repository.BleRepositoryMachineSafetyTransport
 import com.devil.phoenixproject.data.repository.ScannedDevice
 import com.devil.phoenixproject.domain.model.ConnectionState
 import kotlin.coroutines.cancellation.CancellationException
@@ -158,6 +159,9 @@ class BleConnectionManager(
                     }
                     if (workoutStateProvider.isWorkoutActiveForConnectionAlert) {
                         delay(1500L) // BLE stack cooldown — Android needs time to release GATT resources
+                        if (workoutStateProvider.isWorkoutMidSet || !workoutStateProvider.isWorkoutActiveForConnectionAlert) {
+                            return@collect
+                        }
                         ensureConnection(
                             onConnected = { Logger.i { "Auto-reconnect succeeded for ${request.deviceName}" } },
                             onFailed = { Logger.w { "Auto-reconnect failed for ${request.deviceName}" } },
@@ -308,6 +312,7 @@ class BleConnectionManager(
     }
 
     fun reconnectForWorkoutRecovery(
+        trainerAddress: String? = null,
         onConnected: () -> Unit,
         onFailed: () -> Unit,
     ) {
@@ -320,7 +325,11 @@ class BleConnectionManager(
                 bleRepository.stopScanning()
                 bleRepository.cancelConnection()
                 bleRepository.disconnect()
-                bleRepository.scanAndConnect(timeoutMs = 30_000L).getOrThrow()
+                if (trainerAddress != null) {
+                    BleRepositoryMachineSafetyTransport(bleRepository).connectMatchingTrainer(trainerAddress).getOrThrow()
+                } else {
+                    bleRepository.scanAndConnect(timeoutMs = 30_000L).getOrThrow()
+                }
                 withTimeout(15_000L) {
                     connectionState.first { it is ConnectionState.Connected }
                 }

@@ -490,6 +490,21 @@ class WatchWorkoutTrackerTest {
     }
 
     @Test
+    fun aLateStartMessageWithPastErrorsFromAReplacedSessionLeavesTheWatchConnected() = runTest {
+        val h = harness()
+        val first = Session("first")
+        h.tracker.workoutStarted(1L)
+        h.tracker.receive(first, h.started(1L))
+        h.tracker.detach(first, "disconnected")
+        h.tracker.receive(Session("second"), h.started(1L))
+
+        h.tracker.receive(first, h.started(1L).copy(watchError = "iPhone did not get the start message"))
+
+        assertEquals(WatchLinkState.Connected, h.tracker.state.value)
+        assertTrue(h.warnings().any { "did not get the start message" in it })
+    }
+
+    @Test
     fun losingTheMirrorDuringAWorkoutIsLoggedAndShown() = runTest {
         val h = harness()
         val watch = Session("watch")

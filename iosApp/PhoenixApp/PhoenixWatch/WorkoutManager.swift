@@ -1,8 +1,7 @@
 import Foundation
 import HealthKit
 import WatchKit
-import os.log
-import WatchKit
+import os
 
 /// One JSON message on the mirrored session; matches `WatchWorkoutMessage` in the iOS app.
 struct WatchWorkoutMessage: Codable {
@@ -72,6 +71,37 @@ func phoenixWorkoutId(fromLapLength lapLength: HKQuantity?) -> Int64? {
     return Int64(exactly: meters)
 }
 
+struct NoAnswerError: LocalizedError {
+    var errorDescription: String? { "HealthKit did not answer" }
+}
+
+/// Runs a HealthKit mirroring call, and throws if HealthKit has not answered within [timeout]. In some
+/// workouts these calls never complete (https://developer.apple.com/forums/thread/769355), and their async
+/// versions ignore cancellation, so awaiting one directly can block Retry and End for the whole workout.
+func answered(
+    within timeout: Duration,
+    _ call: (@escaping @Sendable (Bool, (any Error)?) -> Void) -> Void
+) async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+        let waiting = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: continuation)
+        let resume: @Sendable (Result<Void, any Error>) -> Void = { result in
+            let first = waiting.withLock { held in
+                defer { held = nil }
+                return held
+            }
+            first?.resume(with: result)
+        }
+        let deadline = Task {
+            try await Task.sleep(for: timeout)
+            resume(.failure(NoAnswerError()))
+        }
+        call { success, error in
+            deadline.cancel()
+            resume(success ? .success(()) : .failure(error ?? NoAnswerError()))
+        }
+    }
+}
+
 @MainActor
 final class WorkoutManager: NSObject, ObservableObject {
     static let shared = WorkoutManager()
@@ -83,6 +113,13 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     /// Waits between attempts to mirror to the iPhone: four attempts over about 30 s.
     private static let mirroringRetryDelays: [Int] = [3, 7, 20]
+
+    /// A healthy link answers in about a second. End waits this long at most, and four attempts to mirror
+    /// with their delays (50 s) end before Phoenix offers Retry at 60 s.
+    private static let linkTimeout: Duration = .seconds(5)
+
+    /// Times a workout Phoenix cannot hear is mirrored again before it is left to Retry.
+    private static let reconnectLimit = 3
 
     /// Phoenix treats a watch that sends nothing for 30 s as stopped; heart rate alone can pause.
     private static let heartbeatInterval: Duration = .seconds(10)
@@ -105,6 +142,12 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var isStarting = false
+    /// The session being announced to Phoenix, so a Retry meanwhile does not reconnect it twice.
+    private var announcing: HKWorkoutSession?
+    /// Retry came while the session was being announced: reconnect again if that fails.
+    private var announceAgain = false
+    /// Phoenix sent something for the current workout since the last announcement began, so the link works.
+    private var phoneReplied = false
     /// Set when the workout must stop while it is still starting; startup checks it after every await.
     private var stopRequested = false
     private var isFinishing = false
@@ -158,9 +201,11 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
 
     /// Logs a failure and keeps it for Phoenix's connection log until the session is mirrored.
-    private func report(_ message: String) {
+    private func report(_ message: String) { report(message, for: workoutId) }
+
+    private func report(_ message: String, for id: Int64?) {
         logger.error("\(message)")
-        pendingReports.append((workoutId, message))
+        pendingReports.append((id, message))
         if pendingReports.count > 8 { pendingReports.removeFirst() }
     }
 
@@ -201,25 +246,21 @@ final class WorkoutManager: NSObject, ObservableObject {
             }
             // Phoenix launched again for the same workout (Connect watch, or it lost touch): announce it again.
             logger.info("Already recording Phoenix workout \(id); announcing it again")
-            let started = WatchWorkoutMessage.recording(workoutId: id, lapLength: launchLapLength)
-            if await send(started, over: session) { return }
-            // Phoenix cannot hear this session: mirror it again, then announce it, unless it stopped meanwhile.
-            let stillRecording = {
-                self.session === session && !self.isEnding && (session.state == .running || session.state == .paused)
-            }
-            guard stillRecording(), await mirrorToPhone(session, while: stillRecording), stillRecording() else { return }
-            await send(started, over: session)
+            await announce(session)
             return
         }
         if id == pendingWorkoutId { return }
         if id == workoutId, isEnding {
             // Phoenix relaunched the workout the watch is ending by itself: record it again once this one is saved.
             logger.info("Phoenix relaunched workout \(id) while it ends; restarting it once saved")
-            pendingWorkoutId = id
-            pendingAutomatic = automatic
+            queueRestart(of: id, automatic: automatic)
             return
         }
-        if id == workoutId { return }
+        if id == workoutId {
+            // Retry while it is still starting: start it again if this start fails.
+            queueRestart(of: id, automatic: automatic)
+            return
+        }
         launchLapLength = configuration.lapLength?.doubleValue(for: .meter())
         if isStarting || session != nil {
             pendingWorkoutId = id
@@ -230,6 +271,13 @@ final class WorkoutManager: NSObject, ObservableObject {
             return
         }
         await run(id)
+    }
+
+    /// Starts the current workout again once it is gone, unless Phoenix ended it or launched a newer one.
+    private func queueRestart(of id: Int64, automatic: Bool) {
+        guard !endedByPhone else { return }
+        pendingWorkoutId = id
+        pendingAutomatic = automatic
     }
 
     /// The End button on the watch.
@@ -315,13 +363,57 @@ final class WorkoutManager: NSObject, ObservableObject {
         }
         isStarting = false
         UserDefaults.standard.set(NSNumber(value: id), forKey: Self.workoutIdKey)
+        if pendingWorkoutId == id { pendingWorkoutId = nil }
         becomeRunning(session, startedAt: startDate)
         logger.info("Workout session started for Phoenix workout \(id)")
         if stopRequested {
             // Stopped while starting, but recording: end cleanly so it saves.
             end(reason: "stopped while starting")
         }
-        await send(WatchWorkoutMessage.recording(workoutId: id, lapLength: launchLapLength), over: session)
+        await announce(session)
+    }
+
+    /// Tells Phoenix that [session] is recording. If the message does not get through, mirrors the session
+    /// again and repeats it, unless the workout stops meanwhile.
+    private func announce(_ session: HKWorkoutSession) async {
+        let stillRecording = {
+            self.session === session && !self.isEnding && (session.state == .running || session.state == .paused)
+        }
+        guard stillRecording() else { return }
+        if announcing === session {
+            announceAgain = true
+            return
+        }
+        announcing = session
+        defer { if announcing === session { announcing = nil } }
+        repeat {
+            announceAgain = false
+            if await reached(session, while: stillRecording) { return }
+        } while announceAgain && stillRecording()
+    }
+
+    /// True once HealthKit confirms the start message. False when the reconnects are used up, the workout stops,
+    /// or Phoenix replied, which shows that the link works but not that a mirror started since then does.
+    private func reached(_ session: HKWorkoutSession, while stillRecording: () -> Bool) async -> Bool {
+        let id = workoutId
+        var reconnects = 0
+        phoneReplied = false
+        while true {
+            var started = WatchWorkoutMessage.recording(workoutId: id, lapLength: launchLapLength)
+            let failures = pendingReports.filter { $0.workoutId == id }.map(\.message)
+            if !failures.isEmpty { started.watchError = failures.joined(separator: "; ") }
+            if await send(started, over: session) {
+                pendingReports.removeAll { $0.workoutId == id && failures.contains($0.message) }
+                return true
+            }
+            // Phoenix answers a start message with the set in focus: the link is only slow.
+            guard stillRecording(), !phoneReplied, reconnects < Self.reconnectLimit else { return false }
+            reconnects += 1
+            report("iPhone did not get the start message; mirroring again (\(reconnects) of \(Self.reconnectLimit))", for: id)
+            // HealthKit may still count the dead link as mirroring, and would then not open a new one.
+            try? await answered(within: Self.linkTimeout) { session.stopMirroringToCompanionDevice(completion: $0) }
+            guard stillRecording(), await mirrorToPhone(session, while: stillRecording), stillRecording() else { return false }
+        }
     }
 
     private func adopt(recovered session: HKWorkoutSession) async {
@@ -350,23 +442,33 @@ final class WorkoutManager: NSObject, ObservableObject {
         // the End button, the next Phoenix launch, or the 3 h cap still end and save it.
         guard await mirrorToPhone(session, while: { self.session === session && !self.isEnding }) else { return }
         // Tells Phoenix which workout this is; it ends the workout if it already finished it.
-        await send(WatchWorkoutMessage.recording(workoutId: workoutId), over: session)
+        await announce(session)
     }
 
-    /// Mirrors [session] to the iPhone, retrying for about 30 s while `shouldContinue` holds.
+    /// Mirrors [session] to the iPhone, retrying for up to 50 s while `shouldContinue` holds.
     private func mirrorToPhone(_ session: HKWorkoutSession, while shouldContinue: () -> Bool) async -> Bool {
+        let id = workoutId
+        /// An attempt that missed its deadline can still start mirroring later; another attempt would then fail.
+        let startedLate = OSAllocatedUnfairLock(initialState: false)
         var attempt = 0
         while true {
             do {
-                try await session.startMirroringToCompanionDevice()
+                try await answered(within: Self.linkTimeout) { done in
+                    session.startMirroringToCompanionDevice { success, error in
+                        if success { startedLate.withLock { $0 = true } }
+                        done(success, error)
+                    }
+                }
                 return true
             } catch {
-                report("Mirroring to iPhone failed (attempt \(attempt + 1)): \(error.localizedDescription)")
+                report("Mirroring to iPhone failed (attempt \(attempt + 1)): \(error.localizedDescription)", for: id)
             }
+            if startedLate.withLock({ $0 }) { return true }
             guard attempt < Self.mirroringRetryDelays.count else { return false }
             // Wait in short steps so a stop request is honoured promptly.
             for _ in 0..<(Self.mirroringRetryDelays[attempt] * 4) {
                 guard shouldContinue() else { return false }
+                if startedLate.withLock({ $0 }) { return true }
                 try? await Task.sleep(for: .milliseconds(250))
             }
             guard shouldContinue() else { return false }
@@ -509,9 +611,11 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     private func receive(_ messages: [WatchWorkoutMessage], from session: HKWorkoutSession) {
         guard session === self.session, let workoutId else { return }
+        if messages.contains(where: { $0.workoutId == workoutId }) { phoneReplied = true }
         // An end for another workout is stale: this one is Phoenix's current or has its own end coming.
         if messages.contains(where: { $0.end == true && $0.workoutId == workoutId }) {
             logger.info("iPhone ended the workout")
+            if pendingWorkoutId == workoutId { pendingWorkoutId = nil }
             endedByPhone = true
             end(reason: nil)
         }
@@ -549,7 +653,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func send(_ message: WatchWorkoutMessage, over session: HKWorkoutSession) async -> Bool {
         guard let data = try? JSONEncoder().encode(message) else { return false }
         do {
-            try await session.sendToRemoteWorkoutSession(data: data)
+            try await answered(within: Self.linkTimeout) { session.sendToRemoteWorkoutSession(data: data, completion: $0) }
             return true
         } catch {
             logger.error("Message to iPhone failed: \(error.localizedDescription)")

@@ -186,13 +186,38 @@ func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
     }
     await scenario("mirroring never answers") { m, f in
         f.mirrorDelay = { _ in nil }
-        let gaveUp = Task { await m.start(launch(17)); return Date() }
-        let begin = Date()
-        let end = await gaveUp.value
-        await expect("gives up before the phone offers Retry at 60 s (\(Int(end.timeIntervalSince(begin))) s)") { end.timeIntervalSince(begin) < 58 && f.started == 0 }
+        var gaveUp = false
+        Task { await m.start(launch(17)); gaveUp = true }
+        await expect("gives up before the phone offers Retry at 60 s", within: 58) { gaveUp && f.started == 0 }
         f.mirrorDelay = { _ in 0 }
         Task { await m.start(launch(17)) }
         await expect("Retry records", within: 3) { m.isRunning && f.announcements == 1 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("the third mirroring attempt answers during the last one") { m, f in
+        f.mirrorDelay = { $0 == 3 ? 27 : nil }
+        Task { await m.start(launch(20)) }
+        await expect("records over the mirror that did start", within: 58) { m.isRunning && f.announcements == 1 && f.mirrors == 4 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("Retry while the watch is still starting") { m, f in
+        f.mirrorDelay = { $0 <= 4 ? nil : 0 }
+        Task { await m.start(launch(21)) }
+        await expect("mirroring", within: 3) { f.mirrors == 1 }
+        Task { await m.start(launch(21)) }
+        await expect("the tap starts it again once the first start fails", within: 58) { m.isRunning && f.announcements == 1 }
+        m.endByUser()
+        await expect("End finishes, saves and stays ended", within: 3) { !m.isRunning && f.saves == 1 && f.started == 1 }
+    }
+    await scenario("Retry while the watch is reconnecting") { m, f in
+        f.answersSend = { $0 >= 6 }
+        f.mirrorDelay = { $0 == 1 || $0 >= 6 ? 0 : nil }
+        Task { await m.start(launch(22)) }
+        await expect("reconnecting", within: 10) { f.mirrors == 2 }
+        Task { await m.start(launch(22)) }
+        await expect("the tap reconnects again once the first reconnect fails", within: 75) { f.announcements == 1 && m.isRunning }
         m.endByUser()
         await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
     }

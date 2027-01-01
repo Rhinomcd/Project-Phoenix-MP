@@ -15,7 +15,7 @@ final class Fake: @unchecked Sendable {
     private var _saves = 0
     private var _answersSend: (Int) -> Bool = { _ in true }
     private var _mirrorDelay: (Int) -> Double? = { _ in 0 }
-    private var _phoneReplies = false
+    private var _replyDelay: Double?
     private var _recovered: HKWorkoutSession?
 
     private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
@@ -30,14 +30,14 @@ final class Fake: @unchecked Sendable {
     var answersSend: (Int) -> Bool { get { locked { _answersSend } } set { locked { _answersSend = newValue } } }
     /// Seconds until the nth start of mirroring is answered; nil for never.
     var mirrorDelay: (Int) -> Double? { get { locked { _mirrorDelay } } set { locked { _mirrorDelay = newValue } } }
-    /// The iPhone receives a send and replies with a set although HealthKit never answers the send.
-    var phoneReplies: Bool { get { locked { _phoneReplies } } set { locked { _phoneReplies = newValue } } }
+    /// Seconds until the iPhone replies to a send that HealthKit never answers; nil when it got nothing.
+    var replyDelay: Double? { get { locked { _replyDelay } } set { locked { _replyDelay = newValue } } }
     var recovered: HKWorkoutSession? { get { locked { _recovered } } set { locked { _recovered = newValue } } }
 
     func reset() {
         locked {
             _started = []; _mirrors = 0; _delivered = []; _saves = 0; _recovered = nil
-            _answersSend = { _ in true }; _mirrorDelay = { _ in 0 }; _phoneReplies = false
+            _answersSend = { _ in true }; _mirrorDelay = { _ in 0 }; _replyDelay = nil
         }
     }
     func state(_ s: HKWorkoutSession) -> HKWorkoutSessionState { locked { states[ObjectIdentifier(s)] ?? .notStarted } }
@@ -88,9 +88,11 @@ func install() {
     replace(HKWorkoutSession.self, "stopMirroringToCompanionDeviceWithCompletion:", unmirror)
     let send: @convention(block) (HKWorkoutSession, NSData, @escaping Done) -> Void = { s, data, d in
         if f.deliver(s, data as Data) { return d(true, nil) }
-        guard f.phoneReplies,
+        guard let delay = f.replyDelay,
               let id = (try? JSONDecoder().decode(WatchWorkoutMessage.self, from: data as Data))?.workoutId else { return }
-        s.delegate?.workoutSession?(s, didReceiveDataFromRemoteWorkoutSession: [Data("{\"workoutId\":\(id),\"startedAtMs\":1}".utf8)])
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+            s.delegate?.workoutSession?(s, didReceiveDataFromRemoteWorkoutSession: [Data("{\"workoutId\":\(id),\"startedAtMs\":1}".utf8)])
+        }
     }
     replace(HKWorkoutSession.self, "sendDataToRemoteWorkoutSession:completion:", send)
     let b: AnyClass = HKLiveWorkoutBuilder.self
@@ -169,11 +171,22 @@ func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
     }
     await scenario("slow link: the phone replies but HealthKit does not answer the send") { m, f in
         f.answersSend = { _ in false }
-        f.phoneReplies = true
+        f.replyDelay = 0.2
         Task { await m.start(launch(15)) }
         await expect("recording", within: 3) { m.isRunning }
         await wait(8)
         await expect("the working link is left alone") { f.mirrors == 1 && m.isRunning }
+        m.endByUser()
+        await expect("End finishes and saves", within: 10) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("very slow link: the phone replies after the send gave up") { m, f in
+        f.answersSend = { _ in false }
+        f.replyDelay = 5.5
+        f.mirrorDelay = { $0 == 1 ? 0 : 1 }
+        Task { await m.start(launch(23)) }
+        await expect("recording", within: 3) { m.isRunning }
+        await wait(20)
+        await expect("it is mirrored again once at most") { f.mirrors == 2 && m.isRunning }
         m.endByUser()
         await expect("End finishes and saves", within: 10) { !m.isRunning && f.saves == 1 }
     }

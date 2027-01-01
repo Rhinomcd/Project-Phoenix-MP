@@ -258,9 +258,11 @@ final class WorkoutManager: NSObject, ObservableObject {
             return
         }
         if id == workoutId {
-            // Retry while it is still starting: start it again if this start fails.
-            pendingWorkoutId = id
-            pendingAutomatic = automatic
+            // Retry while it is still starting: start it again if this start fails, unless a newer workout waits.
+            if !endedByPhone {
+                pendingWorkoutId = id
+                pendingAutomatic = automatic
+            }
             return
         }
         launchLapLength = configuration.lapLength?.doubleValue(for: .meter())
@@ -391,11 +393,11 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func reached(_ session: HKWorkoutSession, while stillRecording: () -> Bool) async -> Bool {
         let id = workoutId
         var reconnects = 0
+        phoneReplied = false
         while true {
             var started = WatchWorkoutMessage.recording(workoutId: id, lapLength: launchLapLength)
             let failures = pendingReports.filter { $0.workoutId == id }.map(\.message)
             if !failures.isEmpty { started.watchError = failures.joined(separator: "; ") }
-            phoneReplied = false
             if await send(started, over: session) {
                 pendingReports.removeAll { $0.workoutId == id && failures.contains($0.message) }
                 return true

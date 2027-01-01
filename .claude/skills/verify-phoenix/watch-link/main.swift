@@ -15,7 +15,8 @@ final class Fake: @unchecked Sendable {
     private var _saves = 0
     private var _answersSend: (Int) -> Bool = { _ in true }
     private var _mirrorDelay: (Int) -> Double? = { _ in 0 }
-    private var _replyDelay: Double?
+    private var _replyDelay: (Int) -> Double? = { _ in nil }
+    private var _beginDelay = 0.0
     private var _recovered: HKWorkoutSession?
 
     private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
@@ -30,14 +31,17 @@ final class Fake: @unchecked Sendable {
     var answersSend: (Int) -> Bool { get { locked { _answersSend } } set { locked { _answersSend = newValue } } }
     /// Seconds until the nth start of mirroring is answered; nil for never.
     var mirrorDelay: (Int) -> Double? { get { locked { _mirrorDelay } } set { locked { _mirrorDelay = newValue } } }
-    /// Seconds until the iPhone replies to a send that HealthKit never answers; nil when it got nothing.
-    var replyDelay: Double? { get { locked { _replyDelay } } set { locked { _replyDelay = newValue } } }
+    /// Seconds to begin collecting, so a launch can arrive while a workout is still starting.
+    var beginDelay: Double { get { locked { _beginDelay } } set { locked { _beginDelay = newValue } } }
+    /// Seconds until the iPhone replies to a send that HealthKit never answers, given how many times mirroring
+    /// has started; nil when it got nothing.
+    var replyDelay: (Int) -> Double? { get { locked { _replyDelay } } set { locked { _replyDelay = newValue } } }
     var recovered: HKWorkoutSession? { get { locked { _recovered } } set { locked { _recovered = newValue } } }
 
     func reset() {
         locked {
             _started = []; _mirrors = 0; _delivered = []; _saves = 0; _recovered = nil
-            _answersSend = { _ in true }; _mirrorDelay = { _ in 0 }; _replyDelay = nil
+            _answersSend = { _ in true }; _mirrorDelay = { _ in 0 }; _replyDelay = { _ in nil }; _beginDelay = 0
         }
     }
     func state(_ s: HKWorkoutSession) -> HKWorkoutSessionState { locked { states[ObjectIdentifier(s)] ?? .notStarted } }
@@ -88,7 +92,7 @@ func install() {
     replace(HKWorkoutSession.self, "stopMirroringToCompanionDeviceWithCompletion:", unmirror)
     let send: @convention(block) (HKWorkoutSession, NSData, @escaping Done) -> Void = { s, data, d in
         if f.deliver(s, data as Data) { return d(true, nil) }
-        guard let delay = f.replyDelay,
+        guard let delay = f.replyDelay(f.mirrors),
               let id = (try? JSONDecoder().decode(WatchWorkoutMessage.self, from: data as Data))?.workoutId else { return }
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
             s.delegate?.workoutSession?(s, didReceiveDataFromRemoteWorkoutSession: [Data("{\"workoutId\":\(id),\"startedAtMs\":1}".utf8)])
@@ -97,7 +101,10 @@ func install() {
     replace(HKWorkoutSession.self, "sendDataToRemoteWorkoutSession:completion:", send)
     let b: AnyClass = HKLiveWorkoutBuilder.self
     let collect: @convention(block) (AnyObject, NSDate, @escaping Done) -> Void = { _, _, d in d(true, nil) }
-    replace(b, "beginCollectionWithStartDate:completion:", collect)
+    let begin: @convention(block) (AnyObject, NSDate, @escaping Done) -> Void = { _, _, d in
+        DispatchQueue.global().asyncAfter(deadline: .now() + f.beginDelay) { d(true, nil) }
+    }
+    replace(b, "beginCollectionWithStartDate:completion:", begin)
     replace(b, "endCollectionWithEndDate:completion:", collect)
     let finish: @convention(block) (AnyObject, @escaping @convention(block) (HKWorkout?, NSError?) -> Void) -> Void = { _, d in f.save(); d(nil, nil) }
     replace(b, "finishWorkoutWithCompletion:", finish)
@@ -171,7 +178,7 @@ func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
     }
     await scenario("slow link: the phone replies but HealthKit does not answer the send") { m, f in
         f.answersSend = { _ in false }
-        f.replyDelay = 0.2
+        f.replyDelay = { _ in 0.2 }
         Task { await m.start(launch(15)) }
         await expect("recording", within: 3) { m.isRunning }
         await wait(8)
@@ -181,7 +188,7 @@ func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
     }
     await scenario("very slow link: the phone replies after the send gave up") { m, f in
         f.answersSend = { _ in false }
-        f.replyDelay = 5.5
+        f.replyDelay = { _ in 5.5 }
         f.mirrorDelay = { $0 == 1 ? 0 : 1 }
         Task { await m.start(launch(23)) }
         await expect("recording", within: 3) { m.isRunning }
@@ -189,6 +196,31 @@ func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         await expect("it is mirrored again once at most") { f.mirrors == 2 && m.isRunning }
         m.endByUser()
         await expect("End finishes and saves", within: 10) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("the phone replies late, then the new mirror is dead: Retry") { m, f in
+        f.answersSend = { $0 >= 3 }
+        f.replyDelay = { $0 == 1 ? 5.5 : nil }
+        f.mirrorDelay = { $0 == 1 ? 0 : 1 }
+        Task { await m.start(launch(24)) }
+        await expect("mirrors again", within: 10) { f.mirrors == 2 }
+        await wait(2)
+        Task { await m.start(launch(24)) }
+        await expect("the tap reconnects and the phone hears it", within: 20) { f.announcements == 1 && f.mirrors == 3 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("a late Retry arrives while an older workout saves and a newer one waits") { m, f in
+        f.answersSend = { $0 >= 2 }
+        f.beginDelay = 1
+        Task { await m.start(launch(25)) }
+        await expect("starting", within: 3) { f.started == 1 }
+        Task { await m.start(launch(26)) }
+        await expect("saving the older workout", within: 5) { m.isEnding }
+        Task { await m.start(launch(25)) }
+        await expect("the newer workout records", within: 20) { f.delivered.contains { $0.text.contains("\"workoutId\":26") } && m.isRunning }
+        await expect("the older one is saved") { f.saves == 1 && f.started == 2 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 2 }
     }
     await scenario("mirroring answers after its deadline") { m, f in
         f.mirrorDelay = { $0 == 1 ? 6 : nil }

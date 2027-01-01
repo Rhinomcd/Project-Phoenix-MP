@@ -253,16 +253,12 @@ final class WorkoutManager: NSObject, ObservableObject {
         if id == workoutId, isEnding {
             // Phoenix relaunched the workout the watch is ending by itself: record it again once this one is saved.
             logger.info("Phoenix relaunched workout \(id) while it ends; restarting it once saved")
-            pendingWorkoutId = id
-            pendingAutomatic = automatic
+            queueRestart(of: id, automatic: automatic)
             return
         }
         if id == workoutId {
-            // Retry while it is still starting: start it again if this start fails, unless a newer workout waits.
-            if !endedByPhone {
-                pendingWorkoutId = id
-                pendingAutomatic = automatic
-            }
+            // Retry while it is still starting: start it again if this start fails.
+            queueRestart(of: id, automatic: automatic)
             return
         }
         launchLapLength = configuration.lapLength?.doubleValue(for: .meter())
@@ -275,6 +271,13 @@ final class WorkoutManager: NSObject, ObservableObject {
             return
         }
         await run(id)
+    }
+
+    /// Starts the current workout again once it is gone, unless Phoenix ended it or launched a newer one.
+    private func queueRestart(of id: Int64, automatic: Bool) {
+        guard !endedByPhone else { return }
+        pendingWorkoutId = id
+        pendingAutomatic = automatic
     }
 
     /// The End button on the watch.
@@ -389,7 +392,8 @@ final class WorkoutManager: NSObject, ObservableObject {
         } while announceAgain && stillRecording()
     }
 
-    /// True once Phoenix has the start message; false when the reconnects are used up or the workout stops.
+    /// True once HealthKit confirms the start message. False when the reconnects are used up, the workout stops,
+    /// or Phoenix replied, which shows that the link works but not that a mirror started since then does.
     private func reached(_ session: HKWorkoutSession, while stillRecording: () -> Bool) async -> Bool {
         let id = workoutId
         var reconnects = 0
@@ -402,10 +406,8 @@ final class WorkoutManager: NSObject, ObservableObject {
                 pendingReports.removeAll { $0.workoutId == id && failures.contains($0.message) }
                 return true
             }
-            guard stillRecording() else { return false }
             // Phoenix answers a start message with the set in focus: the link is only slow.
-            if phoneReplied { return true }
-            guard reconnects < Self.reconnectLimit else { return false }
+            guard stillRecording(), !phoneReplied, reconnects < Self.reconnectLimit else { return false }
             reconnects += 1
             report("iPhone did not get the start message; mirroring again (\(reconnects) of \(Self.reconnectLimit))", for: id)
             // HealthKit may still count the dead link as mirroring, and would then not open a new one.

@@ -12,6 +12,8 @@ Phoenix controls a cable trainer over BLE. An emulator has no trainer, so the tw
 | Launch, splash, tabs, Daily Routines, routine overview, Settings, anything reachable without a trainer | **Device**: the debug APK on an Android emulator, driven with `agent-device` |
 | Set Ready → set → rest → next set, warm-up HUD, rest "Up next", back/swipe navigation during a workout | **Shell harness**: Robolectric host tests that render the production `NavGraph` or screen over a real `MainViewModel` and `FakeBleRepository` |
 
+The Apple Watch app has its own check. On a Mac, `watch-link/run.sh` compiles the real `WorkoutManager.swift`, replaces HealthKit's session calls, and drives start, Retry and End in a watch simulator with a healthy, dead or recovering iPhone link. It ends with `ALL PASS` or exits 1. It cannot prove that a real iPhone receives the mirror.
+
 iOS shares the Compose UI (`shared/src/phoneMain`). No iOS simulator is driven by this skill; say so in the proof when a change is iOS-only.
 
 ## Launch

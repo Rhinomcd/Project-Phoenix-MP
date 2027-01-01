@@ -289,7 +289,8 @@ internal class WatchWorkoutTracker<S : Any>(
         if (usable) retain(session)
         message.watchError?.let { error ->
             log(WatchLogLevel.WARNING, "Apple Watch (workout ${message.workoutId}): $error", message.workoutId)
-            if (message.workoutId == currentId) {
+            // With `started` the errors are past ones, and a late copy from a replaced session says nothing about the current one.
+            if (message.workoutId == currentId && message.started != true) {
                 heardFromWatch = true
                 _state.value = WatchLinkState.Failed(error)
             }

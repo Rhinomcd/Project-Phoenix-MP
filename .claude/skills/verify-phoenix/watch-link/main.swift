@@ -1,18 +1,58 @@
-// Drives the real WorkoutManager with HealthKit's session calls replaced, so the link to the iPhone can hang.
+// Drives the real WorkoutManager with HealthKit's session calls replaced, so the link to the iPhone can hang or lag.
 import Foundation
 import HealthKit
 
 typealias Done = @convention(block) (Bool, NSError?) -> Void
 
+/// HealthKit as the watch sees it. Callbacks arrive on any thread, so all state is behind one lock.
 final class Fake: @unchecked Sendable {
     static let shared = Fake()
-    let lock = NSRecursiveLock()
-    var states: [ObjectIdentifier: HKWorkoutSessionState] = [:]
-    var sessions: [HKWorkoutSession] = []
-    var mirrors = 0
-    var delivered: [String] = []
+    private let lock = NSRecursiveLock()
+    private var states: [ObjectIdentifier: HKWorkoutSessionState] = [:]
+    private var _started: [HKWorkoutSession] = []
+    private var _mirrors = 0
+    private var _delivered: [(session: HKWorkoutSession, text: String)] = []
+    private var _saves = 0
+    private var _answersSend: (Int) -> Bool = { _ in true }
+    private var _mirrorDelay: (Int) -> Double? = { _ in 0 }
+    private var _phoneReplies = false
+    private var _recovered: HKWorkoutSession?
+
+    private func locked<T>(_ body: () -> T) -> T { lock.withLock(body) }
+
+    var started: Int { locked { _started.count } }
+    var mirrors: Int { locked { _mirrors } }
+    var delivered: [(session: HKWorkoutSession, text: String)] { locked { _delivered } }
+    var announcements: Int { delivered.filter { $0.text.contains("\"started\":true") }.count }
+    /// Workouts whose builder was finished, which is what saves them.
+    var saves: Int { locked { _saves } }
     /// Whether a send is answered, given how many times mirroring has started.
-    var answers: (Int) -> Bool = { _ in true }
+    var answersSend: (Int) -> Bool { get { locked { _answersSend } } set { locked { _answersSend = newValue } } }
+    /// Seconds until the nth start of mirroring is answered; nil for never.
+    var mirrorDelay: (Int) -> Double? { get { locked { _mirrorDelay } } set { locked { _mirrorDelay = newValue } } }
+    /// The iPhone receives a send and replies with a set although HealthKit never answers the send.
+    var phoneReplies: Bool { get { locked { _phoneReplies } } set { locked { _phoneReplies = newValue } } }
+    var recovered: HKWorkoutSession? { get { locked { _recovered } } set { locked { _recovered = newValue } } }
+
+    func reset() {
+        locked {
+            _started = []; _mirrors = 0; _delivered = []; _saves = 0; _recovered = nil
+            _answersSend = { _ in true }; _mirrorDelay = { _ in 0 }; _phoneReplies = false
+        }
+    }
+    func state(_ s: HKWorkoutSession) -> HKWorkoutSessionState { locked { states[ObjectIdentifier(s)] ?? .notStarted } }
+    func set(_ s: HKWorkoutSession, _ state: HKWorkoutSessionState) { locked { states[ObjectIdentifier(s)] = state } }
+    func start(_ s: HKWorkoutSession) { locked { states[ObjectIdentifier(s)] = .running; _started.append(s) } }
+    func mirror() -> Double? { locked { _mirrors += 1; return _mirrorDelay(_mirrors) } }
+    func save() { locked { _saves += 1 } }
+    /// True when HealthKit answers the send.
+    func deliver(_ s: HKWorkoutSession, _ data: Data) -> Bool {
+        locked {
+            guard _answersSend(_mirrors) else { return false }
+            _delivered.append((s, String(decoding: data, as: UTF8.self)))
+            return true
+        }
+    }
 }
 
 func replace(_ cls: AnyClass, _ name: String, _ block: Any) {
@@ -26,41 +66,38 @@ func install() {
     replace(HKHealthStore.self, "requestAuthorizationToShareTypes:readTypes:completion:", auth)
     let status: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in 2 }
     replace(HKHealthStore.self, "authorizationStatusForType:", status)
-    let state: @convention(block) (HKWorkoutSession) -> Int = { s in
-        f.lock.withLock { (f.states[ObjectIdentifier(s)] ?? .notStarted).rawValue }
-    }
+    let recover: @convention(block) (AnyObject, @escaping @convention(block) (HKWorkoutSession?, NSError?) -> Void) -> Void = { _, d in d(f.recovered, nil) }
+    replace(HKHealthStore.self, "recoverActiveWorkoutSessionWithCompletion:", recover)
+    let state: @convention(block) (HKWorkoutSession) -> Int = { f.state($0).rawValue }
     replace(HKWorkoutSession.self, "state", state)
-    let start: @convention(block) (HKWorkoutSession, NSDate?) -> Void = { s, _ in
-        f.lock.withLock { f.states[ObjectIdentifier(s)] = .running; f.sessions.append(s) }
-    }
+    let start: @convention(block) (HKWorkoutSession, NSDate?) -> Void = { s, _ in f.start(s) }
     replace(HKWorkoutSession.self, "startActivityWithDate:", start)
     let stop: @convention(block) (HKWorkoutSession, NSDate?) -> Void = { s, d in
-        f.lock.withLock { f.states[ObjectIdentifier(s)] = .stopped }
+        f.set(s, .stopped)
         s.delegate?.workoutSession(s, didChangeTo: .stopped, from: .running, date: (d as Date?) ?? Date())
     }
     replace(HKWorkoutSession.self, "stopActivityWithDate:", stop)
-    let end: @convention(block) (HKWorkoutSession) -> Void = { s in f.lock.withLock { f.states[ObjectIdentifier(s)] = .ended } }
+    let end: @convention(block) (HKWorkoutSession) -> Void = { f.set($0, .ended) }
     replace(HKWorkoutSession.self, "end", end)
     let mirror: @convention(block) (HKWorkoutSession, @escaping Done) -> Void = { _, d in
-        f.lock.withLock { f.mirrors += 1 }
-        d(true, nil)
+        guard let delay = f.mirror() else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { d(true, nil) }
     }
     replace(HKWorkoutSession.self, "startMirroringToCompanionDeviceWithCompletion:", mirror)
     let unmirror: @convention(block) (HKWorkoutSession, @escaping Done) -> Void = { _, d in d(true, nil) }
     replace(HKWorkoutSession.self, "stopMirroringToCompanionDeviceWithCompletion:", unmirror)
-    let send: @convention(block) (HKWorkoutSession, NSData, @escaping Done) -> Void = { _, data, d in
-        let ok = f.lock.withLock { () -> Bool in
-            guard f.answers(f.mirrors) else { return false }
-            f.delivered.append(String(decoding: data as Data, as: UTF8.self)); return true
-        }
-        if ok { d(true, nil) } // else: never answered
+    let send: @convention(block) (HKWorkoutSession, NSData, @escaping Done) -> Void = { s, data, d in
+        if f.deliver(s, data as Data) { return d(true, nil) }
+        guard f.phoneReplies,
+              let id = (try? JSONDecoder().decode(WatchWorkoutMessage.self, from: data as Data))?.workoutId else { return }
+        s.delegate?.workoutSession?(s, didReceiveDataFromRemoteWorkoutSession: [Data("{\"workoutId\":\(id),\"startedAtMs\":1}".utf8)])
     }
     replace(HKWorkoutSession.self, "sendDataToRemoteWorkoutSession:completion:", send)
     let b: AnyClass = HKLiveWorkoutBuilder.self
     let collect: @convention(block) (AnyObject, NSDate, @escaping Done) -> Void = { _, _, d in d(true, nil) }
     replace(b, "beginCollectionWithStartDate:completion:", collect)
     replace(b, "endCollectionWithEndDate:completion:", collect)
-    let finish: @convention(block) (AnyObject, @escaping @convention(block) (HKWorkout?, NSError?) -> Void) -> Void = { _, d in d(nil, nil) }
+    let finish: @convention(block) (AnyObject, @escaping @convention(block) (HKWorkout?, NSError?) -> Void) -> Void = { _, d in f.save(); d(nil, nil) }
     replace(b, "finishWorkoutWithCompletion:", finish)
 }
 
@@ -73,55 +110,115 @@ func install() {
 }
 
 @MainActor var failures = 0
-@MainActor func expect(_ what: String, within s: Double, _ ok: @MainActor () -> Bool) async {
+@MainActor func expect(_ what: String, within s: Double = 0, _ ok: @MainActor () -> Bool) async {
     let t = Date()
     while !ok(), Date().timeIntervalSince(t) < s { try? await Task.sleep(for: .milliseconds(50)) }
     let pass = ok()
     if !pass { failures += 1 }
     print("\(pass ? "PASS" : "FAIL") \(what) (\(String(format: "%.1f", Date().timeIntervalSince(t))) s)")
 }
+func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
 
-@MainActor func scenario(_ name: String, answers: @escaping (Int) -> Bool, _ body: @MainActor (WorkoutManager, Fake) async -> Void) async {
+@MainActor func scenario(_ name: String, _ body: @MainActor (WorkoutManager, Fake) async -> Void) async {
     print("-- \(name)")
-    let f = Fake.shared
-    f.lock.withLock { f.mirrors = 0; f.delivered = []; f.sessions = []; f.answers = answers }
-    await body(WorkoutManager(), f)
+    Fake.shared.reset()
+    await body(WorkoutManager(), .shared)
 }
 
 @MainActor func run() async {
     install()
-    await scenario("healthy link", answers: { _ in true }) { m, f in
+    await scenario("healthy link") { m, f in
         Task { await m.start(launch(11)) }
         await expect("recording", within: 3) { m.isRunning }
-        await expect("phone told it is recording", within: 3) { f.delivered.contains { $0.contains("\"started\":true") } }
+        await expect("phone told it is recording", within: 3) { f.announcements == 1 }
         Task { await m.start(launch(11)) }
-        await expect("Retry announces again", within: 3) { f.delivered.filter { $0.contains("\"started\":true") }.count == 2 }
-        await expect("without mirroring again", within: 0) { f.mirrors == 1 }
+        await expect("Retry announces again", within: 3) { f.announcements == 2 }
+        await expect("without mirroring again") { f.mirrors == 1 }
         m.endByUser()
-        await expect("End finishes", within: 3) { !m.isRunning }
-        await expect("phone told the user ended it", within: 1) { f.delivered.contains { $0.contains("endedOnWatch") } }
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+        await expect("phone told the user ended it") { f.delivered.contains { $0.text.contains("endedOnWatch") } }
     }
-    await scenario("link dead from the start: Retry, End, Retry", answers: { _ in false }) { m, f in
+    await scenario("dead link: End, Retry") { m, f in
+        f.answersSend = { _ in false }
         Task { await m.start(launch(12)) }
         await expect("recording", within: 3) { m.isRunning }
-        let before = f.mirrors
-        Task { await m.start(launch(12)) }
-        await expect("Retry reconnects", within: 20) { f.mirrors > before }
         m.endByUser()
         Task { await m.start(launch(12)) }
-        await expect("End finishes and Retry starts a new session", within: 20) { f.sessions.count == 2 && m.isRunning && !m.isEnding }
+        await expect("End saves and Retry starts a new session", within: 10) { f.saves == 1 && f.started == 2 && m.isRunning && !m.isEnding }
         m.endByUser()
-        await expect("End finishes", within: 20) { !m.isRunning }
+        await expect("End finishes and saves", within: 10) { !m.isRunning && f.saves == 2 }
     }
-    await scenario("link dead until mirrored again", answers: { $0 >= 2 }) { m, f in
+    await scenario("dead link that revives when mirrored again") { m, f in
+        f.answersSend = { $0 >= 2 }
         Task { await m.start(launch(13)) }
-        await expect("phone hears it without a tap", within: 20) { f.delivered.contains { $0.contains("\"started\":true") } }
-        await expect("same session kept", within: 0) { f.sessions.count == 1 && m.isRunning }
+        await expect("phone hears it without a tap", within: 10) { f.announcements == 1 }
+        await expect("same session kept") { f.started == 1 && m.isRunning }
         m.endByUser()
-        await expect("End finishes", within: 3) { !m.isRunning }
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("dead link after the automatic reconnects are used up: Retry") { m, f in
+        f.answersSend = { $0 >= 5 }
+        Task { await m.start(launch(14)) }
+        await expect("reconnects three times", within: 30) { f.mirrors == 4 }
+        await wait(8)
+        await expect("then leaves it to Retry") { f.mirrors == 4 && f.announcements == 0 && m.isRunning }
+        Task { await m.start(launch(14)) }
+        await expect("Retry reconnects and the phone hears it", within: 10) { f.mirrors == 5 && f.announcements == 1 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("slow link: the phone replies but HealthKit does not answer the send") { m, f in
+        f.answersSend = { _ in false }
+        f.phoneReplies = true
+        Task { await m.start(launch(15)) }
+        await expect("recording", within: 3) { m.isRunning }
+        await wait(8)
+        await expect("the working link is left alone") { f.mirrors == 1 && m.isRunning }
+        m.endByUser()
+        await expect("End finishes and saves", within: 10) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("mirroring answers after its deadline") { m, f in
+        f.mirrorDelay = { $0 == 1 ? 6 : nil }
+        Task { await m.start(launch(16)) }
+        await expect("records over the mirror that did start", within: 20) { m.isRunning && f.announcements == 1 && f.mirrors == 1 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("mirroring never answers") { m, f in
+        f.mirrorDelay = { _ in nil }
+        let gaveUp = Task { await m.start(launch(17)); return Date() }
+        let begin = Date()
+        let end = await gaveUp.value
+        await expect("gives up before the phone offers Retry at 60 s (\(Int(end.timeIntervalSince(begin))) s)") { end.timeIntervalSince(begin) < 58 && f.started == 0 }
+        f.mirrorDelay = { _ in 0 }
+        Task { await m.start(launch(17)) }
+        await expect("Retry records", within: 3) { m.isRunning && f.announcements == 1 }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 1 }
+    }
+    await scenario("a new workout starts while a recovered one is still mirroring") { m, f in
+        let old = try! HKWorkoutSession(healthStore: HKHealthStore(), configuration: launch(0).plain)
+        f.set(old, .running)
+        f.recovered = old
+        f.mirrorDelay = { $0 == 1 ? 3 : 0 }
+        UserDefaults.standard.set(NSNumber(value: 18), forKey: "PhoenixWorkoutId")
+        m.recover()
+        await expect("recovered", within: 2) { m.isRunning }
+        Task { await m.start(launch(19)) }
+        await expect("the recovered workout saves and the new one starts", within: 2) { f.saves == 1 && f.started == 1 && f.announcements == 1 }
+        await wait(4)
+        await expect("nothing about the new workout goes over the old session") {
+            !f.delivered.contains { $0.session === old && $0.text.contains("19") }
+        }
+        m.endByUser()
+        await expect("End finishes and saves", within: 3) { !m.isRunning && f.saves == 2 }
     }
     print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
     exit(failures == 0 ? 0 : 1)
+}
+
+extension HKWorkoutConfiguration {
+    var plain: HKWorkoutConfiguration { lapLength = nil; return self }
 }
 
 setbuf(stdout, nil)

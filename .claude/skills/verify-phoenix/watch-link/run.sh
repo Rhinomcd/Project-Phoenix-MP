@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the real watch WorkoutManager in a watch simulator with a healthy, dead or recovering iPhone link.
+# Runs the real watch WorkoutManager in a watch simulator with a healthy, dead, slow or recovering iPhone link.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 watch=$(git -C "$here" rev-parse --show-toplevel)/iosApp/PhoenixApp/PhoenixWatch
